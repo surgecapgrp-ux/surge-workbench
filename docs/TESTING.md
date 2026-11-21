@@ -62,3 +62,10 @@ The following results come from earlier checks.
 | Mac OCR endpoints | 7 passed with a fake Vision worker |
 
 The workbench and standalone suites share some cases. These results cover synthetic data. This handoff has no live AI, native Vision recognition, hosted deployment, or full policy-parity test result.
+
+## GitHub Actions
+
+Pull requests to `main` and pushes to `main` run two checks on Ubuntu.
+**Application tests** runs the Node and Python suites with the JSON Schema validator installed.
+**Browser tests** verifies the five Pyodide files and runs Chromium with synthetic statements.
+A skipped or flaky browser test fails the check. Each job has read-only repository access.
