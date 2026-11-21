@@ -9,6 +9,13 @@ test.describe('accessibility @a11y', () => {
   // load its font stylesheet, not fetch it, so that read is refused and axe carries on without it.
   test.use({ expectedErrors: [/^console: Connecting to 'https:\/\/fonts\.googleapis\.com\/.*violates the following Content Security Policy directive: "connect-src /] });
 
+  // Settings checks the optional Mac helper. Give the accessibility scan a stable service state.
+  test.beforeEach(async ({ page }) => {
+    await page.route('http://127.0.0.1:8091/health', route => route.fulfill({
+      json: { status: 'healthy', engine: 'mac-vision', pdf: true },
+    }));
+  });
+
   test('shell and exparsed start screen', async ({ workbench, page }) => {
     expect(await scanA11y(page)).toEqual([]);
   });
