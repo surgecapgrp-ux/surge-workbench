@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "status": "Proposed prototype interface tokens; brand values preserved",
+  "brand": {
+    "harbor": "#102E38",
+    "current": "#008A79",
+    "mint": "#7CE6C3",
+    "paper": "#F2F7F5",
+    "white": "#FFFFFF"
+  },
+  "semantic": {
+    "canvas": "#F2F7F5",
+    "surface": "#FFFFFF",
+    "text": "#102E38",
+    "textSecondary": "#52656B",
+    "primaryBackground": "#102E38",
+    "primaryForeground": "#FFFFFF",
+    "selectionBackground": "#E5F2EE",
+    "selectionForeground": "#102E38",
+    "selectionMarker": "#008A79",
+    "controlBorder": "#70828A",
+    "divider": "#D8E2DE",
+    "focusInner": "#FFFFFF",
+    "focusOuter": "#102E38",
+    "states": {
+      "neutral": {
+        "foreground": "#52656B",
+        "background": "#EEF2F3"
+      },
+      "review": {
+        "foreground": "#855000",
+        "background": "#FFF4D6"
+      },
+      "error": {
+        "foreground": "#A12832",
+        "background": "#FDECEE"
+      },
+      "accepted": {
+        "foreground": "#176447",
+        "background": "#E8F4EC"
+      }
+    }
+  },
+  "typography": {
+    "family": "Arial, Helvetica, sans-serif",
+    "numericVariant": "tabular-nums lining-nums",
+    "title": {
+      "size": 24,
+      "lineHeight": 30,
+      "weight": 700
+    },
+    "heading": {
+      "size": 16,
+      "lineHeight": 24,
+      "weight": 700
+    },
+    "body": {
+      "size": 14,
+      "lineHeight": 20,
+      "weight": 400
+    },
+    "metadata": {
+      "size": 12,
+      "lineHeight": 18,
+      "weight": 400
+    }
+  },
+  "spacing": [
+    4,
+    8,
+    12,
+    16,
+    24,
+    32,
+    48,
+    64
+  ],
+  "radius": {
+    "control": 6,
+    "panel": 8
+  },
+  "geometry": {
+    "headerHeight": 56,
+    "desktopGutter": 24,
+    "panelGap": 16,
+    "controlMinHeight": 36,
+    "ledgerRowMinHeight": 36,
+    "queueRowMinHeight": 64,
+    "coverageCellMinHeight": 40
+  },
+  "viewportAssumptions": {
+    "threeAreasMinWidth": 1440,
+    "twoAreasMinWidth": 1100,
+    "tabletMinWidth": 768,
+    "teamViewportConfirmed": false
+  }
+}

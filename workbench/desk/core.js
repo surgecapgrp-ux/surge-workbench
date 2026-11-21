@@ -1,0 +1,76 @@
+export const CREDIT_TAGS=['UNVERIFIED','REV_PROCESSOR','REV_ACH','REV_WIRE','REV_DEPOSIT','REV_PAYER','STRIP_FUNDING','STRIP_TRANSFER','STRIP_REFUND','STRIP_OWNER','STRIP_RECREDIT','STRIP_UNRESOLVED'];
+export const DEBIT_TAGS=['UNVERIFIED','MCA','PAYROLL','OWNER_DRAW','RENT','UTILITIES','INSURANCE','TAX','DEBT_SERVICE','DIRECT_COST','FEE_NSF_OD','TRANSFER_OUT','AMBIGUOUS','OTHER'];
+export const O_TAGS=['PAYROLL','RENT','UTILITIES','INSURANCE','TAX','DEBT_SERVICE','DIRECT_COST'];
+export const DISCLAIMER='Capacity test with return/OD exception log. Not a fund recommendation.';
+export const uid=()=>crypto.randomUUID();
+export const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+export function cents(value){
+  let text=String(value??'').trim();
+  if(!text)return null;
+  const accounting=text.startsWith('(')&&text.endsWith(')');
+  if(accounting)text=text.slice(1,-1).trim();
+  const match=/^([+-]?)\s*\$?\s*([+-]?)(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?$/.exec(text);
+  if(!match||(match[1]&&match[2])||(accounting&&(match[1]||match[2])))
+    throw Error('Use a monetary amount with valid thousands separators and no more than two decimals.');
+  const whole=BigInt(match[3].replaceAll(',',''));
+  const fraction=BigInt((match[4]||'').padEnd(2,'0'));
+  const result=Number(whole*100n+fraction)*(accounting||match[1]==='-'||match[2]==='-'?-1:1);
+  if(!Number.isSafeInteger(result))throw Error('Amount is outside the supported range.');
+  return result;
+}
+export const money=(n)=>n===null||n===undefined?'UNAVAILABLE':new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(n/100);
+export function dateISO(v,format='ISO'){const s=String(v??'').trim();let y,m,d;let x;if(x=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/)){[,y,m,d]=x;}else if(format!=='ISO'&&(x=s.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})$/))){y=x[3];m=x[format==='MDY'?1:2];d=x[format==='MDY'?2:1];}else return null;const iso=`${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`;const test=new Date(iso+'T12:00:00Z');return !isNaN(test)&&test.toISOString().slice(0,10)===iso?iso:null;}
+export function shiftDate(date,n){const d=new Date(date+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);}
+export function businessAfter(date,n){let s=date;while(n){s=shiftDate(s,1);if(![0,6].includes(new Date(s+'T12:00:00Z').getUTCDay()))n--;}return s;}
+export function businessDays(start,end){let n=0;for(let d=start;d<=end;d=shiftDate(d,1))if(![0,6].includes(new Date(d+'T12:00:00Z').getUTCDay()))n++;return n;}
+export function maskAccount(s){return String(s).replace(/••\d{4} \[ref [0-9a-f]{1,8}\]|\d{5,}/g,n=>{if(n.startsWith('••'))return n;let h=2166136261;for(const c of n)h=Math.imul(h^c.charCodeAt(0),16777619);return '••'+n.slice(-4)+' [ref '+(h>>>0).toString(16)+']';});}
+export const normalized=s=>String(s??'').normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+// Reports are immutable snapshots. Link only references unique on both sides.
+const classificationIndexes=new WeakMap();
+export function engineLinks(review){
+  const engine=review.engineReport;
+  if(!Array.isArray(engine?.audit?.transactions)||review.needsUnderwriting)return;
+  const cached=classificationIndexes.get(review);
+  if(cached?.engine===engine)return cached.links;
+  const links=new Map();
+  for(const row of review.transactions){
+    const ref=row.engineSourceRef;
+    if(ref)links.set(ref,links.has(ref)?null:{row});
+  }
+  for(const item of engine.audit.transactions){
+    const link=links.get(item?.source_ref);
+    if(!link)continue;
+    if(link.item)links.set(item.source_ref,null);
+    else link.item=item;
+  }
+  classificationIndexes.set(review,{engine,links});
+  return links;
+}
+const searchIndexes=new WeakMap();
+export function invalidateSearch(review){searchIndexes.delete(review);}
+function terms(q){return q.trim()?q.split('|').map(normalized).filter(Boolean):null;}
+function searchText(t){return normalized([t.description,t.entity,t.bankId,t.id].join(' '));}
+export function matches(t,q){const aliases=terms(q);return !aliases||aliases.some(alias=>searchText(t).includes(alias));}
+function searchIndex(review){
+  let index=searchIndexes.get(review);
+  if(!index || index.rows!==review.transactions || index.entries.length!==review.transactions.length){
+    const entries=review.transactions.map(row=>({row,text:searchText(row)}));
+    entries.sort((a,b)=>a.row.date.localeCompare(b.row.date)||a.row.sourceRow-b.row.sourceRow);
+    index={rows:review.transactions,entries};
+    searchIndexes.set(review,index);
+  }
+  return index.entries;
+}
+export function parseDelimited(text,delimiter){text=text.replace(/^\uFEFF/,'');delimiter=delimiter||(text.split('\n')[0].includes('\t')?'\t':',');const rows=[];let row=[],cell='',quoted=false;for(let i=0;i<text.length;i++){const c=text[i];if(c==='"'){if(quoted&&text[i+1]==='"'){cell+='"';i++;}else if(quoted||cell==='')quoted=!quoted;else cell+=c;}else if(c===delimiter&&!quoted){row.push(cell);cell='';}else if((c==='\n'||c==='\r')&&!quoted){if(c==='\r'&&text[i+1]==='\n')i++;row.push(cell);if(row.some(x=>x.trim()))rows.push(row);row=[];cell='';}else cell+=c;}if(quoted)throw Error('A quoted field is not closed.');row.push(cell);if(row.some(x=>x.trim()))rows.push(row);return rows;}
+export function tabular(text){if(/^\s*[\[{]/.test(text)){const j=JSON.parse(text);const a=Array.isArray(j)?j:j.transactions;if(!Array.isArray(a)||!a.length||!a.every(x=>x&&typeof x==='object'&&!Array.isArray(x)))throw Error('JSON must contain a nonempty transaction array.');const headers=[...new Set(a.flatMap(Object.keys))];return {headers,rows:a.map((r,i)=>({row:i+1,values:headers.map(k=>r[k]??'')}))};}const a=parseDelimited(text);if(a.length<2)throw Error('Add a header and at least one data row. Use CSV, tab-separated text, or transaction JSON.');return {headers:a[0],rows:a.slice(1).map((r,i)=>({row:i+2,values:r}))};}
+export function mapRows(parsed,map,opts){const accepted=[],rejected=[];for(const r of parsed.rows){const get=k=>map[k]!==''&&map[k]!==undefined?r.values[Number(map[k])]??'':'';try{const date=dateISO(get('date'),opts.dateFormat);if(!date)throw Error('Date is missing or ambiguous. Select the correct date format.');const description=String(get('description')).trim();if(!description)throw Error('Description is missing.');let amount;if((map.credit!==''&&map.credit!==undefined)||(map.debit!==''&&map.debit!==undefined)){const cr=cents(get('credit')),dr=cents(get('debit'));if(cr!==null&&cr!==0&&dr!==null&&dr!==0)throw Error('Both credit and debit contain values.');if((cr??0)<0||(dr??0)<0)throw Error('Credit and debit columns must contain positive values.');amount=(cr??0)-(dr??0);}else{amount=cents(get('amount'));const direction=String(get('direction')).trim().toLowerCase();if(direction){if(!['credit','cr','deposit','debit','dr','withdrawal'].includes(direction))throw Error('Unknown direction. Use credit or debit.');amount=amount===null?null:Math.abs(amount)*(['debit','dr','withdrawal'].includes(direction)?-1:1);}else if(opts.amountMode==='reverse'&&amount!==null)amount=-amount;}
+if(!amount)throw Error('Amount is missing or zero.');const account=maskAccount(String(get('account')||opts.account||'UNVERIFIED').trim());const sourceRef=String(get('reference')||`row ${r.row}`);const status=String(get('status')||'posted').toLowerCase();if(!['posted','pending'].includes(status))throw Error('Status must be posted or pending.');accepted.push({id:uid(),sourceId:opts.sourceId,sourceRef,sourceRow:r.row,date,amount,description,entity:String(get('entity')||'').trim(),account,bankId:String(get('bankId')||''),status,cleared:false,tag:'UNVERIFIED',evidenceNote:'',positionId:'',raw:r.values});}catch(e){rejected.push({row:r.row,reason:e.message,values:r.values});}}return {accepted,rejected};}
+export function searchRows(review,f={}){const aliases=terms(f.q||'');return searchIndex(review).filter(({row:t,text})=>(!aliases||aliases.some(alias=>text.includes(alias)))&&(!f.account||t.account===f.account)&&(!f.start||t.date>=f.start)&&(!f.end||t.date<=f.end)&&(!f.direction||(f.direction==='credit'?t.amount>0:t.amount<0))&&(!f.tag||t.tag===f.tag)).map(entry=>entry.row);}
+export function sevenDayRows(review,f){const selected=searchRows(review,f).filter(t=>t.amount<0&&t.status==='posted');if(!selected.length)return {anchor:null,start:null,rows:[]};const anchor=selected[0];const start=shiftDate(anchor.date,-7);return {anchor,start,rows:review.transactions.filter(t=>t.date>=start&&t.date<anchor.date&&(!f.account||t.account===f.account)).sort((a,b)=>a.date.localeCompare(b.date))};}
+export function changedPayments(rows){const groups=new Map();for(const t of rows.filter(t=>t.amount<0&&t.status==='posted')){const key=[t.account,t.positionId||t.entity||t.description].join('|');if(!groups.has(key))groups.set(key,[]);groups.get(key).push(t);}return [...groups].flatMap(([key,a])=>{a.sort((x,y)=>x.date.localeCompare(y.date));return a.slice(1).flatMap((t,i)=>{const prev=a[i];const delta=Math.abs(t.amount)-Math.abs(prev.amount);if(Math.abs(delta)*10<=Math.abs(prev.amount))return [];const run=a.slice(i+1,i+4);return [{key,previous:prev,current:t,delta,percent:delta/Math.abs(prev.amount)*100,sustained:run.length===3&&run.every(x=>x.cleared&&x.amount===t.amount),txIds:run.map(x=>x.id)}];});});}
+export function reconcile(review,p){const rows=review.transactions.filter(t=>t.status==='posted'&&t.account===p.account&&t.date>=p.start&&t.date<=p.end);const credits=rows.filter(t=>t.amount>0).reduce((s,t)=>s+t.amount,0);const debits=-rows.filter(t=>t.amount<0).reduce((s,t)=>s+t.amount,0);const difference=p.beginning===null||p.ending===null?null:p.beginning+credits-debits-p.ending;return {rows,credits,debits,difference,result:difference===null||!p.complete?'UNVERIFIED':Math.abs(difference)<=5?'PASS':'BREAK'};}
+export function validateLedger(review){const errors=[],ids=new Set(),sourceIds=new Set(review.sources.map(s=>s.id));for(const t of review.transactions){if(ids.has(t.id))errors.push('Duplicate transaction ID: '+t.id);ids.add(t.id);if(!dateISO(t.date)||!Number.isSafeInteger(t.amount)||t.amount===0)errors.push('Invalid date or amount: '+t.id);if(!sourceIds.has(t.sourceId)||!t.sourceRef)errors.push('Missing source reference: '+t.id);if(!(t.amount>0?CREDIT_TAGS:DEBIT_TAGS).includes(t.tag))errors.push('Category/direction mismatch: '+t.id);if(t.tag!=='UNVERIFIED'&&!t.evidenceNote.trim())errors.push('Classification has no evidence note: '+t.id);if(t.tag==='MCA'&&!t.positionId)errors.push('MCA row has no position ID: '+t.id);if(!['posted','pending'].includes(t.status)||typeof t.cleared!=='boolean'||(t.status==='pending'&&t.cleared))errors.push('Invalid posting or clearance status: '+t.id);}return errors;}
+export function chainResult(review,c){const find=id=>review.transactions.find(t=>t.id===id);const ret=find(c.returnId),original=find(c.originalId),retries=c.retryIds.map(find).filter(Boolean);const principal=original?Math.abs(original.amount):null;const deadline=ret?businessAfter(ret.date,2):null;const timely=retries.find(t=>ret&&principal!==null&&t.cleared&&t.status==='posted'&&t.amount<0&&Math.abs(t.amount)>=principal&&t.date>=ret.date&&t.date<=deadline&&t.account===original.account&&ret.account===original.account&&c.linkEvidence.trim());return {original,ret,retries,principal,deadline,cure:!original||!ret||!c.linkEvidence.trim()?'UNKNOWN':timely?'Y':c.windowCovered?'N':'UNKNOWN',cureDate:timely?.date??null};}
+export function newReview(name){return {id:uid(),name,created:new Date().toISOString(),updated:new Date().toISOString(),sources:[],transactions:[],periods:[],chains:[],savedViews:[],primaryAccount:'',notes:''};}
+export const metric=(n=null,status=n===null?'UNAVAILABLE':'OBSERVED',detail='',evidence_ids=[])=>({cents:n,status,detail,evidence_ids});
+export const emptyReason='Coverage, source classification, and independent review are incomplete.';

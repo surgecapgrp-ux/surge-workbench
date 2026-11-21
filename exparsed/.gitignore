@@ -1,0 +1,9 @@
+.DS_Store
+tests/.build/
+mac_ocr
+__pycache__/
+*.jsonl
+.exparsed-hooked.html
+!tests/batch/samples-baseline.jsonl
+node_modules/
+tests/batch/results/

@@ -1,0 +1,1196 @@
+[
+  [
+    "1",
+    "Coverage & account integrity",
+    "coverage",
+    "accounts",
+    {
+      "account_id": "string",
+      "bank": "string",
+      "masked_account": "string",
+      "partial_or_missing": "string",
+      "reconciliation_result": "string",
+      "source_status": "string",
+      "notes": "string",
+      "is_primary": "boolean",
+      "months_covered": {
+        "array": "string"
+      },
+      "counted_months": {
+        "array": "string"
+      },
+      "evidence_ids": {
+        "array": "string"
+      }
+    }
+  ],
+  [
+    "2",
+    "Monthly revenue",
+    "revenue",
+    "months",
+    {
+      "month": "string",
+      "covered_calendar_days": "number?",
+      "covered_business_days": "number?",
+      "gross_credits": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "stripped_inflows": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "true_revenue": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "strip_components": {
+        "array": {
+          "category": "string",
+          "amount": {
+            "cents": "number?",
+            "status": {
+              "enum": [
+                "OBSERVED",
+                "CORROBORATED",
+                "MODELED",
+                "PROVISIONAL",
+                "UNAVAILABLE",
+                "UNVERIFIED",
+                "N/A",
+                "NONE OBSERVED",
+                "—"
+              ]
+            },
+            "detail": "string",
+            "evidence_ids": {
+              "array": "string"
+            }
+          },
+          "evidence_ids": {
+            "array": "string"
+          }
+        }
+      },
+      "qualifying": "boolean",
+      "exclusion_reason": "string",
+      "evidence_ids": {
+        "array": "string"
+      }
+    }
+  ],
+  [
+    "3",
+    "Revenue streams",
+    "revenue",
+    "streams",
+    {
+      "stream_id": "string",
+      "revenue_tag": "string",
+      "descriptor": "string",
+      "cadence": "string",
+      "notes": "string",
+      "transaction_count": "number",
+      "average_item": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "qualifying_month_total": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "cv": "number?",
+      "concentration_percent": "number?",
+      "monthly_amounts": {
+        "array": {
+          "month": "string",
+          "amount": {
+            "cents": "number?",
+            "status": {
+              "enum": [
+                "OBSERVED",
+                "CORROBORATED",
+                "MODELED",
+                "PROVISIONAL",
+                "UNAVAILABLE",
+                "UNVERIFIED",
+                "N/A",
+                "NONE OBSERVED",
+                "—"
+              ]
+            },
+            "detail": "string",
+            "evidence_ids": {
+              "array": "string"
+            }
+          }
+        }
+      },
+      "evidence_ids": {
+        "array": "string"
+      }
+    }
+  ],
+  [
+    "4",
+    "MCA positions & event history",
+    "mca_stack",
+    "positions",
+    {
+      "position_id": "string",
+      "funder": "string",
+      "disposition": "string",
+      "confidence": "string",
+      "funding_match_status": "string",
+      "cadence": "string",
+      "expected_vs_cleared": "string",
+      "notes": "string",
+      "status": {
+        "enum": [
+          "Y",
+          "U",
+          "N"
+        ]
+      },
+      "account_ids": {
+        "array": "string"
+      },
+      "funding_date": "string?",
+      "funding_amount": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "payment_level": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "observed_collections": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "modeled_monthly_cost": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "scenario_monthly_cost": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "funding_evidence_ids": {
+        "array": "string"
+      },
+      "last_cleared_debit_date": "string?",
+      "first_observed_date": "string?",
+      "first_three_cleared_tx_ids": {
+        "array": "string"
+      },
+      "latest_cleared_tx_id": "string?",
+      "all_cleared_tx_ids": {
+        "array": "string"
+      },
+      "closure_evidence": {
+        "array": "string"
+      },
+      "coverage_gaps": {
+        "array": "string"
+      },
+      "evidence_ids": {
+        "array": "string"
+      },
+      "events": {
+        "array": {
+          "event_date": "string",
+          "event_type": "string",
+          "old_cadence": "string",
+          "new_cadence": "string",
+          "explanation": "string",
+          "old_level": {
+            "cents": "number?",
+            "status": {
+              "enum": [
+                "OBSERVED",
+                "CORROBORATED",
+                "MODELED",
+                "PROVISIONAL",
+                "UNAVAILABLE",
+                "UNVERIFIED",
+                "N/A",
+                "NONE OBSERVED",
+                "—"
+              ]
+            },
+            "detail": "string",
+            "evidence_ids": {
+              "array": "string"
+            }
+          },
+          "new_level": {
+            "cents": "number?",
+            "status": {
+              "enum": [
+                "OBSERVED",
+                "CORROBORATED",
+                "MODELED",
+                "PROVISIONAL",
+                "UNAVAILABLE",
+                "UNVERIFIED",
+                "N/A",
+                "NONE OBSERVED",
+                "—"
+              ]
+            },
+            "detail": "string",
+            "evidence_ids": {
+              "array": "string"
+            }
+          },
+          "cleared_count": "number?",
+          "tx_ids": {
+            "array": "string"
+          },
+          "evidence_ids": {
+            "array": "string"
+          }
+        }
+      }
+    }
+  ],
+  [
+    "4b",
+    "Peak versus current stack",
+    "mca_stack",
+    "peak",
+    {
+      "peak_month": "string?",
+      "peak_handled_monthly": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "peak_weekly_equivalent": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "peak_daily_equivalent": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "peak_true_revenue": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "current_monthly": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "current_weekly": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "current_daily": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "drop_monthly": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "drop_weekly": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "drop_daily": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "peak_positions": {
+        "array": "string"
+      },
+      "peak_holdback": "number?",
+      "drop_percent": "number?",
+      "comparison_basis": "string",
+      "evidence_ids": {
+        "array": "string"
+      }
+    }
+  ],
+  [
+    "5",
+    "Non-MCA obligations",
+    "obligations",
+    "rows",
+    {
+      "category": "string",
+      "counterparty_or_basis": "string",
+      "notes": "string",
+      "monthly_average": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "account_ids": {
+        "array": "string"
+      },
+      "qualifying_months": {
+        "array": "string"
+      },
+      "transaction_count": "number",
+      "ambiguous": "boolean",
+      "included_in_o": "boolean",
+      "evidence_ids": {
+        "array": "string"
+      }
+    }
+  ],
+  [
+    "6",
+    "Payment capacity",
+    "capacity",
+    null,
+    {
+      "basis_r": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "live_stack_s": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "obligations_o": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "worst_month_w": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "room_a": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "room_b": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "room_c": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "room_d": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "headline_monthly": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "headline_weekly": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "headline_daily": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "conservative_monthly": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "conservative_weekly": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "conservative_daily": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "stress_factor": "number",
+      "headline_percent_of_basis": "number?",
+      "conservative_percent_of_basis": "number?",
+      "headline_binding": "string",
+      "conservative_binding": "string",
+      "binding_explanation": "string",
+      "formula_conventions": "string",
+      "material_sensitivities": {
+        "array": "string"
+      },
+      "evidence_ids": {
+        "array": "string"
+      }
+    }
+  ],
+  [
+    "7",
+    "Return chains",
+    "returns",
+    "chains",
+    {
+      "chain_id": "string",
+      "counterparty": "string",
+      "original_descriptor": "string",
+      "reason_code": "string",
+      "explanation": "string",
+      "return_date": "string?",
+      "obligation_or_position_id": "string?",
+      "principal_amount": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "class": {
+        "enum": [
+          "Class A",
+          "Class B",
+          "UNKNOWN",
+          "N/A (OD-only)"
+        ]
+      },
+      "tier": {
+        "enum": [
+          "T1",
+          "T2",
+          "T3",
+          "N/A",
+          "UNKNOWN"
+        ]
+      },
+      "original_attempt_tx_id": "string?",
+      "return_or_recredit_tx_id": "string?",
+      "retry_tx_ids": {
+        "array": "string"
+      },
+      "fee_tx_ids": {
+        "array": "string"
+      },
+      "cure_result": {
+        "enum": [
+          "Y",
+          "N",
+          "UNKNOWN",
+          "N/A"
+        ]
+      },
+      "cure_date": "string?",
+      "two_business_day_window_covered": "boolean",
+      "evidence_ids": {
+        "array": "string"
+      }
+    }
+  ],
+  [
+    "8",
+    "Decision & fixed conclusions",
+    "conclusion",
+    null,
+    {
+      "will_pay_read": "string",
+      "peak_mca_load": "string",
+      "what_would_flip_this": "string",
+      "commingling": "string",
+      "additional_accounts_to_request": "string",
+      "disclaimer": "string"
+    }
+  ],
+  [
+    "9",
+    "Liquidity & behavior",
+    "liquidity",
+    null,
+    {
+      "overdraft_day_count": "number?",
+      "returned_nsf_chain_count": "number?",
+      "nsf_od_fee_count": "number?",
+      "thin_balance_day_count": "number?",
+      "flight_event_count": "number?",
+      "nsf_od_fee_total": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "thin_balance_threshold": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "lowest_verified_eod": {
+        "cents": "number?",
+        "status": {
+          "enum": [
+            "OBSERVED",
+            "CORROBORATED",
+            "MODELED",
+            "PROVISIONAL",
+            "UNAVAILABLE",
+            "UNVERIFIED",
+            "N/A",
+            "NONE OBSERVED",
+            "—"
+          ]
+        },
+        "detail": "string",
+        "evidence_ids": {
+          "array": "string"
+        }
+      },
+      "overdraft_dates": {
+        "array": "string"
+      },
+      "returned_nsf_breakdown": {
+        "array": "string"
+      },
+      "lowest_verified_eod_date": "string?",
+      "flight_events": {
+        "array": {
+          "deposit": "string",
+          "outflow": "string",
+          "date_time_basis": "string",
+          "destination_proof": "string",
+          "strongest_alternative": "string",
+          "evidence_ids": {
+            "array": "string"
+          }
+        }
+      },
+      "sweep_to_return_chains": {
+        "array": "string"
+      },
+      "five_lowest_valid_eod_dates": {
+        "array": {
+          "date": "string",
+          "amount": {
+            "cents": "number?",
+            "status": {
+              "enum": [
+                "OBSERVED",
+                "CORROBORATED",
+                "MODELED",
+                "PROVISIONAL",
+                "UNAVAILABLE",
+                "UNVERIFIED",
+                "N/A",
+                "NONE OBSERVED",
+                "—"
+              ]
+            },
+            "detail": "string",
+            "evidence_ids": {
+              "array": "string"
+            }
+          },
+          "evidence_ids": {
+            "array": "string"
+          }
+        }
+      },
+      "secondary_account_notes": "string",
+      "coverage_limits": "string",
+      "evidence_ids": {
+        "array": "string"
+      }
+    }
+  ]
+]

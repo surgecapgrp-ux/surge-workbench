@@ -1,0 +1,517 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-21T18:47:21Z",
+  "title": "Design System: Surge Workbench",
+  "extensions": {
+    "colorMeta": {
+      "harbor": {
+        "role": "primary",
+        "displayName": "Harbor",
+        "canonical": "#102E38",
+        "oklch": "oklch(28.3% 0.040 222.9)",
+        "tonalRamp": [
+          "#030D11",
+          "#17282E",
+          "#30464E",
+          "#4A6671",
+          "#6B8893",
+          "#91AAB3",
+          "#B8CDD5",
+          "#E1F2F8"
+        ]
+      },
+      "harbor-raised": {
+        "role": "primary",
+        "displayName": "Harbor Raised",
+        "canonical": "#1B414C",
+        "oklch": "oklch(35.3% 0.047 219.5)",
+        "tonalRamp": [
+          "#020D12",
+          "#13292F",
+          "#2B474F",
+          "#456772",
+          "#658994",
+          "#8CABB5",
+          "#B5CED7",
+          "#DEF3F9"
+        ]
+      },
+      "current": {
+        "role": "primary",
+        "displayName": "Current",
+        "canonical": "#008A79",
+        "oklch": "oklch(56.8% 0.103 180.1)",
+        "tonalRamp": [
+          "#00110C",
+          "#002F26",
+          "#004F44",
+          "#007263",
+          "#2F9585",
+          "#68B6A7",
+          "#9AD8CB",
+          "#CBFAF0"
+        ]
+      },
+      "mint": {
+        "role": "secondary",
+        "displayName": "Mint",
+        "canonical": "#7CE6C3",
+        "oklch": "oklch(85.1% 0.112 170.0)",
+        "tonalRamp": [
+          "#001208",
+          "#002F20",
+          "#00503B",
+          "#007358",
+          "#309679",
+          "#69B79D",
+          "#9BD9C2",
+          "#CBFBE9"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "#F2F7F5",
+        "oklch": "oklch(97.2% 0.006 170.4)",
+        "tonalRamp": [
+          "#0A0C0B",
+          "#232625",
+          "#404342",
+          "#5E6261",
+          "#7F8382",
+          "#A2A6A4",
+          "#C7CAC9",
+          "#EDEFEE"
+        ]
+      },
+      "white": {
+        "role": "neutral",
+        "displayName": "White",
+        "canonical": "#FFFFFF",
+        "oklch": "oklch(100.0% 0.000 89.9)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#A5A5A5",
+          "#C9C9C9",
+          "#EEEEEE"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted Slate",
+        "canonical": "#52656B",
+        "oklch": "oklch(49.3% 0.025 218.9)",
+        "tonalRamp": [
+          "#060C0F",
+          "#1D272A",
+          "#374549",
+          "#53656A",
+          "#74868C",
+          "#98A8AD",
+          "#BECCD0",
+          "#E6F1F4"
+        ]
+      },
+      "control": {
+        "role": "neutral",
+        "displayName": "Control Grey-Teal",
+        "canonical": "#70828A",
+        "oklch": "oklch(59.5% 0.024 226.4)",
+        "tonalRamp": [
+          "#060C0F",
+          "#1D272B",
+          "#38444A",
+          "#54646B",
+          "#75858D",
+          "#99A8AE",
+          "#BFCBD1",
+          "#E7F0F5"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#D8E2DE",
+        "oklch": "oklch(90.4% 0.012 170.2)",
+        "tonalRamp": [
+          "#090C0B",
+          "#222624",
+          "#3D4441",
+          "#5B6360",
+          "#7C8581",
+          "#A0A7A4",
+          "#C5CBC8",
+          "#EBF0EE"
+        ]
+      },
+      "selection": {
+        "role": "neutral",
+        "displayName": "Selection Tint",
+        "canonical": "#E5F2EE",
+        "oklch": "oklch(95.0% 0.015 175.7)",
+        "tonalRamp": [
+          "#080C0B",
+          "#202725",
+          "#3C4442",
+          "#5A6461",
+          "#7A8582",
+          "#9EA7A5",
+          "#C3CBC9",
+          "#EAF0EE"
+        ]
+      },
+      "neutral-tint": {
+        "role": "neutral",
+        "displayName": "Neutral Tint",
+        "canonical": "#EEF2F3",
+        "oklch": "oklch(95.8% 0.004 214.3)",
+        "tonalRamp": [
+          "#0A0B0C",
+          "#242526",
+          "#404243",
+          "#5F6263",
+          "#808384",
+          "#A3A6A6",
+          "#C7CACA",
+          "#EDEFEF"
+        ]
+      },
+      "sidebar-quiet": {
+        "role": "neutral",
+        "displayName": "Sidebar Quiet",
+        "canonical": "#A8C2C6",
+        "oklch": "oklch(79.6% 0.029 207.8)",
+        "tonalRamp": [
+          "#050D0E",
+          "#1B282A",
+          "#344648",
+          "#506669",
+          "#70878B",
+          "#96A9AC",
+          "#BCCDCF",
+          "#E4F1F3"
+        ]
+      },
+      "accepted": {
+        "role": "status",
+        "displayName": "Accepted Green",
+        "canonical": "#176447",
+        "oklch": "oklch(45.0% 0.087 163.1)",
+        "tonalRamp": [
+          "#001006",
+          "#012D1D",
+          "#174D37",
+          "#2E7054",
+          "#519274",
+          "#7DB399",
+          "#A9D5BF",
+          "#D6F8E6"
+        ]
+      },
+      "accepted-tint": {
+        "role": "status",
+        "displayName": "Accepted Tint",
+        "canonical": "#E8F4EC",
+        "oklch": "oklch(95.6% 0.017 156.9)",
+        "tonalRamp": [
+          "#080C0A",
+          "#212723",
+          "#3D443F",
+          "#5A645E",
+          "#7B857F",
+          "#9FA8A2",
+          "#C4CBC6",
+          "#EAF0EC"
+        ]
+      },
+      "review": {
+        "role": "status",
+        "displayName": "Review Amber",
+        "canonical": "#855000",
+        "oklch": "oklch(48.1% 0.106 67.1)",
+        "tonalRamp": [
+          "#190500",
+          "#3A1D00",
+          "#5F3801",
+          "#865516",
+          "#AA763C",
+          "#C89B6C",
+          "#E8C19A",
+          "#FFE9CA"
+        ]
+      },
+      "review-tint": {
+        "role": "status",
+        "displayName": "Review Tint",
+        "canonical": "#FFF4D6",
+        "oklch": "oklch(96.8% 0.041 90.2)",
+        "tonalRamp": [
+          "#0E0B03",
+          "#2A2516",
+          "#48412E",
+          "#696149",
+          "#8B8269",
+          "#ADA58F",
+          "#D0C9B7",
+          "#F4EEE0"
+        ]
+      },
+      "error": {
+        "role": "status",
+        "displayName": "Error Red",
+        "canonical": "#A12832",
+        "oklch": "oklch(47.3% 0.157 21.4)",
+        "tonalRamp": [
+          "#230000",
+          "#4A040E",
+          "#761D23",
+          "#A4353B",
+          "#CB595B",
+          "#E88483",
+          "#FFAFAD",
+          "#FFDBD8"
+        ]
+      },
+      "error-tint": {
+        "role": "status",
+        "displayName": "Error Tint",
+        "canonical": "#FDECEE",
+        "oklch": "oklch(95.7% 0.019 9.3)",
+        "tonalRamp": [
+          "#0F0A0A",
+          "#2A2324",
+          "#493F40",
+          "#6B5D5F",
+          "#8C7E80",
+          "#AEA1A3",
+          "#D1C6C7",
+          "#F4ECED"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Engine summary verdict only."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Page titles, report header, stat values."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Panel heads, report sections, modal titles."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Tables, forms, buttons, running text."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Uppercase eyebrows and table headers."
+      },
+      "metadata": {
+        "displayName": "Metadata",
+        "purpose": "Captions, hints, badges, source references."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "IDs, hashes, raw source text only."
+      }
+    },
+    "shadows": [
+      {
+        "name": "dialog",
+        "value": "0 25px 80px #102E3830",
+        "purpose": "Modal dialogs, over a #102E3870 backdrop with 3px blur."
+      },
+      {
+        "name": "float",
+        "value": "0 8px 30px #102E3830",
+        "purpose": "Toasts and the Messages popover."
+      },
+      {
+        "name": "pressed-tab",
+        "value": "0 1px 3px #1232",
+        "purpose": "Selected pill-tab segment."
+      }
+    ],
+    "focus": {
+      "value": "outline: 2px solid #102E38; outline-offset: 2px; box-shadow: 0 0 0 2px #FFFFFF",
+      "onDark": "outline: 2px solid #7CE6C3; outline-offset: 2px"
+    },
+    "motion": [
+      {
+        "name": "toast-timeout",
+        "value": "6s",
+        "purpose": "Non-error toasts auto-close; paused on hover/focus. Error toasts persist."
+      },
+      {
+        "name": "ease-out-expo",
+        "value": "cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "Currently exparsed only (120/200/320ms); the Desk has no motion tokens. Adopt when converging."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "xs",
+        "value": "380px"
+      },
+      {
+        "name": "topbar-wrap",
+        "value": "700px"
+      },
+      {
+        "name": "sm",
+        "value": "760px"
+      },
+      {
+        "name": "md",
+        "value": "1100px"
+      },
+      {
+        "name": "wide",
+        "value": "1500px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one forward action per view.",
+      "html": "<button class=\"ds-btn-primary\">Send report to Desk</button>",
+      "css": ".ds-btn-primary{font:700 .875rem/1.4286 Arial,Helvetica,sans-serif;border-radius:6px;min-height:36px;padding:8px 14px;cursor:pointer;transition:background .15s;background:#102E38;color:#FFFFFF;border:1px solid #102E38} .ds-btn-primary:hover{background:#1B414C} .ds-btn-primary:focus-visible{outline:2px solid #102E38;outline-offset:2px;box-shadow:0 0 0 2px #FFFFFF}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Default action button.",
+      "html": "<button class=\"ds-btn-secondary\">Export</button>",
+      "css": ".ds-btn-secondary{font:700 .875rem/1.4286 Arial,Helvetica,sans-serif;border-radius:6px;min-height:36px;padding:8px 14px;cursor:pointer;transition:background .15s;background:#FFFFFF;color:#102E38;border:1px solid #70828A} .ds-btn-secondary:hover{background:#F2F7F5} .ds-btn-secondary:focus-visible{outline:2px solid #102E38;outline-offset:2px;box-shadow:0 0 0 2px #FFFFFF}"
+    },
+    {
+      "name": "Subtle Button",
+      "kind": "button",
+      "refersTo": "button-subtle",
+      "description": "Tertiary and inline actions.",
+      "html": "<button class=\"ds-btn-subtle\">Reset filters</button>",
+      "css": ".ds-btn-subtle{font:700 .875rem/1.4286 Arial,Helvetica,sans-serif;border-radius:6px;min-height:36px;padding:8px 14px;cursor:pointer;transition:background .15s;background:transparent;color:#52656B;border:1px solid transparent} .ds-btn-subtle:hover{background:#F2F7F5;color:#102E38} .ds-btn-subtle:focus-visible{outline:2px solid #102E38;outline-offset:2px;box-shadow:0 0 0 2px #FFFFFF}"
+    },
+    {
+      "name": "Danger Button",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Destructive actions; never filled.",
+      "html": "<button class=\"ds-btn-danger\">Delete review</button>",
+      "css": ".ds-btn-danger{font:700 .875rem/1.4286 Arial,Helvetica,sans-serif;border-radius:6px;min-height:36px;padding:8px 14px;cursor:pointer;transition:background .15s;background:#FFFFFF;color:#A12832;border:1px solid #A12832} .ds-btn-danger:hover{background:#FDECEE} .ds-btn-danger:focus-visible{outline:2px solid #102E38;outline-offset:2px;box-shadow:0 0 0 2px #FFFFFF}"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Labelled field with Control border.",
+      "html": "<label class=\"ds-field\">Funder or entity<input class=\"ds-input\" placeholder=\"Search a funder, entity, description…\"></label>",
+      "css": ".ds-field{display:flex;flex-direction:column;gap:7px;font:700 .75rem/1.5 Arial,Helvetica,sans-serif;color:#52656B} .ds-input{font:400 .875rem/1.4286 Arial,Helvetica,sans-serif;color:#102E38;background:#FFFFFF;border:1px solid #70828A;border-radius:6px;padding:10px 11px} .ds-input:focus-visible{outline:2px solid #102E38;outline-offset:2px;box-shadow:0 0 0 2px #FFFFFF}"
+    },
+    {
+      "name": "Sidebar Navigation",
+      "kind": "nav",
+      "refersTo": "nav-item",
+      "description": "Harbor sidebar with Current-marked active item.",
+      "html": "<nav class=\"ds-nav\"><button class=\"ds-nav-item is-active\">Ledger explorer</button><button class=\"ds-nav-item\">Funding events</button><button class=\"ds-nav-item\">Reconciliation</button></nav>",
+      "css": ".ds-nav{background:#102E38;padding:16px;display:flex;flex-direction:column;gap:2px;width:248px} .ds-nav-item{font:400 .8125rem/1.5385 Arial,Helvetica,sans-serif;color:#D8E2DE;background:none;border:1px solid transparent;border-inline-start:3px solid transparent;border-radius:5px;min-height:44px;padding:10px;text-align:left;cursor:pointer} .ds-nav-item:hover{background:#1B414C;color:#FFFFFF} .ds-nav-item.is-active{background:#E5F2EE;color:#102E38;font-weight:700;border-inline-start-color:#008A79} .ds-nav-item:focus-visible{outline:2px solid #7CE6C3;outline-offset:2px}"
+    },
+    {
+      "name": "Status Badges",
+      "kind": "chip",
+      "refersTo": "badge-neutral",
+      "description": "One meaning per status pair.",
+      "html": "<span class=\"ds-badge\">UNVERIFIED</span> <span class=\"ds-badge ds-accepted\">PASS</span> <span class=\"ds-badge ds-review\">Review</span> <span class=\"ds-badge ds-error\">BREAK</span>",
+      "css": ".ds-badge{display:inline-block;font:700 .75rem/1.3333 Arial,Helvetica,sans-serif;padding:4px 8px;border-radius:4px;background:#EEF2F3;color:#52656B;white-space:nowrap} .ds-accepted{background:#E8F4EC;color:#176447} .ds-review{background:#FFF4D6;color:#855000} .ds-error{background:#FDECEE;color:#A12832}"
+    },
+    {
+      "name": "Stat Group",
+      "kind": "card",
+      "refersTo": "panel",
+      "description": "Hairline-divided figures inside one flat panel.",
+      "html": "<div class=\"ds-stats\"><div class=\"ds-stat\"><span>Posted credits</span><b>$6,362.40</b><small>Observed matching rows</small></div><div class=\"ds-stat\"><span>Excluded credits</span><b>$2,850.00</b><small>STRIP_* tags</small></div><div class=\"ds-stat\"><span>True revenue</span><b>$3,512.40</b><small>Gross − stripped</small></div></div>",
+      "css": ".ds-stats{display:grid;grid-template-columns:repeat(3,1fr);background:#FFFFFF;border:1px solid #D8E2DE;border-radius:8px;font-family:Arial,Helvetica,sans-serif;color:#102E38} .ds-stat{padding:16px 20px;border-right:1px solid #D8E2DE} .ds-stat:last-child{border:0} .ds-stat span,.ds-stat small{display:block;font-size:.75rem;line-height:1.5;color:#52656B} .ds-stat b{display:block;font-size:1.5rem;line-height:1.25;letter-spacing:-.5px;margin:8px 0 4px;font-variant-numeric:tabular-nums lining-nums}"
+    },
+    {
+      "name": "Engine Summary",
+      "kind": "custom",
+      "refersTo": "panel",
+      "description": "Signature verdict block; the only Display type.",
+      "html": "<section class=\"ds-engine\"><h2>INSUFFICIENT DATA</h2><p class=\"ds-reason\">No qualifying full month: 14 covered business days.</p><dl><div><dt>True revenue</dt><dd>$3,512.40</dd></div><div><dt>Live stack S</dt><dd>UNAVAILABLE</dd></div></dl></section>",
+      "css": ".ds-engine{border-inline-start:4px solid #008A79;background:#FFFFFF;padding:24px;font-family:Arial,Helvetica,sans-serif;color:#102E38} .ds-engine h2{font-size:clamp(1.6875rem,1rem + 1.75vw,2.5rem);line-height:1.1;letter-spacing:-.025em;margin:0 0 10px} .ds-reason{font-weight:650;font-size:.95rem;margin:6px 0} .ds-engine dl{display:flex;gap:12px 32px;flex-wrap:wrap;margin:16px 0 0;font-size:.875rem} .ds-engine dt{color:#52656B} .ds-engine dd{margin:0;font-weight:650;font-variant-numeric:tabular-nums}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Harbor Chart",
+    "overview": "A nautical chart is a working document. It has a deep, steady frame, fine and exact markings, and a single guiding color that shows you where the channel runs. Surge Workbench reads the same way. The Harbor navy frame (the sidebar, the shell bar and primary actions) holds the work steady. Paper and white surfaces carry the ledger. Hairline rules and tabular figures do the measuring. Current teal is the channel marker: it points to where you are and what matters, and it never decorates.\n\nThe mood is **calm but warm**. The precision is non-negotiable: flat surfaces, 1px rules, aligned numbers, and status colors that mean one thing each. The warmth comes from the green-tinted Paper canvas instead of grey, soft Selection tints instead of hard inversions, and Current teal markers on active and important elements. Mint appears only on dark Harbor ground, as a live-status dot, the active-tab underline and text selection. Density suits a desktop underwriting workday: 14px body text, 36px controls, 12–16px table cells.\n\nThis file documents the Review Desk, which follows the supplied Surge interface kit (`workbench/desk/brand/tokens.reference.json`, applied in `workbench/desk/style.css`) and is the canonical dialect. **Known divergence:** exparsed currently uses its own dialect, with Inter and IBM Plex Mono, Current-filled primary buttons, layered soft shadows, 12–16px radii and a dark theme. That is recorded drift, not an alternative standard. New work in exparsed should move toward this file.",
+    "keyCharacteristics": [
+      "A Harbor navy frame with Paper and white working surfaces. Light theme only.",
+      "Arial throughout, with tabular lining figures wherever numbers align.",
+      "Flat at rest. Shadows appear only on things that float above the page (dialogs, toasts, popovers).",
+      "Current teal as a marker (a border, rule or indicator), never as body text or a fill behind small white text.",
+      "Four status pairs (neutral, accepted, review, error), each a dark foreground on its own light tint.",
+      "Gently curved corners: 6px controls, 8px panels."
+    ],
+    "rules": [
+      {
+        "name": "The Marker Rule",
+        "body": "Current teal marks; it never speaks. Use it for borders, rules and indicators. Never use it for text or as a fill behind white text smaller than 18.66px bold.",
+        "section": "colors"
+      },
+      {
+        "name": "The One Meaning Rule",
+        "body": "Each status pair means exactly one thing. Never use Accepted green for a brand accent, Review amber for emphasis, or Error red for anything that isn't a failure or a destructive action.",
+        "section": "colors"
+      },
+      {
+        "name": "The Paper, Not Grey Rule",
+        "body": "Neutral grounds carry the green tint of Paper (#F2F7F5). Never introduce a cold grey canvas.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Rule",
+        "body": "Every number that can sit above or beside another number uses `font-variant-numeric: tabular-nums lining-nums` and is right-aligned in tables.",
+        "section": "typography"
+      },
+      {
+        "name": "The rem Rule",
+        "body": "All type sizes are written in `rem` against a 100% root, with `body` at 0.875rem. On coarse pointers, form fields never drop below 16px.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat-By-Default Rule",
+        "body": "Panels, cards, tables and stats never carry a shadow. If something needs to stand out, give it a rule, a tint or a Current marker.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** use Harbor (#102E38) for all body text and primary buttons, on Paper (#F2F7F5) or white grounds.",
+      "**Do** mark the current location or key result with Current (#008A79) as a 3–4px edge or rule.",
+      "**Do** set every aligned number in `tabular-nums lining-nums` and right-align numeric columns.",
+      "**Do** write sizes in `rem` and keep body text at 0.875rem.",
+      "**Do** use the shared focus treatment: a 2px Harbor outline at 2px offset with a 2px white halo.",
+      "**Do** support `forced-colors: active` by mapping tokens to system colors, as the Desk does today.",
+      "**Do** keep the report vocabulary (UNAVAILABLE, UNVERIFIED, N/A, NONE OBSERVED) visually distinct from figures, using Muted text or a neutral badge, never a status color that implies a pass or fail."
+    ],
+    "donts": [
+      "**Don't** put Current teal behind small white text or use it as a text color. At 4.3:1 against white it fails body-text contrast.",
+      "**Don't** add shadows to panels, cards, tables or stat groups.",
+      "**Don't** introduce a second type family for UI text. Mono is only for IDs, hashes and raw source text.",
+      "**Don't** use a status color for decoration or brand emphasis.",
+      "**Don't** add new exparsed-dialect tokens (Inter, 12–16px radii, soft layered shadows, dark theme) to the Desk or to new surfaces.",
+      "**Don't** use Mint on light grounds."
+    ]
+  }
+}

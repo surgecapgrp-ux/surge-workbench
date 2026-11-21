@@ -1,0 +1,361 @@
+{
+  "schema_version": "2.7-html",
+  "report_meta": {
+    "report_title": "Surge Capital Group — Underwriting Review",
+    "merchant_name": "Synthetic empty review",
+    "source_files": [],
+    "primary_account_id": null,
+    "report_scope": "UNVERIFIED — select a primary account.",
+    "generated_date": "2026-11-19",
+    "bank_holiday_basis": "Monday–Friday; bank holidays not adjusted",
+    "calculation_conventions": "Daily × 21.67; weekly × 52/12; biweekly × 26/12. Imported amounts use integer cents."
+  },
+  "decision": {
+    "verdict": "INSUFFICIENT DATA",
+    "headline_monthly": {
+      "cents": null,
+      "status": "UNAVAILABLE",
+      "detail": "Coverage, source classification, and independent review are incomplete.",
+      "evidence_ids": []
+    },
+    "headline_weekly": {
+      "cents": null,
+      "status": "UNAVAILABLE",
+      "detail": "Coverage, source classification, and independent review are incomplete.",
+      "evidence_ids": []
+    },
+    "headline_daily": {
+      "cents": null,
+      "status": "UNAVAILABLE",
+      "detail": "Coverage, source classification, and independent review are incomplete.",
+      "evidence_ids": []
+    },
+    "binding_constraint": "Coverage, source classification, and independent review are incomplete.",
+    "is_provisional": true,
+    "material_qualifications": [
+      "Coverage, source classification, and independent review are incomplete.",
+      "This workspace supports review. Independent discovery, attribution, position status, and capacity conclusions require analyst evidence."
+    ]
+  },
+  "coverage": {
+    "accounts": [],
+    "attribution_gate": {
+      "result": "INCOMPLETE",
+      "candidate_credits_reviewed": 0,
+      "candidate_credits_total": 0,
+      "triggers_reviewed": 0,
+      "triggers_total": 0,
+      "material_unresolved_links": [
+        "Funding attachment is not inferred from dates or names."
+      ],
+      "blocked_comparisons": [
+        "Coverage, source classification, and independent review are incomplete."
+      ],
+      "evidence_ids": []
+    },
+    "missing_accounts": []
+  },
+  "revenue": {
+    "months": [],
+    "tor": {
+      "cents": null,
+      "status": "UNAVAILABLE",
+      "detail": "Coverage, source classification, and independent review are incomplete.",
+      "evidence_ids": []
+    },
+    "last_three_average": {
+      "cents": null,
+      "status": "UNAVAILABLE",
+      "detail": "Coverage, source classification, and independent review are incomplete.",
+      "evidence_ids": []
+    },
+    "basis_r": {
+      "cents": null,
+      "status": "UNAVAILABLE",
+      "detail": "Coverage, source classification, and independent review are incomplete.",
+      "evidence_ids": []
+    },
+    "worst_month": {
+      "month": null,
+      "amount": {
+        "cents": null,
+        "status": "UNAVAILABLE",
+        "detail": "Coverage, source classification, and independent review are incomplete.",
+        "evidence_ids": []
+      }
+    },
+    "qualifying_month_count": 0,
+    "core_operation": "UNVERIFIED — requires independent business evidence.",
+    "streams": []
+  },
+  "mca_stack": {
+    "positions": [],
+    "watch_candidates": [],
+    "live_stack_s": {
+      "cents": null,
+      "status": "UNAVAILABLE",
+      "detail": "Coverage, source classification, and independent review are incomplete.",
+      "evidence_ids": []
+    },
+    "holdback_percent": null,
+    "live_position_count": null,
+    "material_unresolved_exposure": true,
+    "peak": {
+      "peak_month": null,
+      "peak_handled_monthly": {
+        "cents": null,
+        "status": "UNAVAILABLE",
+        "detail": "Coverage, source classification, and independent review are incomplete.",
+        "evidence_ids": []
+      },
+      "peak_weekly_equivalent": {
+        "cents": null,
+        "status": "UNAVAILABLE",
+        "detail": "Coverage, source classification, and independent review are incomplete.",
+        "evidence_ids": []
+      },
+      "peak_daily_equivalent": {
+        "cents": null,
+        "status": "UNAVAILABLE",
+        "detail": "Coverage, source classification, and independent review are incomplete.",
+        "evidence_ids": []
+      },
+      "peak_true_revenue": {
+        "cents": null,
+        "status": "UNAVAILABLE",
+        "detail": "Coverage, source classification, and independent review are incomplete.",
+        "evidence_ids": []
+      },
+      "current_monthly": {
+        "cents": null,
+        "status": "UNAVAILABLE",
+        "detail": "Coverage, source classification, and independent review are incomplete.",
+        "evidence_ids": []
+      },
+      "current_weekly": {
+        "cents": null,
+        "status": "UNAVAILABLE",
+        "detail": "Coverage, source classification, and independent review are incomplete.",
+        "evidence_ids": []
+      },
+      "current_daily": {
+        "cents": null,
+        "status": "UNAVAILABLE",
+        "detail": "Coverage, source classification, and independent review are incomplete.",
+        "evidence_ids": []
+      },
+      "drop_monthly": {
+        "cents": null,
+        "status": "UNAVAILABLE",
+        "detail": "Coverage, source classification, and independent review are incomplete.",
+        "evidence_ids": []
+      },
+      "drop_weekly": {
+        "cents": null,
+        "status": "UNAVAILABLE",
+        "detail": "Coverage, source classification, and independent review are incomplete.",
+        "evidence_ids": []
+      },
+      "drop_daily": {
+        "cents": null,
+        "status": "UNAVAILABLE",
+        "detail": "Coverage, source classification, and independent review are incomplete.",
+        "evidence_ids": []
+      },
+      "peak_positions": [],
+      "peak_holdback": null,
+      "drop_percent": null,
+      "comparison_basis": "Observed history versus modeled current. Live status and collection classification are not fully verified.",
+      "evidence_ids": []
+    }
+  },
+  "obligations": {
+    "rows": [],
+    "total_non_mca_o": {
+      "cents": null,
+      "status": "UNAVAILABLE",
+      "detail": "Coverage, source classification, and independent review are incomplete.",
+      "evidence_ids": []
+    }
+  },
+  "capacity": {
+    "basis_r": {
+      "cents": null,
+      "status": "UNAVAILABLE",
+      "detail": "Coverage, source classification, and independent review are incomplete.",
+      "evidence_ids": []
+    },
+    "live_stack_s": {
+      "cents": null,
+      "status": "UNAVAILABLE",
+      "detail": "Coverage, source classification, and independent review are incomplete.",
+      "evidence_ids": []
+    },
+    "obligations_o": {
+      "cents": null,
+      "status": "UNAVAILABLE",
+      "detail": "Coverage, source classification, and independent review are incomplete.",
+      "evidence_ids": []
+    },
+    "worst_month_w": {
+      "cents": null,
+      "status": "UNAVAILABLE",
+      "detail": "Coverage, source classification, and independent review are incomplete.",
+      "evidence_ids": []
+    },
+    "room_a": {
+      "cents": null,
+      "status": "UNAVAILABLE",
+      "detail": "Coverage, source classification, and independent review are incomplete.",
+      "evidence_ids": []
+    },
+    "room_b": {
+      "cents": null,
+      "status": "UNAVAILABLE",
+      "detail": "Coverage, source classification, and independent review are incomplete.",
+      "evidence_ids": []
+    },
+    "room_c": {
+      "cents": null,
+      "status": "UNAVAILABLE",
+      "detail": "Coverage, source classification, and independent review are incomplete.",
+      "evidence_ids": []
+    },
+    "room_d": {
+      "cents": null,
+      "status": "UNAVAILABLE",
+      "detail": "Coverage, source classification, and independent review are incomplete.",
+      "evidence_ids": []
+    },
+    "headline_monthly": {
+      "cents": null,
+      "status": "UNAVAILABLE",
+      "detail": "Coverage, source classification, and independent review are incomplete.",
+      "evidence_ids": []
+    },
+    "headline_weekly": {
+      "cents": null,
+      "status": "UNAVAILABLE",
+      "detail": "Coverage, source classification, and independent review are incomplete.",
+      "evidence_ids": []
+    },
+    "headline_daily": {
+      "cents": null,
+      "status": "UNAVAILABLE",
+      "detail": "Coverage, source classification, and independent review are incomplete.",
+      "evidence_ids": []
+    },
+    "conservative_monthly": {
+      "cents": null,
+      "status": "UNAVAILABLE",
+      "detail": "Coverage, source classification, and independent review are incomplete.",
+      "evidence_ids": []
+    },
+    "conservative_weekly": {
+      "cents": null,
+      "status": "UNAVAILABLE",
+      "detail": "Coverage, source classification, and independent review are incomplete.",
+      "evidence_ids": []
+    },
+    "conservative_daily": {
+      "cents": null,
+      "status": "UNAVAILABLE",
+      "detail": "Coverage, source classification, and independent review are incomplete.",
+      "evidence_ids": []
+    },
+    "stress_factor": 0.6,
+    "headline_percent_of_basis": null,
+    "conservative_percent_of_basis": null,
+    "headline_binding": "UNAVAILABLE",
+    "conservative_binding": "UNAVAILABLE",
+    "binding_explanation": "Coverage, source classification, and independent review are incomplete.",
+    "formula_conventions": "A=R−S; B=0.60R−S; C=R−S−O; D=0.60W−S. HEADLINE=max(0,min(B,C)); CONSERVATIVE=max(0,min(C,D)).",
+    "material_sensitivities": [
+      "Unknown live costs prevent supported ceilings."
+    ],
+    "evidence_ids": []
+  },
+  "returns": {
+    "chains": [],
+    "dismissed_markers": []
+  },
+  "liquidity": {
+    "overdraft_day_count": null,
+    "returned_nsf_chain_count": null,
+    "nsf_od_fee_count": null,
+    "thin_balance_day_count": null,
+    "flight_event_count": null,
+    "nsf_od_fee_total": {
+      "cents": null,
+      "status": "UNVERIFIED",
+      "detail": "No verified fee classification.",
+      "evidence_ids": []
+    },
+    "thin_balance_threshold": {
+      "cents": null,
+      "status": "UNAVAILABLE",
+      "detail": "Coverage, source classification, and independent review are incomplete.",
+      "evidence_ids": []
+    },
+    "lowest_verified_eod": {
+      "cents": null,
+      "status": "UNAVAILABLE",
+      "detail": "Coverage, source classification, and independent review are incomplete.",
+      "evidence_ids": []
+    },
+    "overdraft_dates": [],
+    "returned_nsf_breakdown": [],
+    "lowest_verified_eod_date": null,
+    "flight_events": [],
+    "sweep_to_return_chains": [],
+    "five_lowest_valid_eod_dates": [],
+    "secondary_account_notes": "Other accounts remain separate from the primary account calculations.",
+    "coverage_limits": "Chains are analyst-linked. EOD, return completeness, and destination evidence remain unverified.",
+    "evidence_ids": []
+  },
+  "conclusion": {
+    "will_pay_read": "INDETERMINATE. Character, failure mode, payment priorities, and return continuity require verified coverage. No merchant intent is inferred.",
+    "peak_mca_load": "UNAVAILABLE. Full-month cleared MCA collections and the modeled current stack require verification.",
+    "what_would_flip_this": "Complete account coverage, classify credits and debits, verify live position costs, resolve material candidates, and complete independent attribution review.",
+    "commingling": "INDETERMINATE. Personal ownership and destination evidence are unverified. Counts, volume, and percentages are unavailable.",
+    "additional_accounts_to_request": "UNVERIFIED. Review transfer identifiers, servicing accounts, processor flows, and missing periods. Record masked identity, reference, period, and reason.",
+    "disclaimer": "Capacity test with return/OD exception log. Not a fund recommendation."
+  },
+  "evidence": {
+    "items": [],
+    "source_crosswalk_notes": "Transaction IDs are generated report IDs, not bank-issued identifiers. Original source references remain separate."
+  },
+  "quality": {
+    "source_gaps": [],
+    "reconciliation_breaks": [],
+    "unresolved_candidates": [],
+    "provisional_assumptions": [
+      "Posted status follows the import selection. Cleared status requires manual source review.",
+      "Full calendar coverage requires analyst attestation. Bank holidays not adjusted."
+    ],
+    "blocked_comparisons": [
+      "Coverage, source classification, and independent review are incomplete."
+    ],
+    "missing_information": [
+      "Verified attribution, schedules, position status, EOD checkpoints, complete source coverage."
+    ],
+    "validation_checks": [
+      {
+        "name": "Ledger types, references, and category isolation",
+        "result": "PASS",
+        "detail": "Checked all transaction records."
+      },
+      {
+        "name": "V2.7 required fields, types, and status values",
+        "result": "PASS",
+        "detail": "Checked all required sections and populated records."
+      },
+      {
+        "name": "Full underwriting discovery and financial verification",
+        "result": "NOT RUN",
+        "detail": "Requires independent evidence review. Schema PASS is not underwriting approval."
+      }
+    ],
+    "overall_data_limit": "Coverage, source classification, and independent review are incomplete."
+  }
+}

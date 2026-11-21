@@ -1,0 +1,32 @@
+// The browser gate's baseline comparison (run.js compare), checked without a browser. Synthetic lines only.
+// 2026-11-09 review, finding 4: a ledger that went from 100 rows to 1 and stayed "verified" passed.
+const fs = require("fs"), os = require("os"), path = require("path");
+const { compare } = require("./run.js");
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cmp-"));
+const write = (name, rows) => { const f = path.join(dir, name); fs.writeFileSync(f, rows.map((r) => JSON.stringify(r)).join("\n") + "\n"); return f; };
+const base = { file: "a.csv", ledger: "a.csv", status: "verified", rows: 100, credits: 500000, debits: 250000 };
+const log = console.log; let fails = 0;
+function check(name, now, want, old = base, opts) {
+  console.log = () => {};
+  const got = compare(write("old.jsonl", [old]), write("new.jsonl", [now]), opts);
+  console.log = log;
+  const ok = got === want; if (!ok) fails++;
+  log((ok ? "PASS " : "FAIL ") + "compare: " + name + (ok ? "" : `   exit ${got}, want ${want}`));
+}
+check("same status and data passes", { ...base }, 0);
+check("100 rows -> 1, still verified, fails", { ...base, rows: 1 }, 1);
+check("a changed credit total fails", { ...base, credits: 499999 }, 1);
+check("a changed debit total fails", { ...base, debits: 0 }, 1);
+check("data missing from the run fails", { file: "a.csv", ledger: "a.csv", status: "verified" }, 1);
+check("a worse status still fails", { ...base, status: "partial" }, 1);
+check("a ledger missing from the run still fails", { ...base, ledger: "b.csv" }, 1);
+check("verified -> unparsed fails", { ...base, status: "unparsed" }, 1);
+check("a status not in RANK ranks lowest and fails", { ...base, status: "import" }, 1);
+// promote (allowImproved): a ledger whose status went up may change its rows and totals.
+const brk = { ...base, status: "breaks", rows: 90 }, up = { allowImproved: true };
+check("promote: breaks -> verified with new rows passes", { ...base }, 0, brk, up);
+check("promote: verified with changed rows still fails", { ...base, rows: 99 }, 1, base, up);
+check("without promote: breaks -> verified with new rows fails", { ...base }, 1, brk);
+fs.rmSync(dir, { recursive: true });
+log(fails ? `${fails} failed` : "compare: all pass");
+process.exit(fails ? 1 : 0);

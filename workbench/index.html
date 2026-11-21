@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Only this file's own script and style run (hashes below; update them when either changes: npm test checks). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-LhnRuBVMRn8qIHVA7OBnEYx2h5NSw8Cod9KREklGfHo='; style-src 'sha256-VvG8sS4RzeIuzFEH5a7Xs1PXLSoGmfNpXLoUttSmpUg='; img-src 'self'; frame-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Surge Workbench · exparsed + Review Desk</title>
+<link rel="icon" href="./desk/favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#102E38">
+<style>
+  :root{--harbor:#102E38;--current:#008A79;--mint:#7CE6C3;--paper:#F2F7F5;--bar:44px}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--paper);font-family:Arial,Helvetica,system-ui,sans-serif}
+  .bar{height:var(--bar);display:flex;align-items:center;gap:16px;padding:0 14px;background:var(--harbor);color:#fff}
+  .brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:14px;white-space:nowrap}
+  .brand img{width:24px;height:24px}
+  [role=tablist]{display:flex;gap:4px;height:100%;align-items:flex-end}
+  [role=tab]{font:inherit;font-size:13px;font-weight:600;color:#d7e6e2;background:transparent;border:0;border-bottom:3px solid transparent;
+    padding:0 14px;height:calc(var(--bar) - 6px);cursor:pointer;display:flex;align-items:center;gap:8px;
+    touch-action:manipulation;-webkit-tap-highlight-color:transparent;white-space:nowrap}
+  [role=tab]:hover{color:#fff;border-bottom-color:#ffffff55}
+  [role=tab][aria-selected=true]:hover{border-bottom-color:var(--mint)}
+  [role=tab][aria-selected=true]{color:#fff;border-bottom-color:var(--mint)}
+  [role=tab]:focus-visible{outline:2px solid #fff;outline-offset:-4px}
+  .note{margin-left:auto;font-size:11.5px;color:#b9cfca;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .panes{position:relative;height:calc(100% - var(--bar))}
+  [role=tabpanel]{position:absolute;inset:0}
+  [role=tabpanel][hidden]{display:none}
+  iframe{display:block;width:100%;height:100%;border:0;background:#fff}
+  @media (max-width:640px){.note{display:none}.brand span{display:none}}
+  @media (max-width:420px){.hint{display:none}.bar{gap:8px;padding:0 8px}[role=tab]{padding:0 8px}}
+</style>
+</head>
+<body>
+<header class="bar" aria-label="Workbench">
+  <div class="brand"><img src="./desk/brand/surge-symbol-reverse.svg" alt=""><span>Surge Workbench</span></div>
+  <div role="tablist" aria-label="Tools">
+    <button type="button" role="tab" id="tab-exparsed" aria-selected="true" data-pane="exparsed">1 · exparsed <span class="hint">(parse statements)</span></button>
+    <button type="button" role="tab" id="tab-desk" aria-selected="false" tabindex="-1" data-pane="desk">2 · Review Desk</button>
+  </div>
+  <div class="note" id="note">Desk transfers stay in this browser</div>
+</header>
+<main class="panes" aria-label="Workbench tools">
+  <!-- Both tools load once and stay alive; switching only hides one, so exparsed keeps its files. -->
+  <!-- The panel role sits on a wrapper: an iframe keeps its own role. -->
+  <div role="tabpanel" id="panel-exparsed" aria-labelledby="tab-exparsed"><iframe id="pane-exparsed" title="exparsed" data-src="./exparsed/index.html"></iframe></div>
+  <div role="tabpanel" id="panel-desk" aria-labelledby="tab-desk" hidden><iframe id="pane-desk" title="Review Desk" data-src="./desk/index.html"></iframe></div>
+</main>
+<script>
+  const tabs=[...document.querySelectorAll('[role=tab]')];
+  function show(name, focus){
+    const frame=document.getElementById("pane-"+name);
+    if(!frame.hasAttribute("src")) frame.src=frame.dataset.src;
+    for(const t of tabs){
+      const on=t.dataset.pane===name;
+      t.setAttribute('aria-selected', on); t.tabIndex=on?0:-1;
+      document.getElementById('panel-'+t.dataset.pane).hidden=!on;
+      if(on && focus) t.focus();
+    }
+    history.replaceState(null,'','#'+name);
+  }
+  tabs.forEach((t,i)=>{
+    t.addEventListener('click',()=>show(t.dataset.pane));
+    t.addEventListener('keydown',e=>{
+      const to={ArrowRight:tabs[(i+1)%tabs.length], ArrowLeft:tabs[(i+tabs.length-1)%tabs.length], Home:tabs[0], End:tabs[tabs.length-1]}[e.key];
+      if(to){ show(to.dataset.pane,true); e.preventDefault(); }
+    });
+  });
+  function showLocation(){show(location.hash==='#desk'?'desk':'exparsed');}
+  window.addEventListener('hashchange',showLocation);
+  showLocation();
+  // exparsed posts {type:'handoff'} after it saves a package; the desk opens its preview.
+  if('BroadcastChannel' in window){
+    new BroadcastChannel('surge-workbench').onmessage=e=>{
+      // Focus follows the switch: the Send button sits in the frame that is now hidden.
+      if(e.data && e.data.type==='handoff'){ show('desk'); const f=document.getElementById('pane-desk'); f.focus(); f.contentWindow.focus(); }
+    };
+  }
+</script>
+</body>
+</html>

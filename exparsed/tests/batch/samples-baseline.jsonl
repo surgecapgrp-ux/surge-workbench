@@ -1,0 +1,7 @@
+{"file": "chase-export.csv", "ledger": "chase-export.csv", "status": "verified", "rows": 3, "credits": 250000, "debits": 152500}
+{"file": "chase-export.xlsx", "ledger": "chase-export.xlsx", "status": "verified", "rows": 3, "credits": 250000, "debits": 152500}
+{"file": "chase-style.pdf", "ledger": "chase-style.pdf", "status": "verified", "rows": 3, "credits": 30000, "debits": 5000}
+{"file": "cu-combined.pdf", "ledger": "cu-combined.pdf", "status": "verified", "rows": 5, "credits": 331240, "debits": 182500}
+{"file": "line-printer.pdf", "ledger": "line-printer.pdf", "status": "verified", "rows": 2, "credits": 25000, "debits": 2500}
+{"file": "quicken.qfx", "ledger": "quicken.qfx", "status": "untestable", "rows": 3, "credits": 250000, "debits": 32500}
+{"file": "wells-export.csv", "ledger": "wells-export.csv", "status": "untestable", "rows": 3, "credits": 250000, "debits": 152500}

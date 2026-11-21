@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:uw:judgments:1",
+  "title": "LLM judgments (engine input)",
+  "description": "The only thing the LLM produces. Use as the structured-output schema for the call made with prompts/judge.md. engine/uw.py re-checks everything here and also verifies evidence quotes against source text.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ledger_sha256", "answers"],
+  "properties": {
+    "ledger_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "answers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["question_id"],
+        "properties": {
+          "question_id": {"type": "string", "pattern": "^Q-(credit|debit|core|character|document)-[0-9a-f]{10}$"},
+          "tag": {"type": "string", "description": "credit: a credit tag (STRIP_UNRESOLVED is the default) or unsure. debit_group: MCA, a debit tag, AMBIGUOUS_<LABEL> or unsure. character: LOW, ELEVATED, HIGH, INDETERMINATE or unsure, from the question's allowed list. document: CONTRACT, PAYOFF, HOLDBACK, UNRELATED or unsure, from the question's allowed list."},
+          "failure_mode": {"enum": ["CAPACITY", "POSSIBLE VOLITIONAL", "MIXED", "INDETERMINATE"], "description": "character only, from the question's allowed list."},
+          "funder": {"type": "string", "maxLength": 40},
+          "evidence": {"$ref": "#/$defs/evidence"},
+          "terminated": {"$ref": "#/$defs/evidence"},
+          "terms": {"$ref": "#/$defs/terms"},
+          "text": {"type": "string", "maxLength": 400, "description": "core_operation: at most 240 characters. character: at most 400."},
+          "reason": {"type": "string", "maxLength": 300}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "terms": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["amount", "quote"],
+      "description": "document only. quote is verbatim from the document and prints amount; date_quote is verbatim and prints good_through.",
+      "properties": {
+        "amount": {"type": "string", "description": "CONTRACT: the payment per period. PAYOFF: the payoff balance. Digits, optional cents."},
+        "frequency": {"enum": ["daily", "weekly", "biweekly", "monthly"], "description": "CONTRACT and HOLDBACK."},
+        "good_through": {"type": "string", "description": "PAYOFF only, YYYY-MM-DD."},
+        "quote": {"type": "string", "minLength": 3},
+        "date_quote": {"type": "string"}
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "quote"],
+      "properties": {
+        "kind": {"enum": ["bank_text", "sender_identified", "document"]},
+        "quote": {"type": "string", "minLength": 3, "description": "Verbatim substring of the transaction description, or of the document when kind is document."},
+        "doc_id": {"type": "string"}
+      }
+    }
+  }
+}

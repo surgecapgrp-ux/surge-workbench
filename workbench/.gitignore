@@ -1,0 +1,4 @@
+node_modules/
+.playwright-cli/
+e2e/.results/
+e2e/.report/
