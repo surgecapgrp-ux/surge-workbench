@@ -6067,7 +6067,8 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       if(!r || !r.ok || !r.questions) return [];
       var open={}; (r.audit && r.audit.questions_open || []).forEach(function(id){ open[id]=true; });
       // Answers the underwriter applied stay listed, filled in, so they can be checked or changed.
-      var mine={}; ((uw.judgments && uw.judgments.answers) || []).forEach(function(a){ if(a.reason==='underwriter' || (a.text && !a.tag && !a.reason)) mine[a.question_id]=a; });
+      // Only answered_by marks them: a model reply can carry any reason, so a reason never does.
+      var mine={}; ((uw.judgments && uw.judgments.answers) || []).forEach(function(a){ if(a.answered_by==='reviewer') mine[a.question_id]=a; });
       // V1.8: the character question is listed whenever it exists, answered or not, so an underwriter can override the labels.
       // snip: document questions (contract and payoff terms) are model-only; add a queue row when underwriters need to enter terms
       return r.questions.questions.filter(function(q){ return (open[q.question_id] && q.type!=='document') || q.type==='character' || mine[q.question_id]; }).map(function(q){
@@ -6094,11 +6095,13 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
           simKey: credit && (q.transactions||[]).length ? uwSimilarKey(q.transactions[0].description) : '' };
     }
     function uwSimilarKey(desc){ return String(desc||'').toUpperCase().replace(/[0-9]+/g,'#').replace(/[^A-Z#]+/g,' ').trim(); }
-    // picks [{ question_id, tag, funder, quote, text }] replace earlier answers for the same question; blank picks are dropped
+    // picks [{ question_id, tag, funder, quote, text }] replace earlier answers for the same question; blank picks are dropped.
+    // Every answer written here carries answered_by "reviewer", the only provenance the Desk trusts. Character
+    // answers also keep reason "underwriter": the engine reads it for "underwriter reading" in Table 8.
     function uwReviewJudgments(prev, sha, picks){
       var mine={}, out=[];
       picks.forEach(function(p){
-        var a={ question_id:p.question_id };
+        var a={ question_id:p.question_id, answered_by:'reviewer' };
         if(p.type==='character'){
           if(!p.tag) return;
           a.tag=p.tag; a.failure_mode=p.failure_mode||''; a.text=String(p.text||'').trim(); a.reason='underwriter';
@@ -6122,6 +6125,21 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var a=s.indexOf('{'), b=s.lastIndexOf('}');
       if(a>=0 && b>a){ try{ return JSON.parse(s.slice(a,b+1)); }catch(e){} }
       return null;
+    }
+    // Every parsed model reply passes through here (first call, retry, character read). A model cannot claim
+    // to be the reviewer: its answered_by is replaced with "model", and a reason of "underwriter" is dropped,
+    // because the engine labels a character answer with exactly that reason as the underwriter's reading.
+    var UW_REVIEWER_REASON=/^\s*underwriter\s*$/i;
+    function uwModelAnswers(j){
+      j.answers=j.answers.map(function(a){
+        if(!a || typeof a!=='object') return a;
+        var c=Object.assign({}, a);
+        delete c.answered_by;
+        if(typeof c.reason==='string' && UW_REVIEWER_REASON.test(c.reason)) delete c.reason;
+        c.answered_by='model';
+        return c;
+      });
+      return j;
     }
 
     // underwriting/schemas/judgments.schema.json without the keywords structured outputs reject
@@ -6152,7 +6170,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         history.push(r.assistant);
         var j=aiJsonFromText(r.text);
         if(!j || !Array.isArray(j.answers)) throw new Error('the model reply is not judgments JSON'+(r.stop==='max_tokens'||r.stop==='length'?' (cut off at the token limit)':''));
-        return j;
+        return uwModelAnswers(j);
       });
     }
     // run(judgmentsText or '') -> engine result. One retry when the engine rejects the judgments.
@@ -7863,7 +7881,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var short=cap.binding==='Insufficient counted months';
       var reason=short ? (counted?'Too few statement months qualify.':'No full statement month qualifies.') : (cap.binding||'');
       var status=cap.status==='INSUFFICIENT DATA' ? 'Insufficient data' : String(cap.status||r.status||'');
-      var answers=(uw.judgments && uw.judgments.answers)||[], mine=answers.filter(function(a){ return a.reason==='underwriter'; }).length;
+      var answers=(uw.judgments && uw.judgments.answers)||[], mine=answers.filter(function(a){ return a.answered_by==='reviewer'; }).length;
       var by=!answers.length ? 'Engine defaults' : [mine?mine+' underwriter':'', answers.length-mine?(answers.length-mine)+' model'+(uw.model?' ('+uw.model+')':''):''].filter(Boolean).join(' · ');
       var h=cap.headline;
       box.innerHTML='<h3 id="uwVerdictTitle">'+escapeHtml(status)+'</h3>'

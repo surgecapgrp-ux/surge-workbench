@@ -61,7 +61,7 @@ test('a cleared draft quote does not return through "Use for similar" or reach t
   const download = page.waitForEvent('download');
   await exparsed.locator('#uwDlJudg').click();
   const judgments = JSON.parse(await readFile(await (await download).path(), 'utf8'));
-  const mine = judgments.answers.filter((a: {reason?: string}) => a.reason === 'underwriter');
+  const mine = judgments.answers.filter((a: {answered_by?: string}) => a.answered_by === 'reviewer');
   expect(mine).toHaveLength(1);
   expect(mine[0]).toMatchObject({tag:'STRIP_TRANSFER', evidence:{kind:'bank_text', quote:'101'}});
   expect(JSON.stringify(judgments)).not.toContain('"202"');
