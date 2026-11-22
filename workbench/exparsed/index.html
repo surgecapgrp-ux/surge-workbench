@@ -7644,6 +7644,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         if(o.blob) originals.push({ name:o.name, type:o.blob.type||'', size:o.blob.size, blob:o.blob }); });
       if(uw.busy) throw Error('Wait for Underwrite to finish.');
       var pkg={ format:'exparsed-handoff-v1', id:(crypto.randomUUID?crypto.randomUUID():String(Date.now())), sentAt:new Date().toISOString(), ledger:ledger, originals:originals };
+      pkg.contentKey=await deskContentKey(ledger, originals, withReport);
       if(withReport){
         const {completedReport}=await import('../desk/engine-report.js');
         pkg.engineReport=completedReport(ledger, uw.ledgerText, uw.result, uw.judgments);
@@ -7651,15 +7652,28 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       const {openOutbox}=await import('../outbox.js');
       const db=await openOutbox();
       return new Promise(function(resolve,reject){
-        var tx=db.transaction('outbox','readwrite');
-        tx.objectStore('outbox').put(pkg);
-        tx.oncomplete=()=>resolve(pkg);
+        // One transaction reads and writes, so two sends of the same package cannot both pass the check.
+        var tx=db.transaction('outbox','readwrite'), store=tx.objectStore('outbox'), out=pkg, all=store.getAll();
+        all.onsuccess=function(){ var same=all.result.find(function(p){ return p.contentKey===pkg.contentKey; });
+          if(same){ same.alreadyWaiting=true; out=same; } else store.put(pkg); };
+        tx.oncomplete=()=>resolve(out);
         tx.onerror=tx.onabort=()=>reject(tx.error || Error('Storage write failed'));
         db.close();
-      }).then(function(){
-        try{ new BroadcastChannel('surge-workbench').postMessage({ type:'handoff', id:pkg.id, files:ledger.files.length }); }catch(e){}
-        return pkg;
+      }).then(function(sent){
+        // Also for a package already waiting: the Desk opens its preview, which is where the user is going.
+        try{ new BroadcastChannel('surge-workbench').postMessage({ type:'handoff', id:sent.id, files:ledger.files.length }); }catch(e){}
+        return sent;
       });
+    }
+    // Identifies what a package carries, not when it was sent: the ledger without its export time, each original's
+    // name, type and bytes, and for a report send the run's result and judgments. An identical package still waiting in
+    // the outbox is not written again. Once the Desk imports or discards it, the same batch can be sent again.
+    async function deskContentKey(ledger, originals, withReport){
+      var digest=async function(buf){ return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', buf)), function(b){ return b.toString(16).padStart(2,'0'); }).join(''); };
+      var files=await Promise.all(originals.map(async function(o){ return [o.name, o.type, o.size, await digest(await o.blob.arrayBuffer())]; }));
+      var body={ kind:withReport?'report':'ledger', ledger:Object.assign({}, ledger, { exportedAt:null }), originals:files,
+                 result:withReport?uw.result:null, judgments:withReport?uw.judgments:null };
+      return digest(new TextEncoder().encode(JSON.stringify(body)));
     }
     // Feedback goes to a live region beside the button (announced, never blocking).
     function sendStatus(text, isError){ var s=el('sendDeskStatus'); if(!s) return; s.className='send-status'+(isError?' err':''); s.textContent=text;
@@ -7667,18 +7681,25 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // The header's result goes to its status line; the report's result goes beside the report action, which stays
     // visible when the header is hidden (narrow screens with the panel open). Each send speaks in one place only.
     function uwSendResult(text, isError){ var s=el('uwSendResult'); s.className='uwsendresult'+(isError?' err':''); s.textContent=text||''; }
+    // One send at a time, from either control: a click while a send is in flight is ignored, even if other code has
+    // re-enabled the button meanwhile.
+    var sendInFlight=false;
     function sendFrom(button, withReport, done){
+      if(sendInFlight) return;
+      sendInFlight=true;
       button.disabled=true; button.setAttribute('aria-busy','true');
       if(withReport) uwSendResult(''); else sendStatus('Sending…');
       sendToDesk(withReport).then(function(pkg){ var n=pkg?pkg.ledger.files.length:0, files=n+' statement'+(n===1?'':'s');
                           if(!pkg) return withReport ? uwSendResult('Report not sent: load a statement first.', true) : sendStatus('Nothing to send: load a statement first.');
+                          if(pkg.alreadyWaiting) return withReport ? uwSendResult('This report is already waiting in Review Desk, so it was not sent again. Review it there and add it to a review.')
+                                                                   : sendStatus('These '+files+' are already waiting in the Review Desk, so they were not sent again.');
                           if(withReport) return uwSendResult('Report sent to Review Desk with '+files+(uwOpenCount(uw.result)?' ('+uwOpenText(uw.result)+')':'')+
                             '. Review it there and add it to a review; it has not been imported yet.');
                           sendStatus('Sent '+files+' to the Review Desk.'+(uw.result?' The underwriting report was not included: use Send report to Desk for it.':'')); },
                         function(e){ console.error(e); var why=e&&e.message||e;
                           if(withReport) uwSendResult('Report not sent. Nothing was added to Review Desk. Reason: '+String(why).replace(/\.?$/,'.')+' Select Send report to try again.', true);
                           else sendStatus('Could not send to the Review Desk ('+why+').', true); })
-        .then(function(){ button.removeAttribute('aria-busy'); done(); });
+        .then(function(){ sendInFlight=false; button.removeAttribute('aria-busy'); done(); });
     }
     if($sendDesk) $sendDesk.addEventListener('click',function(){ sendFrom($sendDesk, false, function(){ $sendDesk.disabled=$dlAll.disabled; }); });
     $dlIntegrity.addEventListener('click',function(){ var d=doneFiles(); if(d.length) saveText(lgIntegrityReport(d),'integrity-report.txt','text/plain;charset=utf-8'); });
