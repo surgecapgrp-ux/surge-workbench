@@ -82,6 +82,10 @@ test('a model reply that claims to be the reviewer is recorded and shown as the 
   await expect(x.locator('#uwVerdict')).not.toContainText(/\d+ underwriter/);
   await expect(x.locator('.uwq.applied')).toHaveCount(0);
   await expect(x.locator('.uwqstate').filter({hasText:/^Applied$/})).toHaveCount(0);
+  // The spoofed answers are listed as the model's, never as the reviewer's.
+  await expect(x.locator('.uwbadge-reviewer')).toHaveCount(0);
+  await expect(x.locator('.uwq.model .uwbadge')).toHaveText(Array(await x.locator('.uwq.model').count()).fill('MODEL JUDGMENT'));
+  expect(await x.locator('.uwq.model').count()).toBeGreaterThanOrEqual(3);
 
   await sendToDesk(workbench);
   const report = await savedReport(workbench);

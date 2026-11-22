@@ -166,3 +166,31 @@ test('the bare "underwriter" marker never shows as a reason, in the Desk or the 
   assert.match(html, /Reason: underwriter review of ACME/);
   assert.match(html, /REVIEWER DECISION/);
 });
+
+// Workflow 2 fix #2: the underwriter replaces some model answers in exparsed and leaves the rest. Each row keeps its own label.
+test('overridden answers are reviewer decisions and untouched model answers stay model judgments, in the Desk and the export', () => {
+  const r = report({answers:[
+    {question_id:'Q-credit-1', tag:'REV_DEPOSIT', reason:'underwriter', answered_by:'reviewer'},
+    {question_id:'Q-debit-1', tag:'MCA', funder:'ACME', reason:'recurring fixed debits', evidence:{kind:'bank_text', quote:'ACME FUNDING'}, answered_by:'model'},
+    {question_id:'Q-debit-2', tag:'MCA', reason:'same funder pattern', answered_by:'model'},
+    {question_id:'Q-core-1', text:'Restaurant with card sales.', answered_by:'reviewer'},
+    {question_id:'Q-character-1', tag:'LOW', failure_mode:'CAPACITY', text:'Paid through stress.', reason:'underwriter', answered_by:'reviewer'}]});
+  const p = engineProvenance(r);
+  assert.deepEqual(Object.fromEntries(p.rows.map(x => [x.id, x.by])),
+    {'Q-credit-1':'reviewer', 'Q-debit-1':'model', 'Q-debit-2':'model', 'Q-core-1':'reviewer', 'Q-character-1':'reviewer'});
+  assert.equal(p.character, 'reviewer');
+  assert.equal(p.classification(r.audit.transactions.find(t => t.txn_id === 't1')), 'reviewer');
+  assert.equal(p.classification(r.audit.transactions.find(t => t.txn_id === 't2')), 'model');
+  const expected = '<p>5 answers: 3 reviewer · 2 model · 0 source not recorded</p>';
+  assert.equal(counts(engineSummary(r, {answers:true, provenance:true})), expected);
+  const byId = Object.fromEntries(judgmentRows(r).map(row => [row[0].match(/Q-[\w-]+/)[0], row[2]]));
+  for (const id of ['Q-credit-1', 'Q-core-1', 'Q-character-1']) assert.match(byId[id], /REVIEWER DECISION/, id);
+  for (const id of ['Q-debit-1', 'Q-debit-2']) assert.match(byId[id], /MODEL JUDGMENT/, id);
+  const html = engineHTML(r);
+  assert.ok(html.includes(expected.replace(/<\/?p>/g, '')));
+  const table = html.slice(html.indexOf('id="engine-judgments"'), html.indexOf('</section>', html.indexOf('id="engine-judgments"')));
+  assert.equal((table.match(/provenance-reviewer">REVIEWER DECISION/g) || []).length, 3);
+  assert.equal((table.match(/provenance-model">MODEL JUDGMENT/g) || []).length, 2);
+  assert.match(html, /Reason: recurring fixed debits/);
+  assert.doesNotMatch(html, /Reason: \s*underwriter\s*</i);
+});

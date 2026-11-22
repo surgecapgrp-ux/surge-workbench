@@ -389,6 +389,25 @@
   .uwsrc{font:inherit; font-size:0.75rem; color:var(--uw-ink); background:none; border:0; padding:0; text-decoration:underline; text-underline-offset:2px; cursor:pointer; white-space:nowrap}
   .uwsrc:hover{text-decoration-thickness:2px}
   .uwwhy{margin-top:4px; font-size:0.8125rem; color:var(--uw-muted)}
+  /* Who answered, as on the Desk: a model judgment has a dashed rule (not settled), a reviewer decision a solid Harbor
+     rule. No status hue and no Current teal; the words carry the meaning. */
+  .uwbadge{margin-left:8px; border-radius:4px; display:inline-block; padding:3px 6px; font-size:0.75rem; line-height:1.3333; font-weight:700; white-space:nowrap; background:var(--uw-ground); color:var(--uw-ink)}
+  .uwbadge-model{border:1px dashed var(--uw-control)}
+  .uwbadge-reviewer{border:1px solid var(--uw-ink)}
+  .uwmodel{margin:8px 0 4px; padding:8px 0 8px 12px; border-inline-start:1px dashed var(--uw-control); font-size:0.8125rem}
+  .uwmodelh{margin:0 0 4px; font-weight:700}
+  .uwmodel dl{margin:0 0 8px; display:grid; gap:4px}
+  .uwmodel dl > div{display:grid; grid-template-columns:minmax(8rem, max-content) 1fr; gap:8px}
+  .uwmodel dt{color:var(--uw-muted)}
+  .uwmodel dd{margin:0; overflow-wrap:anywhere}
+  .uwmodel .uwquote{font-family:var(--font-mono)}
+  @media (max-width:520px){ .uwmodel dl > div{grid-template-columns:1fr; gap:0} }
+  @media (pointer:coarse){ .uwpanel select, .uwpanel input, .uwpanel textarea{font-size:1rem} }
+  @media (forced-colors:active){
+    .uwbadge-model{border:1px dashed CanvasText}
+    .uwmodel{border-inline-start:1px dashed CanvasText}
+    .uwbadge-reviewer{border:2px solid CanvasText; padding:2px 5px}
+  }
   /* Verdict: a flat white panel with the Current marker edge, as the Desk's decision summary. */
   .uwverdict{background:var(--uw-ground); border-inline-start:4px solid var(--uw-current); padding:16px 20px}
   .uwverdict h3{margin:0 0 4px; font-size:1.5rem; line-height:1.25; letter-spacing:-0.4px; font-weight:700}
@@ -6003,9 +6022,10 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     }
     // "STRIP_UNRESOLVED" -> "Unresolved (STRIP_UNRESOLVED)"; any other default text is shown as given.
     function uwNameDefault(text){ return String(text).replace(/\b(REV_[A-Z]+|STRIP_[A-Z]+|MCA|DEBT_SERVICE|PAYROLL|RENT|UTILITIES|INSURANCE|TAX|DIRECT_COST|OWNER_DRAW|TRANSFER_OUT|OTHER)\b/g, function(c){ return UW_TAGS[c] ? UW_TAGS[c][1]+' ('+c+')' : c; }); }
-    function uwDefineOn(sel, out, fallback){
+    // current, when given, is the model's answer: the blank choice keeps it rather than the engine default.
+    function uwDefineOn(sel, out, fallback, current){
       fallback=uwNameDefault(fallback);
-      function show(){ var v=sel.value; out.textContent=v==='unsure' ? 'The engine applies its default: '+fallback+'.' : v ? uwTagInfo(v).def : 'Current treatment: '+fallback+'.'; }
+      function show(){ var v=sel.value; out.textContent=v==='unsure' ? 'The engine applies its default: '+fallback+'.' : v ? uwTagInfo(v).def : current ? 'Current treatment: the model answer, '+current+'.' : 'Current treatment: '+fallback+'.'; }
       sel.addEventListener('change', show); show();
     }
     var uwFieldSeq=0;
@@ -6068,12 +6088,15 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var open={}; (r.audit && r.audit.questions_open || []).forEach(function(id){ open[id]=true; });
       // Answers the underwriter applied stay listed, filled in, so they can be checked or changed.
       // Only answered_by marks them: a model reply can carry any reason, so a reason never does.
-      var mine={}; ((uw.judgments && uw.judgments.answers) || []).forEach(function(a){ if(a.answered_by==='reviewer') mine[a.question_id]=a; });
+      // Model answers are listed too, shown as the model's and left as they are unless the underwriter replaces them.
+      var mine={}, model={}; ((uw.judgments && uw.judgments.answers) || []).forEach(function(a){
+        if(a.answered_by==='reviewer') mine[a.question_id]=a; else if(a.answered_by==='model') model[a.question_id]=a; });
       // V1.8: the character question is listed whenever it exists, answered or not, so an underwriter can override the labels.
       // snip: document questions (contract and payoff terms) are model-only; add a queue row when underwriters need to enter terms
-      return r.questions.questions.filter(function(q){ return (open[q.question_id] && q.type!=='document') || q.type==='character' || mine[q.question_id]; }).map(function(q){
-        return Object.assign(uwQueueItem(r, q), { applied:mine[q.question_id]||null });
-      }).sort(function(a,b){ return (a.applied?1:0)-(b.applied?1:0); });
+      var rank=function(it){ return it.applied ? 2 : it.model ? 1 : 0; };   // open questions, then model answers, then applied
+      return r.questions.questions.filter(function(q){ return q.type!=='document' && (open[q.question_id] || q.type==='character' || mine[q.question_id] || model[q.question_id]); }).map(function(q){
+        return Object.assign(uwQueueItem(r, q), { applied:mine[q.question_id]||null, model:(!mine[q.question_id] && model[q.question_id])||null });
+      }).sort(function(a,b){ return rank(a)-rank(b); });
     }
     function uwQueueItem(r, q){
         var credit=q.type==='credit', core=q.type==='core_operation';
@@ -8023,8 +8046,11 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       head.appendChild(cap); head.appendChild(apply); $uwQueue.appendChild(head);
       var qnote=document.createElement('p'); qnote.className='uwqnote'; qnote.setAttribute('role','alert'); qnote.hidden=true; $uwQueue.appendChild(qnote);
       var rows=items.map(function(it){
-        var d=document.createElement('div'); d.className='uwq'+(it.applied?' applied':'');
+        var d=document.createElement('div'); d.className='uwq'+(it.applied?' applied':it.model?' model':'');
         var t=document.createElement('div'); t.className='uwqt'; t.textContent=it.title;
+        // Who answered: the model's answer is a judgment to check, the underwriter's is the decision.
+        if(it.applied || it.model){ var bd=document.createElement('span'); bd.className='uwbadge '+(it.applied?'uwbadge-reviewer':'uwbadge-model');
+          bd.textContent=it.applied?'REVIEWER DECISION':'MODEL JUDGMENT'; t.appendChild(bd); }
         var st=document.createElement('span'); st.className='uwqstate'; t.appendChild(st); d.appendChild(t); d.stateEl=st;
         // The source rows sit in the question itself, so the evidence is read beside the answer.
         var ev=uwEvidenceTable(Array.from(new Set(it.refs||[])));
@@ -8035,6 +8061,26 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
           var ws=document.createElement('summary'); ws.textContent='Why the engine asks'; why.appendChild(ws);
           var wp=document.createElement('p'); wp.className='uwql'; wp.textContent=it.why.join('\n'); why.appendChild(wp);
           d.appendChild(why);
+        }
+        var m=it.model, useModel=null;
+        if(m){
+          var mb=document.createElement('div'); mb.className='uwmodel';
+          var mh=document.createElement('p'); mh.className='uwmodelh'; mh.textContent='Model answer'; mb.appendChild(mh);
+          var dl=document.createElement('dl'); mb.appendChild(dl);
+          var said=function(label, value, mono){ if(!value) return; var w=document.createElement('div'), dt=document.createElement('dt'), dd=document.createElement('dd');
+            dt.textContent=label; dd.textContent=value; if(mono) dd.className='uwquote'; w.appendChild(dt); w.appendChild(dd); dl.appendChild(w); };
+          var named=function(code){ return code ? uwTagInfo(code).label+' · '+code : ''; };
+          var character=it.type==='character';
+          said(character ? 'Payment behavior' : 'Classification', named(m.tag));
+          if(character) said('Evidence of payment failure', m.failure_mode ? uwTagInfo(m.failure_mode).label : '');
+          said('Funder', m.funder);
+          said('Quote', m.evidence && m.evidence.quote, true);
+          said('Termination quote', m.terminated && m.terminated.quote, true);
+          said(character ? 'Read' : 'Answer', m.text);
+          said('Reason', m.reason);
+          useModel=document.createElement('button'); useModel.type='button'; useModel.className='act small uwusemodel'; useModel.textContent='Use model answer';
+          mb.appendChild(useModel);
+          d.appendChild(mb);
         }
         var f=document.createElement('div'); f.className='uwqf'; d.appendChild(f);
         var row={ question_id:it.question_id };
@@ -8051,11 +8097,11 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
           row.type='character';
           var cs=document.createElement('select'), ms=document.createElement('select');
           cs.setAttribute('aria-label', 'character risk'); ms.setAttribute('aria-label', 'failure-mode evidence');
-          uwFillTags(cs, it.tags, 'Keep current read', false);
+          uwFillTags(cs, it.tags, m ? 'Keep model answer' : 'Keep current read', false);
           var none=document.createElement('option'); none.value=''; none.textContent='Not assessed'; ms.appendChild(none);
           it.modes.forEach(function(v){ var o=document.createElement('option'); o.value=v; o.textContent=uwTagInfo(v).label; ms.appendChild(o); });
           field('Payment behavior',cs,''); field('Evidence of payment failure',ms,''); row.tag=cs; row.mode=ms;
-          uwDefineOn(cs, cs.hint, 'INDETERMINATE, and WILL-PAY shows the counts only');
+          uwDefineOn(cs, cs.hint, 'INDETERMINATE, and WILL-PAY shows the counts only', m && m.tag ? uwTagInfo(m.tag).label : '');
           ms.addEventListener('change', function(){ ms.hint.textContent=ms.value ? uwTagInfo(ms.value).def : 'Required when you rate payment behavior.'; });
           row.text=input('Strongest fact, alternative explanation, and main data gap',true,'2 or 3 sentences, up to 400 characters. Describe conduct; never state intent as fact.',400);
           function needs(){ var rated=!!cs.value && cs.value!=='unsure'; ms.required=rated; row.text.required=rated; ms.dispatchEvent(new Event('change')); }
@@ -8064,16 +8110,16 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         else if(!it.tags.length){ row.text=input('How the business earns money',true,'One sentence, up to 240 characters, based on the revenue streams above.',240); }
         else {
           var sel=document.createElement('select'); sel.setAttribute('aria-label', 'tag for '+it.question_id);
-          uwFillTags(sel, it.tags, 'Keep current treatment', true);
+          uwFillTags(sel, it.tags, m ? 'Keep model answer' : 'Keep current treatment', true);
           field('Classification',sel,''); row.tag=sel;
-          uwDefineOn(sel, sel.hint, String(it.default||'engine default'));
+          uwDefineOn(sel, sel.hint, String(it.default||'engine default'), m && m.tag ? uwTagInfo(m.tag).label+' · '+m.tag : '');
           row.funder=input('Funder name',false,'As it appears in the payee name.');
           row.quote=input('Words from the transaction description',false,'Copy them exactly as printed, for example LOAN or ADVANCE. The engine rejects a quote it cannot find in the statement.');
           function shown(){ row.funder.parentElement.hidden=sel.value!=='MCA'; row.quote.parentElement.hidden=!UW_NEEDS_QUOTE.test(sel.value); row.funder.required=!row.funder.parentElement.hidden; row.quote.required=!row.quote.parentElement.hidden;
             // A quote hidden with its classification is discarded, so it cannot come back under a later one. Returning to an
             // applied answer's own classification shows that answer's quote again, as it did before.
             if(row.quote.parentElement.hidden) row.quote.value='';
-            else if(!row.quote.value && it.applied && it.applied.tag===sel.value && it.applied.evidence) row.quote.value=it.applied.evidence.quote||''; }
+            else if(!row.quote.value){ var had=[it.applied, it.model].filter(function(x){ return x && x.tag===sel.value && x.evidence; })[0]; if(had) row.quote.value=had.evidence.quote||''; } }
           sel.addEventListener('change', shown); shown();
         }
         // An applied answer is filled back in, so leaving it alone keeps it and changing it replaces it.
@@ -8087,24 +8133,35 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
           [row.tag,row.mode].forEach(function(c){ if(c) c.dispatchEvent(new Event('change')); });
         }
         row.it=it; row.base=uwPickKey(row);
+        // Copies the model's answer into the controls. The row is then ready to apply as the underwriter's own; nothing applies by itself.
+        if(useModel) useModel.addEventListener('click', function(){
+          if(row.tag){ row.tag.value=m.tag||''; row.tag.dispatchEvent(new Event('change')); }
+          if(row.mode){ row.mode.value=m.failure_mode||''; row.mode.dispatchEvent(new Event('change')); }
+          if(row.funder) row.funder.value=m.funder||'';
+          if(row.quote && !row.quote.parentElement.hidden) row.quote.value=(m.evidence && m.evidence.quote)||'';
+          if(row.text) row.text.value=m.text||'';
+          refresh(); if(d.offer) d.offer(); (row.tag||row.text).focus();
+        });
         $uwQueue.appendChild(d); return row;
       });
       function refresh(){
-        var open=0, ready=0, applied=0, openIds=(uw.result && uw.result.audit && uw.result.audit.questions_open) || [];
+        var open=0, ready=0, applied=0, model=0, openIds=(uw.result && uw.result.audit && uw.result.audit.questions_open) || [];
         rows.forEach(function(x){
           var changed=uwPickKey(x)!==x.base, isApplied=!!x.it.applied;
           if(isApplied) applied++; else if(openIds.indexOf(x.question_id)>=0) open++;   // the same count as the status line and the Desk
+          else if(x.it.model) model++;
           if(changed) ready++;
           x.box.classList.toggle('ready', changed);
           x.box.stateEl.textContent=changed ? 'Ready to apply' : isApplied ? 'Applied' : '';
         });
-        cap.textContent=[open+' open', applied?applied+' applied':'', ready?ready+' ready to apply':'Choose answers, then apply them'].filter(Boolean).join(' · ');
+        cap.textContent=[open+' open', model?model+' model':'', applied?applied+' applied':'', ready?ready+' ready to apply':'Choose answers, then apply them'].filter(Boolean).join(' · ');
         apply.disabled=!ready;
       }
       // "Use for similar credits": copy a credit answer to open credits with the same description pattern.
       rows.forEach(function(x){
         if(!x.it.simKey || !x.tag) return;
-        var sibs=function(){ return rows.filter(function(y){ return y!==x && y.it.simKey===x.it.simKey && !y.it.applied && !y.tag.value; }); };
+        // never a credit the model or the underwriter already answered: copying one answer replaces no other
+        var sibs=function(){ return rows.filter(function(y){ return y!==x && y.it.simKey===x.it.simKey && !y.it.applied && !y.it.model && !y.tag.value; }); };
         var btn=document.createElement('button'); btn.type='button'; btn.className='act small uwsim'; btn.hidden=true;
         x.tag.parentElement.appendChild(btn);
         function offer(){ var n=sibs().length; btn.hidden=!x.tag.value || !n; btn.textContent='Use for '+n+' similar credit'+(n===1?'':'s'); }
@@ -8128,7 +8185,9 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         var missing=$uwQueue.querySelector('input:invalid');
         if(!missing) missing=$uwQueue.querySelector('select:invalid, textarea:invalid');
         if(missing){missing.reportValidity();return;}
-        var picks=rows.map(function(r){ return { question_id:r.question_id, type:r.type, tag:r.tag&&r.tag.value, funder:r.funder&&r.funder.value, quote:r.quote&&r.quote.value, text:r.text&&r.text.value, failure_mode:r.mode&&r.mode.value }; });
+        // Only rows the underwriter changed are written. An untouched model answer stays the model's, and an untouched
+        // applied answer stays exactly as it was.
+        var picks=rows.filter(function(r){ return uwPickKey(r)!==r.base; }).map(function(r){ return { question_id:r.question_id, type:r.type, tag:r.tag&&r.tag.value, funder:r.funder&&r.funder.value, quote:r.quote&&r.quote.value, text:r.text&&r.text.value, failure_mode:r.mode&&r.mode.value }; });
         var j=uwReviewJudgments(uw.judgments, uw.result.questions.ledger_sha256, picks);
         const gen=uw.gen;
         uw.busy=true;
