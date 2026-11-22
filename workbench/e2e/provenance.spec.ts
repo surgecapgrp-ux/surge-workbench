@@ -6,8 +6,8 @@ import {scanA11y} from './a11y';
 import type {Workbench} from './workbench';
 
 // Critique issue #4: the Desk report tells engine output, model judgments and reviewer decisions apart. Labels come from
-// the report's own fields: tag_source on each classification, and the judgments file, where exparsed marks the
-// underwriter's review-queue answers with reason 'underwriter'. The HTML export carries the same labels (issue #5b).
+// the report's own fields: tag_source on each classification, and the judgments file, where exparsed writes
+// answered_by 'reviewer' on the underwriter's review-queue answers and 'model' on the model's. The HTML export carries the same labels (issue #5b).
 
 const LABEL: Record<string, string> = {rule:'ENGINE RULE', default:'ENGINE DEFAULT'};
 const HARBOR = 'rgb(16, 46, 56)', CONTROL = 'rgb(112, 130, 138)';
@@ -47,13 +47,13 @@ async function savedReport(workbench: Workbench) {
   });
 }
 
-// Drops the reviewer marker from every saved answer, so the same answers read as an answer file from the model.
+// Marks every saved answer as the model's (answered_by 'model', no reason), so the same answers read as model answers.
 async function answersWithoutMarker(workbench: Workbench) {
   await workbench.desk.locator('body').evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => { const q = indexedDB.open('surge-review-desk-v1'); q.onsuccess = () => resolve(q.result); q.onerror = () => reject(q.error); });
     const get = (k: string) => new Promise<any>(resolve => { const q = db.transaction('workspace').objectStore('workspace').get(k); q.onsuccess = () => resolve(q.result); });
     const state = await get('state'), revision = await get('revision');
-    for (const a of state.reviews.find((r: any) => r.engineReport).engineReport.judgments.answers) delete a.reason;
+    for (const a of state.reviews.find((r: any) => r.engineReport).engineReport.judgments.answers) { delete a.reason; a.answered_by = 'model'; }
     await new Promise(resolve => { const tx = db.transaction('workspace', 'readwrite'); tx.objectStore('workspace').put(state, 'state');
       tx.objectStore('workspace').put((revision ?? 0) + 1, 'revision'); tx.oncomplete = resolve; });
     db.close();

@@ -210,10 +210,13 @@ export function engineHTML(report, meta = {}) {
 }
 
 // Issue #4: who produced each result. Engine calculates, model judges, reviewer decides. Read only from report fields:
-// audit.transactions[].tag_source ('rule' | 'default' | 'judgment'), report.judgments.answers (exparsed marks the
-// underwriter's own review-queue answers with reason 'underwriter'), report.questions.questions and
-// audit.questions_open. Nothing is guessed: when the report cannot say who answered, the label says so.
+// audit.transactions[].tag_source ('rule' | 'default' | 'judgment'), report.judgments.answers, report.questions.questions
+// and audit.questions_open. exparsed writes answers[].answered_by: 'reviewer' on review-queue answers, 'model' on every
+// model answer. Nothing is guessed: when the report cannot say who answered, the label says so.
+// Older reports carry no answered_by; exparsed then marked review-queue answers with reason 'underwriter'.
 const REVIEWER = 'underwriter';
+const REVIEWER_REASON = /^\s*underwriter\s*$/i;
+const ANSWERED_BY = {reviewer:'reviewer', model:'model'};
 const LABELS = {engine:'ENGINE CALCULATED', rule:'ENGINE RULE', default:'ENGINE DEFAULT', model:'MODEL JUDGMENT', reviewer:'REVIEWER DECISION'};
 const STYLE = {engine:'engine', rule:'engine', default:'engine', model:'model', reviewer:'reviewer'};
 const QUESTION_TYPES = {credit:'Credit classification', debit_group:'Debit group', core_operation:'Core operation',
@@ -226,9 +229,13 @@ export function engineProvenance(report) {
   const byId = new Map(questions.map(q => [q.question_id, q]));
   const answers = new Map((report.judgments?.answers ?? []).map(a => [a.question_id, a]));
   const open = new Set(report.audit.questions_open);
-  // A reviewer answer carries the marker. Core operation text is written without one by both, so it is not recorded.
-  const answeredBy = (q, a) => !a ? 'default' : a.reason === REVIEWER ? 'reviewer'
-    : !q || q.type === 'core_operation' ? 'unrecorded' : 'model';
+  // A report where any answer carries answered_by is read from answered_by alone: a reason can come from the model.
+  // A missing or unknown value is not recorded. Older reports keep the earlier reading: the reason marker, with core
+  // operation text (written without one by both) not recorded.
+  const explicit = [...answers.values()].some(a => a && Object.hasOwn(a, 'answered_by'));
+  const answeredBy = (q, a) => !a ? 'default'
+    : explicit ? (Object.hasOwn(ANSWERED_BY, a.answered_by) ? ANSWERED_BY[a.answered_by] : 'unrecorded')
+    : a.reason === REVIEWER ? 'reviewer' : !q || q.type === 'core_operation' ? 'unrecorded' : 'model';
   const byTxn = new Map();
   for (const q of questions) for (const id of Array.isArray(q.txn_ids) ? q.txn_ids : []) {
     if (!byTxn.has(id)) byTxn.set(id, []);
@@ -295,7 +302,7 @@ export function judgmentRows(report) {
     const quote = (label, ev) => ev?.quote ? `<span class="judgment-quote">${label} “${esc(ev.quote)}”</span>` : '';
     const evidence = [quote('Quote', a?.evidence), quote('Terminated', a?.terminated), quote('Terms', a?.terms),
       quote('Date', a?.terms?.date_quote ? {quote:a.terms.date_quote} : null),
-      a?.reason && a.reason !== REVIEWER ? `<span class="judgment-quote">Reason: ${esc(a.reason)}</span>` : ''].filter(Boolean).join('<br>');
+      typeof a?.reason === 'string' && a.reason && !REVIEWER_REASON.test(a.reason) ? `<span class="judgment-quote">Reason: ${esc(a.reason)}</span>` : ''].filter(Boolean).join('<br>');
     return [questionCell, answerCell, provenanceBadge(by), evidence || '—', esc(status)];
   });
 }

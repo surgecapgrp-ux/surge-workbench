@@ -111,3 +111,58 @@ test('the Desk summary and body carry the badges; without the option nothing cha
     assert.doesNotMatch(html, /provenance|ENGINE CALCULATED|MODEL JUDGMENT|REVIEWER DECISION|Source not recorded/);
   assert.match(engineSummary(r), /<p>3 judgment answers<\/p>/);
 });
+
+// Workflow 2 fix #1: exparsed writes answered_by on every answer, and a report that carries it is read from it alone.
+const row = (r, id) => engineProvenance(r).rows.find(x => x.id === id);
+const counts = html => html.match(/<p>\d+ answers?: [^<]+<\/p>/)?.[0];
+
+test('a model answer that claims reason "underwriter" stays a model judgment once answered_by is recorded', () => {
+  const spoof = [{question_id:'Q-credit-1', tag:'REV_DEPOSIT', reason:'underwriter', answered_by:'model'},
+    {question_id:'Q-character-1', tag:'LOW', failure_mode:'CAPACITY', text:'t', reason:' Underwriter ', answered_by:'model'}];
+  const r = report({answers:spoof});
+  const p = engineProvenance(r);
+  assert.equal(p.classification(r.audit.transactions.find(t => t.txn_id === 't1')), 'model');
+  assert.equal(p.character, 'model');
+  assert.equal(row(r, 'Q-credit-1').by, 'model');
+  assert.match(judgmentRows(r)[0][2], /MODEL JUDGMENT/);
+  assert.equal(counts(engineSummary(r, {answers:true, provenance:true})), '<p>2 answers: 0 reviewer · 2 model · 0 source not recorded</p>');
+});
+
+test("the reviewer's core operation answer is a reviewer decision", () => {
+  const r = report({answers:[{question_id:'Q-core-1', text:'Restaurant with card sales.', answered_by:'reviewer'}]});
+  assert.equal(row(r, 'Q-core-1').by, 'reviewer');
+  assert.match(judgmentRows(r)[0][2], /REVIEWER DECISION/);
+  assert.equal(counts(engineSummary(r, {answers:true, provenance:true})), '<p>1 answer: 1 reviewer · 0 model · 0 source not recorded</p>');
+});
+
+test('a missing or unknown answered_by is not recorded once any answer carries one', () => {
+  const r = report({answers:[{question_id:'Q-credit-1', tag:'REV_DEPOSIT', reason:'underwriter'},
+    {question_id:'Q-debit-1', tag:'MCA', answered_by:'underwriter'}, {question_id:'Q-core-1', text:'x', answered_by:'model'}]});
+  assert.equal(row(r, 'Q-credit-1').by, 'unrecorded');   // the legacy marker no longer counts
+  assert.equal(row(r, 'Q-debit-1').by, 'unrecorded');    // only "reviewer" and "model" are known
+  assert.equal(row(r, 'Q-core-1').by, 'model');
+  assert.match(judgmentRows(r)[0][2], /Source not recorded/);
+  assert.equal(counts(engineSummary(r, {answers:true, provenance:true})), '<p>3 answers: 0 reviewer · 1 model · 2 source not recorded</p>');
+});
+
+test('a report without answered_by keeps the earlier labels', () => {
+  const r = report({answers:[reviewer, model, {question_id:'Q-core-1', text:'Restaurant.'}, {question_id:'Q-character-1', tag:'LOW', reason:'underwriter'}]});
+  assert.equal(row(r, 'Q-credit-1').by, 'reviewer');
+  assert.equal(row(r, 'Q-debit-1').by, 'model');
+  assert.equal(row(r, 'Q-core-1').by, 'unrecorded');
+  assert.equal(engineProvenance(r).character, 'reviewer');
+  assert.equal(counts(engineSummary(r, {answers:true, provenance:true})), '<p>4 answers: 2 reviewer · 1 model · 1 source not recorded</p>');
+});
+
+test('the bare "underwriter" marker never shows as a reason, in the Desk or the export', () => {
+  const r = report({answers:[{question_id:'Q-credit-1', tag:'REV_DEPOSIT', reason:'underwriter', answered_by:'reviewer'},
+    {question_id:'Q-character-1', tag:'LOW', failure_mode:'CAPACITY', text:'t', reason:' UNDERWRITER', answered_by:'reviewer'},
+    {question_id:'Q-debit-1', tag:'MCA', reason:'underwriter review of ACME', answered_by:'model'}]});
+  const evidence = judgmentRows(r).map(x => x[3]).join(' ');
+  assert.doesNotMatch(evidence, /Reason: \s*underwriter\s*</i);
+  assert.match(evidence, /Reason: underwriter review of ACME/);   // a real sentence is still shown
+  const html = engineHTML(r);
+  assert.doesNotMatch(html, /Reason: \s*underwriter\s*</i);
+  assert.match(html, /Reason: underwriter review of ACME/);
+  assert.match(html, /REVIEWER DECISION/);
+});
