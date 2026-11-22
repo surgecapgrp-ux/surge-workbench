@@ -160,7 +160,8 @@ dialog::backdrop{background:#102E3870;backdrop-filter:blur(3px)}
 .skip{position:absolute;top:-100px;left:10px;z-index:100;background:white;padding:12px}
 .skip:focus{top:10px}
 .report-section{padding:18px 0;border-bottom:1px solid var(--line)}
-.report-section .table-scroll{max-height:340px}
+/* Report tables grow to their full height; a wide table still scrolls sideways. */
+.report-section .table-scroll{max-height:none}
 .report-section td{max-width:350px;min-width:150px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.625rem}
 .report-section h3{padding:0 16px}
 .report-section caption{padding:10px 16px;text-align:left;font-size:.625rem;color:var(--muted)}
@@ -608,3 +609,18 @@ main{padding:24px}
 .source-line-cited{display:block;background:var(--selection);border-inline-start:3px solid var(--current);padding-inline-start:8px;margin-inline-start:-11px;scroll-margin-block:48px}
 @media(pointer:coarse){.source-button.cite-id{min-block-size:0}}
 @media(forced-colors:active){.source-line-cited{background:Canvas;border-inline-start-color:Highlight;outline:2px solid Highlight}}
+
+/* Issue #3: the report's answers, repeated from Table 8 and Table 4 inside the decision block, and the table index.
+   Jump targets keep a little room above them when scrolled to. */
+.report-section h3,#engine-will-pay{scroll-margin-block-start:16px}
+.engine-summary .engine-answers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 32px;margin-block:16px;padding-block:16px;border-block:1px solid var(--line)}
+.engine-answers>div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.engine-answers dt a{display:inline-flex;align-items:center;min-block-size:24px;font-weight:650;text-underline-offset:3px}
+.engine-answer-where{font-weight:400;color:var(--muted);white-space:pre}
+.engine-summary .engine-answers dd{font-weight:400}
+.engine-summary .engine-answers .engine-answer-lead{font-size:1rem;line-height:1.4;font-weight:650;overflow-wrap:anywhere}
+.engine-answer-figure{display:flex;justify-content:space-between;gap:12px}
+.engine-answer-figure .num{text-align:right;font-variant-numeric:tabular-nums lining-nums;white-space:nowrap}
+.engine-index{margin-block:0 16px}
+@media(max-width:760px){.engine-summary .engine-answers{grid-template-columns:1fr}}
+@media(pointer:coarse){.engine-answers dt a{min-block-size:44px}}
