@@ -53,7 +53,7 @@ export function engineSummary(report, opts = {}) {
   return `<section class="engine-summary" aria-label="Underwriting decision">
     <h2>${esc(status)}</h2>
     ${reason ? `<p class="engine-reason">${esc(reason)}</p>` : ''}
-    ${coverageShort ? '<p>Review the coverage notes for missing periods before you rerun underwriting.</p>' : ''}${opts.answers ? answersHTML(engineAnswers(report), opts.provenance ? engineProvenance(report) : null) : ''}
+    ${coverageShort ? '<p>Review the coverage notes for missing periods before you rerun underwriting.</p>' : ''}${opts.answers ? answersHTML(engineAnswers(report), opts.provenance ? engineProvenance(report) : null, opts.typeset ? cellHTML : esc) : ''}
     <dl><div><dt>Qualifying months</dt><dd>${counted} of ${months.length}</dd></div>
     <div><dt>Open questions</dt><dd>${audit.questions_open.length}</dd></div>
     ${from ? `<div><dt>Statement date range</dt><dd>${esc(from)} to ${esc(through)}</dd></div>` : ''}</dl>
@@ -62,6 +62,33 @@ export function engineSummary(report, opts = {}) {
     <p>exparsed engine ${esc(audit.engine_version)} · Policy ${esc(audit.policy_version)}</p>
     <p>${opts.provenance ? answerCounts(engineProvenance(report)) : `${judgments?.answers.length ?? 0} judgment answers`}</p></details>
   </section>`;
+}
+
+// Issue #5a, Desk only (opts.typeset). Figure columns, by table and exact column name as the engine's SPEC in
+// exparsed/underwriting/engine/uw.py prints them. A column not listed (or renamed by the engine) stays left-aligned.
+export const FIGURE_COLUMNS = {'2':['Days Counted','Gross Credits','Stripped Inflows','True Revenue'], '3':['Total Inflow Amount [CV]'],
+  '4':['Funding Amount','Monthly Cost'], '4b':['Monthly','Weekly','Daily'], '5':['Monthly Avg'],
+  '6':['Monthly','Weekly','Daily','% of Basis'], '7':['Amount'],
+  '8':['Max Monthly Payment','Max Weekly Payment','Max Daily Payment'], '9':['Value']};
+export const figureColumn = (table, column) => FIGURE_COLUMNS[table]?.includes(column) ?? false;
+// The fixed gap labels, exact case, leading the cell and followed by its end or a qualifier: "UNVERIFIED (Fee: $35.00)",
+// "N/A (OD-only)", "UNAVAILABLE; worst Jun-26". Lowercase engine text ("n/a", "none observed") is not the vocabulary
+// and stays plain. "—" counts only as the whole cell.
+const GAP = /^(UNAVAILABLE|UNVERIFIED|N\/A|NONE OBSERVED)(?=$|[\s(;:,])/;
+const GAP_CLASS = {UNAVAILABLE:'badge warning gap gap-review', UNVERIFIED:'badge warning gap gap-review',
+  'N/A':'gap gap-muted', 'NONE OBSERVED':'gap gap-muted'};
+const FIGURE = /^-?\$?\d/;   // "$46,665", "-$3,162", "$0", "36.4%", "30", "2, $70"
+// Fixed phrases kept on one line wherever they appear; their text and styling are unchanged.
+const KEEP = /INSUFFICIENT DATA|UNVERIFIED DATA|PROVISIONAL — INTEGRITY FAIL|NONE OBSERVED/g;
+const keep = html => html.replace(KEEP, '<span class="nobr">$&</span>');
+// A figure column's cell is right-aligned when it leads with a figure or is a gap label; a sentence stays left.
+export const alignRight = (table, column, text) => figureColumn(table, column) && (text === '—' || GAP.test(text) || FIGURE.test(text));
+// Every character of the cell is kept; only the leading gap label is wrapped.
+export function cellHTML(text) {
+  text = String(text ?? '');
+  if (text === '—') return '<span class="gap gap-dash">—</span>';
+  const m = GAP.exec(text);
+  return m ? `<span class="${GAP_CLASS[m[1]]}">${esc(m[1])}</span>${keep(esc(text.slice(m[1].length)))}` : keep(esc(text));
 }
 
 // opts.cite(text) returns HTML for a Table 4 Notes or Table 7 Descriptor cell, so the Desk can link the engine IDs
@@ -76,8 +103,8 @@ export function engineBody(report, opts = {}) {
     + '<p>Capacity test with return/OD exception log. Not a fund recommendation.</p>';
   const sections = report.tables.map((t,i) => `<section class="report-section"><h3 id="engine-table-${numbers[i]}">${esc(t.title)}</h3>
     <div class="table-scroll" role="region" tabindex="0" aria-label="${esc(t.title)}"><table>
-    <caption class="visually-hidden">${esc(t.title)}</caption><thead><tr>${t.columns.map(c => '<th scope="col">'+esc(c)+'</th>').join('')}</tr></thead>
-    <tbody>${t.rows.map(row => '<tr>'+row.map((c,iCol) => '<td data-label="'+esc(t.columns[iCol])+'">'+(i===0 && t.columns[iCol]?.toLowerCase()==='notes' && c.length>120 ? '<details><summary>Coverage notes</summary><p>'+esc(c)+'</p></details>' : opts.cite && citedColumn(t.title, t.columns[iCol]) ? opts.cite(c) : esc(c))+'</td>').join('')+'</tr>').join('')}</tbody></table></div>${i===1?'<p><strong>Core operation</strong> '+esc(audit.narrative.core)+'</p>':i===8?conclusion:''}</section>`).join('');
+    <caption class="visually-hidden">${esc(t.title)}</caption><thead><tr>${t.columns.map(c => '<th scope="col"'+(opts.typeset && figureColumn(numbers[i], c) ? ' class="num"' : '')+'>'+esc(c)+'</th>').join('')}</tr></thead>
+    <tbody>${t.rows.map(row => '<tr>'+row.map((c,iCol) => '<td'+(opts.typeset && alignRight(numbers[i], t.columns[iCol], c) ? ' class="num"' : '')+' data-label="'+esc(t.columns[iCol])+'">'+(i===0 && t.columns[iCol]?.toLowerCase()==='notes' && c.length>120 ? '<details><summary>Coverage notes</summary><p>'+esc(c)+'</p></details>' : opts.cite && citedColumn(t.title, t.columns[iCol]) ? opts.cite(c) : opts.typeset ? cellHTML(c) : esc(c))+'</td>').join('')+'</tr>').join('')}</tbody></table></div>${i===1?'<p><strong>Core operation</strong> '+esc(audit.narrative.core)+'</p>':i===8?conclusion:''}</section>`).join('');
   return sections;
 }
 
@@ -100,16 +127,16 @@ export function engineAnswers(report) {
     character:/^Character [^;]+/.exec(report.audit.narrative.will)?.[0] ?? null};
 }
 
-function answersHTML(a, prov) {
+function answersHTML(a, prov, cell = esc) {
   const missing = '<dd>See the table</dd>';
   const by = {'engine-table-8':'engine', 'engine-table-4':'engine', 'engine-will-pay':prov?.character};
   const jump = (id, label, where) => `<dt><a href="#${id}" data-jump="${id}">${label}<span class="engine-answer-where"> · ${where}</span></a>${prov ? ' '+provenanceBadge(by[id]) : ''}</dt>`;
   const pay = a.status === null && a.ceilings.every(c => c.value === null) ? missing
-    : (a.status === null ? '' : `<dd class="engine-answer-lead">${esc(a.status)}</dd>`)
-      + a.ceilings.filter(c => c.value !== null).map(c => `<dd class="engine-answer-figure"><span>${esc(c.label)}</span> <span class="num">${esc(c.value)}</span></dd>`).join('');
+    : (a.status === null ? '' : `<dd class="engine-answer-lead">${cell(a.status)}</dd>`)
+      + a.ceilings.filter(c => c.value !== null).map(c => `<dd class="engine-answer-figure"><span>${esc(c.label)}</span> <span class="num">${cell(c.value)}</span></dd>`).join('');
   const stack = a.counts === null && a.liveStack === null ? missing
     : (a.counts === null ? '' : `<dd class="engine-answer-lead">Y ${a.counts.Y} · U ${a.counts.U} · N ${a.counts.N}</dd>`)
-      + (a.liveStack === null ? '' : `<dd class="engine-answer-figure"><span>Total Live Stack</span> <span class="num">${esc(a.liveStack)}</span></dd>`);
+      + (a.liveStack === null ? '' : `<dd class="engine-answer-figure"><span>Total Live Stack</span> <span class="num">${cell(a.liveStack)}</span></dd>`);
   const will = a.character === null ? missing : `<dd class="engine-answer-lead">${esc(a.character)}</dd>`;
   return `<dl class="engine-answers">
     <div>${jump('engine-table-8', 'Can they pay', 'Table 8')}${pay}</div>
