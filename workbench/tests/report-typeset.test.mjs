@@ -1,5 +1,5 @@
 // Issue #5a: in the Desk, figure columns are right-aligned and each fixed gap label has its own treatment. No word of
-// the report changes, and the HTML export does not change.
+// the report changes, and the HTML export opts in (issue #5b).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -124,13 +124,13 @@ test('in the Desk body every table gets the right alignment and treatment, and n
   assert.equal(text(html), text(engineBody(r, {anchors:true})));
 });
 
-test('the answer strip uses the same treatment; without the option, and in the export, nothing changes', () => {
+test('the answer strip uses the same treatment; without the option nothing changes (the export opts in, issue #5b)', () => {
   const r = report();
   const strip = engineSummary(r, {answers:true, typeset:true});
   assert.match(strip, /<dd class="engine-answer-lead">YES \(<span class="nobr">UNVERIFIED DATA<\/span>\)<\/dd>/);
   assert.match(strip, /<span>Max Monthly Payment<\/span> <span class="num"><span class="badge warning gap gap-review">UNAVAILABLE<\/span><\/span>/);
   assert.match(strip, /<span>Total Live Stack<\/span> <span class="num">\$10,500<\/span>/);
   assert.equal(text(strip), text(engineSummary(r, {answers:true})));
-  for (const html of [engineSummary(r), engineSummary(r, {answers:true}), engineBody(r), engineBody(r, {anchors:true}), engineHTML(r)])
+  for (const html of [engineSummary(r), engineSummary(r, {answers:true}), engineBody(r), engineBody(r, {anchors:true})])
     assert.doesNotMatch(html, /<t[dh][^>]*class="num"|gap-|nobr/);
 });

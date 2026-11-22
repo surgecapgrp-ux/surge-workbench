@@ -5,7 +5,7 @@ import {reportInDesk} from './desk-report';
 
 // Critique issue #2, first slice: an engine ID cited in a Desk report note opens the cited row's source evidence with
 // that exact line marked. A citation that does not resolve to one row says so and marks nothing. The classifications
-// list shows date, direction and signed amount. The HTML export is unchanged.
+// list shows date, direction and signed amount. The HTML export links cited IDs to an appendix (issue #5b).
 
 const table = (workbench: Workbench, n: string) => workbench.desk.locator(`#engine-table-${n} + .table-scroll`);
 const dialog = (workbench: Workbench) => workbench.desk.getByRole('dialog', {name: 'Source evidence'});
@@ -127,4 +127,6 @@ test('the HTML export carries no cite controls', async ({workbench, page}, testI
   const html = await import('node:fs/promises').then(fs => fs.readFile(file!, 'utf8'));
   expect(html).toContain('Table 7 — RETURN/OD/BOUNCE Log');
   expect(html).not.toMatch(/data-cite|cite-id|<button/);
+  // Cited IDs are plain links to the appendix instead (issue #5b).
+  expect(html).toMatch(/<a href="#cited-1" class="cite-link">file acme-stack\.csv-[0-9a-f]{12}<\/a>/);
 });

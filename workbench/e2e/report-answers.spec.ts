@@ -6,7 +6,7 @@ import {reportInDesk} from './desk-report';
 
 // Critique issue #3: the Desk report answers "can they pay", "what is the stack" and "will-pay" inside the decision
 // block, word for word from Table 8, Table 4 and the Will-pay read, with links to those tables; a table index jumps to
-// any table; report tables are no longer clipped to a 340px inner scroll. The HTML export is unchanged.
+// any table; report tables are no longer clipped to a 340px inner scroll. The HTML export carries the strip (issue #5b).
 
 const strip = (w: Workbench) => w.desk.getByRole('region', {name: 'Underwriting decision'}).locator('.engine-answers');
 const region = (w: Workbench, n: string) => w.desk.locator(`#engine-table-${n} + .table-scroll`);
@@ -119,10 +119,14 @@ for (const [width, height] of [[1280, 800], [375, 812]] as const) {
   });
 }
 
-test('the HTML export carries no answer strip, jump links or Desk anchors', async ({workbench, page}, testInfo) => {
+test('the HTML export carries the answer strip with plain in-page links and no Desk jump hooks', async ({workbench, page}, testInfo) => {
   await reportInDesk(workbench, page, testInfo.outputPath('acme-stack.csv'));
   const file = await (await workbench.download(workbench.desk.getByRole('button', {name: 'Export HTML report'}))).path();
   const html = await readFile(file!, 'utf8');
   expect(html).toContain('<nav aria-label="Report tables"><a href="#engine-table-1">Table 1</a>');
-  expect(html).not.toMatch(/engine-answers|data-jump|engine-will-pay|engine-index/);
+  expect(html).toMatch(/<dl class="engine-answers">/);
+  for (const [href, label] of [['#engine-table-8', 'Can they pay'], ['#engine-table-4', 'Stack'], ['#engine-will-pay', 'Will-pay']])
+    expect(html).toContain(`<a href="${href}">${label}<span class="engine-answer-where">`);
+  expect(html).toContain('<p id="engine-will-pay">');
+  expect(html).not.toMatch(/data-jump|engine-index/);
 });

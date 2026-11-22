@@ -1,5 +1,5 @@
 // Issue #4: the Desk tells engine output, model judgments and reviewer decisions apart, from report fields only.
-// The HTML export does not change.
+// The HTML export opts in to the same labels (issue #5b).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {engineBody, engineHTML, engineProvenance, engineSummary, judgmentRows, provenanceBadge} from '../desk/engine-report.js';
@@ -97,7 +97,7 @@ test('the answers table lists answered and open questions with who answered and 
   assert.doesNotMatch(rows.flat().join(' ').replace(/<[^>]+>/g, ''), /approve|decline|recommend/i);
 });
 
-test('the Desk summary and body carry the badges; without the option, and in the export, nothing changes', () => {
+test('the Desk summary and body carry the badges; without the option nothing changes', () => {
   const r = report({answers:[reviewer, model, {question_id:'Q-character-1', tag:'LOW', reason:'underwriter'}]});
   const summary = engineSummary(r, {answers:true, provenance:true});
   assert.equal((summary.match(/ENGINE CALCULATED/g) || []).length, 2);   // Can they pay and Stack
@@ -107,7 +107,7 @@ test('the Desk summary and body carry the badges; without the option, and in the
   assert.match(engineBody(r, {anchors:true, provenance:true}),
     /<p id="engine-will-pay"><strong>Will-pay read<\/strong> <span class="badge provenance provenance-reviewer">REVIEWER DECISION<\/span> Character LOW; failure-mode evidence NONE \(model reading of engine evidence; capacity verdict independent\)\.<\/p>/);
   assert.equal(engineSummary(r, {answers:true}), engineSummary(r, {answers:true, provenance:false}));
-  for (const html of [engineSummary(r), engineSummary(r, {answers:true}), engineBody(r), engineHTML(r)])
+  for (const html of [engineSummary(r), engineSummary(r, {answers:true}), engineBody(r)])
     assert.doesNotMatch(html, /provenance|ENGINE CALCULATED|MODEL JUDGMENT|REVIEWER DECISION|Source not recorded/);
   assert.match(engineSummary(r), /<p>3 judgment answers<\/p>/);
 });

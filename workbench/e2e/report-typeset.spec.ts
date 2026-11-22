@@ -2,10 +2,10 @@ import {readFile} from 'node:fs/promises';
 import {expect, test} from './fixtures';
 import {scanA11y} from './a11y';
 import type {Workbench} from './workbench';
-import {reportInDesk} from './desk-report';
+import {plantGapLabels, reportInDesk} from './desk-report';
 
 // Critique issue #5a: in the Desk report, figure columns are right-aligned in tabular figures, each fixed gap label has
-// its own treatment, $0 stays a standard Harbor figure, and no label breaks mid-word. The HTML export is unchanged.
+// its own treatment, $0 stays a standard Harbor figure, and no label breaks mid-word. The HTML export opts in (issue #5b).
 
 const HARBOR = 'rgb(16, 46, 56)', MUTED = 'rgb(82, 101, 107)', REVIEW = 'rgb(133, 80, 0)', REVIEW_TINT = 'rgb(255, 244, 214)';
 const FIGURES: Record<string, string[]> = {'2':['Days Counted','Gross Credits','Stripped Inflows','True Revenue'], '3':['Total Inflow Amount [CV]'],
@@ -13,36 +13,6 @@ const FIGURES: Record<string, string[]> = {'2':['Days Counted','Gross Credits','
   '7':['Amount'], '8':['Max Monthly Payment','Max Weekly Payment','Max Daily Payment'], '9':['Value']};
 const TABLES = ['1','2','3','4','4b','5','6','7','8','9'];
 const region = (w: Workbench, n: string) => w.desk.locator(`#engine-table-${n} + .table-scroll`);
-
-// Synthetic gap labels planted in the saved report: [table, row, column, text]. The engine itself prints none of them
-// for this statement, so the spec writes them into the Desk's saved workspace and reloads.
-const PLANTED: [string, number, string, string][] = [
-  ['9', 0, 'Value', 'UNAVAILABLE'], ['9', 1, 'Value', 'NONE OBSERVED'],
-  ['7', 0, 'Amount', 'UNVERIFIED (Fee: $35.00)'], ['7', 0, 'Cured (≤2bd)?', 'N/A (OD-only)'],
-  ['8', 0, 'Max Monthly Payment', 'UNAVAILABLE'],
-  ['5', 0, 'Monthly Avg', '$0.00'],
-  ['5', 0, 'Basis (Counterparty/Evidence)', 'UNAVAILABLE; worst Jun-26 because the opening checkpoint for the primary account is missing from every statement'],
-  ['4b', 0, 'Detail', 'N/A'],
-];
-async function plantGapLabels(workbench: Workbench) {
-  await workbench.desk.locator('body').evaluate(async (_body, planted) => {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => { const q = indexedDB.open('surge-review-desk-v1'); q.onsuccess = () => resolve(q.result); q.onerror = () => reject(q.error); });
-    const get = (k: string) => new Promise<any>(resolve => { const q = db.transaction('workspace').objectStore('workspace').get(k); q.onsuccess = () => resolve(q.result); });
-    const state = await get('state'), revision = await get('revision');
-    const report = state.reviews.find((r: any) => r.engineReport).engineReport;
-    for (const [n, row, column, text] of planted) {
-      const t = report.tables.find((x: any) => x.title.startsWith(`Table ${n} `));
-      t.rows[row][t.columns.indexOf(column)] = text;
-    }
-    await new Promise(resolve => { const tx = db.transaction('workspace', 'readwrite'); tx.objectStore('workspace').put(state, 'state');
-      tx.objectStore('workspace').put((revision ?? 0) + 1, 'revision'); tx.oncomplete = resolve; });
-    db.close();
-  }, PLANTED);
-  await workbench.page.goto('/#desk');
-  await workbench.page.reload();
-  await expect(workbench.desk.locator('#page-title')).toBeAttached();
-  await workbench.openView('Underwriting report');
-}
 
 // Every report cell with its column, its classes and its computed alignment.
 async function reportCells(w: Workbench) {
@@ -160,11 +130,12 @@ for (const [width, height] of [[1280, 800], [375, 812]] as const) {
   });
 }
 
-test('the HTML export carries none of the Desk typography', async ({workbench, page}, testInfo) => {
+test('the HTML export carries the Desk typography', async ({workbench, page}, testInfo) => {
   await reportInDesk(workbench, page, testInfo.outputPath('acme-stack.csv'));
   await plantGapLabels(workbench);
   const file = await (await workbench.download(workbench.desk.getByRole('button', {name: 'Export HTML report'}))).path();
   const html = await readFile(file!, 'utf8');
-  expect(html).toContain('<td data-label="Value">UNAVAILABLE</td>');
-  expect(html).not.toMatch(/<t[dh][^>]*class="num"|class="[^"]*\bgap\b|class="nobr"/);
+  expect(html).toContain('<td class="num" data-label="Value"><span class="badge warning gap gap-review">UNAVAILABLE</span></td>');
+  expect(html).toContain('<td class="num" data-label="Value"><span class="gap gap-muted">NONE OBSERVED</span></td>');
+  expect(html).toMatch(/<th scope="col" class="num">Value<\/th>/);
 });
