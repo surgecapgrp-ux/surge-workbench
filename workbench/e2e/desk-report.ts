@@ -48,3 +48,33 @@ export async function reportInDesk(workbench: Workbench, page: Page, file: strin
   await workbench.importAll();
   await workbench.openView('Underwriting report');
 }
+
+// Synthetic gap labels planted in the saved report: [table, row, column, text]. The engine itself prints none of them
+// for this statement, so the spec writes them into the Desk's saved workspace and reloads.
+export const PLANTED: [string, number, string, string][] = [
+  ['9', 0, 'Value', 'UNAVAILABLE'], ['9', 1, 'Value', 'NONE OBSERVED'],
+  ['7', 0, 'Amount', 'UNVERIFIED (Fee: $35.00)'], ['7', 0, 'Cured (≤2bd)?', 'N/A (OD-only)'],
+  ['8', 0, 'Max Monthly Payment', 'UNAVAILABLE'],
+  ['5', 0, 'Monthly Avg', '$0.00'],
+  ['5', 0, 'Basis (Counterparty/Evidence)', 'UNAVAILABLE; worst Jun-26 because the opening checkpoint for the primary account is missing from every statement'],
+  ['4b', 0, 'Detail', 'N/A'],
+];
+export async function plantGapLabels(workbench: Workbench) {
+  await workbench.desk.locator('body').evaluate(async (_body, planted) => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => { const q = indexedDB.open('surge-review-desk-v1'); q.onsuccess = () => resolve(q.result); q.onerror = () => reject(q.error); });
+    const get = (k: string) => new Promise<any>(resolve => { const q = db.transaction('workspace').objectStore('workspace').get(k); q.onsuccess = () => resolve(q.result); });
+    const state = await get('state'), revision = await get('revision');
+    const report = state.reviews.find((r: any) => r.engineReport).engineReport;
+    for (const [n, row, column, text] of planted) {
+      const t = report.tables.find((x: any) => x.title.startsWith(`Table ${n} `));
+      t.rows[row][t.columns.indexOf(column)] = text;
+    }
+    await new Promise(resolve => { const tx = db.transaction('workspace', 'readwrite'); tx.objectStore('workspace').put(state, 'state');
+      tx.objectStore('workspace').put((revision ?? 0) + 1, 'revision'); tx.oncomplete = resolve; });
+    db.close();
+  }, PLANTED);
+  await workbench.page.goto('/#desk');
+  await workbench.page.reload();
+  await expect(workbench.desk.locator('#page-title')).toBeAttached();
+  await workbench.openView('Underwriting report');
+}

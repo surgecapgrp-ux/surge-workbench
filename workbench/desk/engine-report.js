@@ -1,4 +1,6 @@
-import {cents, esc, money} from './core.js';
+import {cents, citedSegments, esc, money} from './core.js';
+import {REPORT_LOGO} from './brand.js';
+import {EXPORT_CSS} from './export-style.js';
 
 const format = 'exparsed-underwriting-report-v1';
 const numbers = ['1','2','3','4','4b','5','6','7','8','9'];
@@ -53,14 +55,14 @@ export function engineSummary(report, opts = {}) {
   return `<section class="engine-summary" aria-label="Underwriting decision">
     <h2>${esc(status)}</h2>
     ${reason ? `<p class="engine-reason">${esc(reason)}</p>` : ''}
-    ${coverageShort ? '<p>Review the coverage notes for missing periods before you rerun underwriting.</p>' : ''}${opts.answers ? answersHTML(engineAnswers(report), opts.provenance ? engineProvenance(report) : null, opts.typeset ? cellHTML : esc) : ''}
+    ${coverageShort ? (opts.export ? '<p>Review the coverage notes for missing periods.</p>' : '<p>Review the coverage notes for missing periods before you rerun underwriting.</p>') : ''}${opts.answers ? answersHTML(engineAnswers(report), opts.provenance ? engineProvenance(report) : null, opts.typeset ? cellHTML : esc, opts.export) : ''}
     <dl><div><dt>Qualifying months</dt><dd>${counted} of ${months.length}</dd></div>
     <div><dt>Open questions</dt><dd>${audit.questions_open.length}</dd></div>
     ${from ? `<div><dt>Statement date range</dt><dd>${esc(from)} to ${esc(through)}</dd></div>` : ''}</dl>
-    ${coverageBlocks.length ? `<details><summary>Coverage flags</summary><ul>${coverageBlocks.map(flag => `<li>${esc(flag)}</li>`).join('')}</ul></details>` : ''}
+    ${opts.export ? exportDetails(report, coverageBlocks) : `${coverageBlocks.length ? `<details><summary>Coverage flags</summary><ul>${coverageBlocks.map(flag => `<li>${esc(flag)}</li>`).join('')}</ul></details>` : ''}
     <details><summary>Calculation details</summary>
     <p>exparsed engine ${esc(audit.engine_version)} · Policy ${esc(audit.policy_version)}</p>
-    <p>${opts.provenance ? answerCounts(engineProvenance(report)) : `${judgments?.answers.length ?? 0} judgment answers`}</p></details>
+    <p>${opts.provenance ? answerCounts(engineProvenance(report)) : `${judgments?.answers.length ?? 0} judgment answers`}</p></details>`}
   </section>`;
 }
 
@@ -104,7 +106,7 @@ export function engineBody(report, opts = {}) {
   const sections = report.tables.map((t,i) => `<section class="report-section"><h3 id="engine-table-${numbers[i]}">${esc(t.title)}</h3>
     <div class="table-scroll" role="region" tabindex="0" aria-label="${esc(t.title)}"><table>
     <caption class="visually-hidden">${esc(t.title)}</caption><thead><tr>${t.columns.map(c => '<th scope="col"'+(opts.typeset && figureColumn(numbers[i], c) ? ' class="num"' : '')+'>'+esc(c)+'</th>').join('')}</tr></thead>
-    <tbody>${t.rows.map(row => '<tr>'+row.map((c,iCol) => '<td'+(opts.typeset && alignRight(numbers[i], t.columns[iCol], c) ? ' class="num"' : '')+' data-label="'+esc(t.columns[iCol])+'">'+(i===0 && t.columns[iCol]?.toLowerCase()==='notes' && c.length>120 ? '<details><summary>Coverage notes</summary><p>'+esc(c)+'</p></details>' : opts.cite && citedColumn(t.title, t.columns[iCol]) ? opts.cite(c) : opts.typeset ? cellHTML(c) : esc(c))+'</td>').join('')+'</tr>').join('')}</tbody></table></div>${i===1?'<p><strong>Core operation</strong> '+esc(audit.narrative.core)+'</p>':i===8?conclusion:''}</section>`).join('');
+    <tbody>${t.rows.map(row => '<tr>'+row.map((c,iCol) => '<td'+(opts.typeset && alignRight(numbers[i], t.columns[iCol], c) ? ' class="num"' : '')+' data-label="'+esc(t.columns[iCol])+'">'+(i===0 && t.columns[iCol]?.toLowerCase()==='notes' && c.length>120 ? (opts.export ? '<p>'+esc(c)+'</p>' : '<details><summary>Coverage notes</summary><p>'+esc(c)+'</p></details>') : opts.cite && citedColumn(t.title, t.columns[iCol]) ? opts.cite(c) : opts.typeset ? cellHTML(c) : esc(c))+'</td>').join('')+'</tr>').join('')}</tbody></table></div>${i===1?'<p><strong>Core operation</strong> '+esc(audit.narrative.core)+'</p>':i===8?conclusion:''}</section>`).join('');
   return sections;
 }
 
@@ -127,10 +129,10 @@ export function engineAnswers(report) {
     character:/^Character [^;]+/.exec(report.audit.narrative.will)?.[0] ?? null};
 }
 
-function answersHTML(a, prov, cell = esc) {
+function answersHTML(a, prov, cell = esc, offline = false) {
   const missing = '<dd>See the table</dd>';
   const by = {'engine-table-8':'engine', 'engine-table-4':'engine', 'engine-will-pay':prov?.character};
-  const jump = (id, label, where) => `<dt><a href="#${id}" data-jump="${id}">${label}<span class="engine-answer-where"> · ${where}</span></a>${prov ? ' '+provenanceBadge(by[id]) : ''}</dt>`;
+  const jump = (id, label, where) => `<dt><a href="#${id}"${offline ? '' : ` data-jump="${id}"`}>${label}<span class="engine-answer-where"> · ${where}</span></a>${prov ? ' '+provenanceBadge(by[id]) : ''}</dt>`;
   const pay = a.status === null && a.ceilings.every(c => c.value === null) ? missing
     : (a.status === null ? '' : `<dd class="engine-answer-lead">${cell(a.status)}</dd>`)
       + a.ceilings.filter(c => c.value !== null).map(c => `<dd class="engine-answer-figure"><span>${esc(c.label)}</span> <span class="num">${cell(c.value)}</span></dd>`).join('');
@@ -144,12 +146,67 @@ function answersHTML(a, prov, cell = esc) {
     <div>${jump('engine-will-pay', 'Will-pay', 'Table 8')}${will}</div></dl>`;
 }
 
-export function engineHTML(report) {
-  const body = engineBody(report);
+// Issue #5b: the committee export. One self-contained file a reader who never opened the workbench can follow: the
+// Surge header with only the metadata the report or the Desk actually holds, the Desk's answer strip and provenance
+// badges, the open questions, the ten tables in the Desk's typography, the answers table, and the statement rows behind
+// each cited engine ID. Engine output is reused verbatim; the embedded report data is the JSON export, unchanged.
+// meta: {reviewName, exportedAt (ISO, the download time), citations (core.engineCitations), sourceNames (Map id→name)}.
+const stamp = iso => { const d = new Date(iso);
+  return typeof iso === 'string' && !Number.isNaN(d.getTime()) ? `<time datetime="${esc(iso)}">${d.toISOString().slice(0, 16).replace('T', ' ')} UTC</time>` : esc(iso); };
+const signed = n => Number.isSafeInteger(n) ? new Intl.NumberFormat('en-US', {style:'currency', currency:'USD', signDisplay:'exceptZero'}).format(n / 100) : money(null);
+const exportTable = (label, columns, rows, numeric = []) => `<div class="table-scroll" role="region" tabindex="0" aria-label="${esc(label)}"><table class="supplement">
+    <caption class="visually-hidden">${esc(label)}</caption><thead><tr>${columns.map((c, i) => `<th scope="col"${numeric.includes(i) ? ' class="num"' : ''}>${esc(c)}</th>`).join('')}</tr></thead>
+    <tbody>${rows.join('')}</tbody></table></div>`;
+function exportDetails(report, coverageBlocks) {
+  return (coverageBlocks.length ? `<h3>Coverage flags</h3><ul>${coverageBlocks.map(flag => `<li>${esc(flag)}</li>`).join('')}</ul>` : '')
+    + `<p>${answerCounts(engineProvenance(report))}</p>`;
+}
+const JUDGMENT_COLUMNS = ['Question', 'Answer', 'Answered by', 'Evidence', 'Status'];
+const judgmentTR = cells => '<tr>'+cells.map((c, i) => `<td data-label="${JUDGMENT_COLUMNS[i]}">${c}</td>`).join('')+'</tr>';
+const CITED_COLUMNS = ['#', 'Engine ID', 'Date', 'Amount', 'Description', 'Account', 'Source file', 'Source reference'];
+
+export function engineHTML(report, meta = {}) {
+  checkEngineReport(report);
+  const {audit, ledger} = report;
+  // Engine IDs in Table 4 Notes and Table 7 Descriptor link to the appendix, numbered in order of first citation.
+  const citations = meta.citations, cited = [];
+  const cite = text => citedSegments(text, citations).map(seg => {
+    if (!seg.id) return esc(seg.text);
+    const n = cited.includes(seg.id) ? cited.indexOf(seg.id) + 1 : cited.push(seg.id);
+    return `<a href="#cited-${n}" class="cite-link">${esc(seg.id)}</a>`;
+  }).join('');
+  const body = engineBody(report, {anchors:true, provenance:true, typeset:true, export:true, cite});
+  const name = typeof meta.reviewName === 'string' ? meta.reviewName.trim() : '';
+  const files = ledger.files.map(f => f?.name).filter(n => typeof n === 'string' && n);
+  const item = (label, value, cls) => `<div${cls ? ` class="${cls}"` : ''}><dt>${label}</dt><dd>${value}</dd></div>`;
+  const header = `<header class="report-head"><div class="report-logo">${REPORT_LOGO}</div>
+    <h1>${name ? esc(name) : 'Underwriting report'}</h1>${name ? '<p class="report-kind">Underwriting report</p>' : ''}
+    <dl class="report-meta">${[files.length ? item('Source statements', files.map(esc).join(' · ')) : '',
+      ledger.exportedAt ? item('Ledger exported', stamp(ledger.exportedAt)) : '', meta.exportedAt ? item('Report exported', stamp(meta.exportedAt)) : '',
+      item('Engine', `exparsed engine ${esc(audit.engine_version)}`), item('Policy', esc(audit.policy_version)),
+      item('Ledger SHA-256', esc(audit.ledger_sha256), 'report-hash')].join('')}</dl></header>`;
+  const prov = engineProvenance(report), answers = judgmentRows(report);
+  const openRows = answers.filter((_, i) => prov.rows[i].status === 'Open').map(judgmentTR);
+  const open = openRows.length ? `<section class="report-section judgment-answers" aria-labelledby="open-questions"><h2 id="open-questions">Open questions (${openRows.length})</h2>
+    ${exportTable('Open questions', JUDGMENT_COLUMNS, openRows)}</section>` : '';
+  const judgments = `<section class="report-section judgment-answers" aria-labelledby="engine-judgments"><h2 id="engine-judgments">Answers to the engine's questions (${prov.answered} answered · ${prov.open} open)</h2>
+    ${answers.length ? exportTable("Answers to the engine's questions", JUDGMENT_COLUMNS, answers.map(judgmentTR)) : ''}</section>`;
+  const appendix = cited.length ? `<section class="report-section cited-rows" aria-labelledby="cited-rows"><h2 id="cited-rows">Cited source rows</h2>
+    <p>Engine IDs cited in Table 4 Notes and Table 7 Descriptor, with the statement row each one matches.</p>
+    ${exportTable('Cited source rows', CITED_COLUMNS, cited.map((id, i) => {
+      const n = i + 1, row = citations.rows.get(id);
+      return `<tr id="cited-${n}"><td class="num" data-label="#">${n}</td><td data-label="Engine ID">${esc(id)}</td>` + (row
+        ? `<td data-label="Date">${esc(row.date)}</td><td class="num" data-label="Amount">${cellHTML(signed(row.amount))}</td><td data-label="Description">${esc(row.description)}</td>`
+          + `<td data-label="Account">${esc(row.account)}</td><td data-label="Source file">${esc(meta.sourceNames?.get(row.sourceId) ?? '')}</td><td data-label="Source reference">${esc(row.sourceRef)}</td>`
+        : `<td colspan="6">${esc(id)} could not be matched to exactly one ledger row.</td>`) + '</tr>';
+    }), [0, 3])}</section>` : '';
   const data = JSON.stringify(report).replace(/</g,'\\u003c');
-  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>exparsed underwriting report</title>
-    <style>.engine-summary{padding:1rem 1.25rem;border-inline-start:4px solid #008A79;background:#F2F7F5;color:#102E38;margin-block:1rem}.engine-summary h2{margin:0;font-size:1.8rem}.engine-summary dl{display:flex;flex-wrap:wrap;gap:1.5rem}.engine-summary dd{margin:0;font-weight:650}.engine-reason{font-weight:650}.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}nav{display:flex;flex-wrap:wrap;gap:1rem}td,th{overflow-wrap:anywhere}table{font-variant-numeric:tabular-nums}body{font:1rem/1.45 system-ui;margin:2rem}table{border-collapse:collapse}td,th{padding:.4rem;border:1px solid #999;text-align:left}.table-scroll{overflow:auto}@media print{.table-scroll{overflow:visible}table{font-size:8pt}}</style>
-    <main><h1>Underwriting report</h1>${engineSummary(report)}<nav aria-label="Report tables">${numbers.map(n=>`<a href="#engine-table-${n}">Table ${n}</a>`).join('')}</nav>${body}</main><script id="report-data" type="application/json">${data}</script></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${name ? esc(name)+' · ' : ''}Underwriting report</title>
+    <style>${EXPORT_CSS}</style></head><body>${header}
+    <main>${engineSummary(report, {answers:true, provenance:true, typeset:true, export:true})}${open}
+    <h2 id="report-tables">Report tables</h2><nav aria-label="Report tables">${numbers.map(n=>`<a href="#engine-table-${n}">Table ${n}</a>`).join('')}</nav>
+    <p class="engine-provenance-note">${provenanceBadge('engine')} Tables are engine calculated from the classifications.</p>${body}${judgments}${appendix}</main>
+    <script id="report-data" type="application/json">${data}</script></body></html>`;
 }
 
 // Issue #4: who produced each result. Engine calculates, model judges, reviewer decides. Read only from report fields:

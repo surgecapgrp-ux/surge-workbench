@@ -7,7 +7,7 @@ import type {Workbench} from './workbench';
 
 // Critique issue #4: the Desk report tells engine output, model judgments and reviewer decisions apart. Labels come from
 // the report's own fields: tag_source on each classification, and the judgments file, where exparsed marks the
-// underwriter's review-queue answers with reason 'underwriter'. The HTML export is unchanged.
+// underwriter's review-queue answers with reason 'underwriter'. The HTML export carries the same labels (issue #5b).
 
 const LABEL: Record<string, string> = {rule:'ENGINE RULE', default:'ENGINE DEFAULT'};
 const HARBOR = 'rgb(16, 46, 56)', CONTROL = 'rgb(112, 130, 138)';
@@ -125,10 +125,13 @@ test('engine output, engine defaults and the reviewer decision are labelled from
   expect((await borders(reviewer)).slice(0, 2)).toEqual(['solid', '2px']);
   await page.emulateMedia({forcedColors:'none'});
 
-  // Export: the engine's report, with none of the Desk's labels.
+  // Export (issue #5b): the same labels and the answers table, without the Desk's classification list.
   const html = await readFile((await (await workbench.download(desk.getByRole('button', {name:'Export HTML report'}))).path())!, 'utf8');
   // (The embedded ledger has its own PDF "provenance" field, so match the Desk's markup, not the word.)
-  expect(html).not.toMatch(/class="[^"]*provenance|engine-provenance-note|ENGINE CALCULATED|ENGINE DEFAULT|REVIEWER DECISION|MODEL JUDGMENT|Classified by|Answers to the engine/);
+  expect(html).toMatch(/<span class="badge provenance provenance-engine">ENGINE CALCULATED<\/span>/);
+  expect(html).toMatch(/<h2 id="engine-judgments">Answers to the engine's questions \(\d+ answered · \d+ open\)<\/h2>/);
+  expect(html).toMatch(/<td data-label="Answered by"><span class="badge provenance provenance-reviewer">REVIEWER DECISION<\/span><\/td>/);
+  expect(html).not.toMatch(/Classified by|data-jump|<button/);
 });
 
 test('an answer without the reviewer marker reads as a model judgment, dashed even in forced colours', async ({workbench, page}) => {

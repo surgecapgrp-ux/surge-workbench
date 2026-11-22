@@ -1,5 +1,5 @@
 // Issue #3: the Desk's answer strip repeats Table 8, Table 4 and the Will-pay read word for word, and the HTML export
-// does not change.
+// carries it with plain in-page links (issue #5b).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {engineAnswers, engineBody, engineHTML, engineSummary} from '../desk/engine-report.js';
@@ -55,9 +55,11 @@ test('a value the report does not carry is left out, never filled in', () => {
   assert.deepEqual([engineAnswers(report({t4})).counts, engineAnswers(report({t4})).liveStack], [null, null]);
 });
 
-test('without Desk options the summary, body and HTML export carry no strip, jumps or anchors', () => {
+test('without Desk options the summary and body carry no strip, jumps or anchors; the export has no jump hooks', () => {
   const r = report();
-  for (const html of [engineSummary(r), engineBody(r), engineHTML(r)])
+  for (const html of [engineSummary(r), engineBody(r)])
     assert.doesNotMatch(html, /engine-answers|data-jump|engine-will-pay/);
+  // The export carries the strip (issue #5b), with plain in-page links and no Desk jump hooks.
+  assert.doesNotMatch(engineHTML(r), /data-jump/);
   assert.match(engineBody(r, {anchors:true}), /<p id="engine-will-pay"><strong>Will-pay read<\/strong> Character ACCEPTABLE;/);
 });

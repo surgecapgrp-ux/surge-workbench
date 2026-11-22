@@ -75,9 +75,13 @@ test('a reviewed judgment reaches all ten report tables and its original evidenc
   }
   const html = await workbench.download(desk.getByRole('button',{name:'Export HTML report'}));
   const exported = await readFile(await html.path(),'utf8');
+  // The ten report tables (Tables 1–9 and 4b) keep a bare <table> under their own heading; the open questions, answers
+  // and cited-rows tables the export adds (issue #5b) are class="supplement" and are not counted.
   expect(exported.match(/<table>/g)).toHaveLength(10);
+  expect(exported.match(/<h3 id="engine-table-[^"]+">Table /g)).toHaveLength(10);
+  expect(exported.match(/<table(?: class="supplement")?>/g)!.length - exported.match(/<table class="supplement">/g)!.length).toBe(10);
   expect(exported).toContain('name="viewport"');
-  expect(exported.match(/href="#engine-table-/g)).toHaveLength(10);
+  expect(exported.match(/<nav aria-label="Report tables">(.*?)<\/nav>/)![1].match(/href="#engine-table-/g)).toHaveLength(10);
   expect(JSON.parse(exported.match(/<script id="report-data" type="application\/json">([\s\S]*?)<\/script>/)![1])).toEqual(report);
   await desk.getByText('Transaction classifications and source references').click();
   await desk.getByRole('button',{name:'chase-style.pdf p1 r1',exact:true}).click();
