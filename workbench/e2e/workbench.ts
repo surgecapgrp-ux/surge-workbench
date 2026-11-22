@@ -42,7 +42,7 @@ export class Workbench {
   async open(hash = '') {
     await this.page.goto('/' + hash);
     if(hash==='#desk') await expect(this.desk.locator('#page-title')).toBeAttached();
-    else await expect(this.exparsed.getByText('Add statements')).toBeAttached();
+    else await expect(this.exparsed.getByRole('button',{name:/^Add statements/})).toBeAttached();
     await expect(this.page.locator(hash==='#desk'?'#pane-exparsed':'#pane-desk')).not.toHaveAttribute('src',/.+/);
   }
 
@@ -55,7 +55,7 @@ export class Workbench {
   /** Same, through the file chooser a person gets by clicking the drop zone. */
   async chooseStatements(files: string[] = SAMPLES) {
     const chooser = this.page.waitForEvent('filechooser');
-    await this.exparsed.getByText('Add statements').click();
+    await this.exparsed.getByRole('button',{name:/^Add statements/}).click();
     await (await chooser).setFiles(files);
     await this.expectParsed(files.length);
   }

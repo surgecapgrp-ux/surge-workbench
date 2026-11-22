@@ -20,16 +20,19 @@ test('a reviewed judgment reaches all ten report tables and its original evidenc
   await expect(send).toBeEnabled({timeout:30000});
   const question = exparsed.locator('.uwq').filter({hasText:'Deposit Shared Branch'}).getByRole('combobox',{name:/tag for Q-credit/});
   const credit = exparsed.locator('.uwq').filter({hasText:'Deposit Shared Branch',has:exparsed.getByRole('combobox',{name:/tag for Q-credit/})});
-  await credit.getByText('Source evidence and current treatment',{exact:true}).click();
+  // The source rows show inside the question; each opens the statement with that row marked.
   await credit.getByRole('button',{name:/cu-combined\.pdf p\d+ r\d+/}).click();
   await expect(exparsed.getByRole('table',{name:/Extracted transactions/})).toBeVisible();
+  await expect(exparsed.locator('#statementPreview tr.hit')).toHaveCount(1);
   await exparsed.getByRole('button',{name:'Underwrite',exact:true}).click();
   await page.setViewportSize({width:375,height:812});
   await expect(question).toBeVisible();
   await page.setViewportSize({width:1280,height:800});
   await question.selectOption('REV_DEPOSIT');
   await exparsed.getByRole('button',{name:'Apply answers'}).click();
-  await expect(exparsed.locator('#uwStatus')).toContainText('underwriter answers applied');
+  await expect(exparsed.locator('#uwStatus')).toHaveText('Underwriter answers applied.');
+  const result = exparsed.getByRole('region',{name:'Insufficient data'});
+  await expect(result).toContainText('1 underwriter');
   await exparsed.getByText('Technical details',{exact:true}).click();
   const engineText = await exparsed.locator('#uwReport').innerText();
   await expect(send).toHaveText(/open questions?$/);
