@@ -74,3 +74,64 @@ export function chainResult(review,c){const find=id=>review.transactions.find(t=
 export function newReview(name){return {id:uid(),name,created:new Date().toISOString(),updated:new Date().toISOString(),sources:[],transactions:[],periods:[],chains:[],savedViews:[],primaryAccount:'',notes:''};}
 export const metric=(n=null,status=n===null?'UNAVAILABLE':'OBSERVED',detail='',evidence_ids=[])=>({cents:n,status,detail,evidence_ids});
 export const emptyReason='Coverage, source classification, and independent review are incomplete.';
+
+// Figure-to-source tracing. An engine ID cited in a report table resolves only when exactly one engine classification
+// carries it and its source reference links one-to-one to a Desk row (engineLinks). Anything else stays unresolved:
+// the Desk says so and never points at a nearby row.
+const citationIndexes=new WeakMap();
+export function engineCitations(review){
+  const engine=review.engineReport,links=engineLinks(review);
+  if(!links)return;
+  const cached=citationIndexes.get(review);
+  if(cached?.engine===engine&&cached.links===links)return cached.citations;
+  const rows=new Map(),bySuffix=new Map();
+  for(const item of engine.audit.transactions){
+    const id=item?.txn_id;
+    if(typeof id!=='string'||!/-[0-9a-f]{12}$/.test(id))continue;
+    if(rows.has(id)){rows.set(id,null);continue;}
+    const link=links.get(item.source_ref);
+    rows.set(id,link&&link.item===item?link.row:null);
+    const suffix=id.slice(-12);
+    if(!bySuffix.has(suffix))bySuffix.set(suffix,[]);
+    bySuffix.get(suffix).push(id);
+  }
+  const citations={rows,bySuffix};
+  citationIndexes.set(review,{engine,links,citations});
+  return citations;
+}
+// Splits report text into plain text and the engine IDs it cites. Only IDs from this report's classifications count,
+// matched whole: engine IDs can contain spaces and dots ("file statement.csv-0123456789ab").
+export function citedSegments(text,citations){
+  const out=[];let at=0;
+  if(citations)for(const m of String(text).matchAll(/[0-9a-f]{12}(?![0-9A-Za-z_])/g)){
+    const end=m.index+12;
+    const id=(citations.bySuffix.get(m[0])||[]).filter(x=>text.slice(end-x.length,end)===x&&!/[\w.-]/.test(text[end-x.length-1]||'')).sort((a,b)=>b.length-a.length)[0];
+    if(!id||end-id.length<at)continue;
+    if(end-id.length>at)out.push({text:text.slice(at,end-id.length)});
+    out.push({id});at=end;
+  }
+  if(at<text.length)out.push({text:text.slice(at)});
+  return out;
+}
+// Finds the line in an exparsed source's evidence text that holds a Desk row: the row's file block ("=== <file>"),
+// then its column line, then the row's position. The line must parse back to the row's date, amount, page and
+// description. Returns {line,lines} or {reason}: 'source' (not exparsed rows), 'file' (block not found exactly once),
+// 'row' (no line at that position), 'mismatch' (the line holds something else), 'preview' (past the preview limit).
+export function locateSourceLine(text,row,limit=150000){
+  const n=Number(String(row?.sourceRef||'').match(/row (\d+)$/)?.[1]);
+  if(typeof text!=='string'||!row?.exparsedFile||!n)return {reason:'source'};
+  const lines=text.split('\n'),header='=== '+row.exparsedFile;
+  const starts=lines.flatMap((l,i)=>l===header?[i]:[]);
+  if(starts.length!==1)return {reason:'file'};
+  let end=lines.findIndex((l,i)=>i>starts[0]&&l.startsWith('=== '));
+  if(end<0)end=lines.length;
+  const columns=lines.findIndex((l,i)=>i>starts[0]&&i<end&&l.startsWith('date|'));
+  const line=columns<0?-1:columns+n;
+  if(line<0||line>=end)return {reason:'row'};
+  const p=lines[line].split('|');
+  let amount=null;try{amount=cents(p[2]??'');}catch{}
+  if(p[0]!==row.date||amount!==row.amount||(p[5]??'').trim()!==row.description||(p[4]??'')!==String(row.raw?.[4]??''))return {reason:'mismatch'};
+  const offset=lines.slice(0,line).reduce((s,l)=>s+l.length+1,0);
+  if(offset+lines[line].length>limit)return {reason:'preview'};
+  return {line,lines};
+}

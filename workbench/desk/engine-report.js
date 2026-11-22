@@ -64,7 +64,10 @@ export function engineSummary(report) {
   </section>`;
 }
 
-export function engineBody(report) {
+// opts.cite(text) returns HTML for a Table 4 Notes or Table 7 Descriptor cell, so the Desk can link the engine IDs
+// cited there. Without it (the HTML export) every cell is plain escaped text.
+const citedColumn = (title, column) => (title.startsWith('Table 4 ') && column === 'Notes') || (title.startsWith('Table 7 ') && column === 'Descriptor');
+export function engineBody(report, opts = {}) {
   checkEngineReport(report);
   const {audit} = report;
   const conclusion = Object.entries(narratives).filter(([k])=>k!=='core')
@@ -73,7 +76,7 @@ export function engineBody(report) {
   const sections = report.tables.map((t,i) => `<section class="report-section"><h3 id="engine-table-${numbers[i]}">${esc(t.title)}</h3>
     <div class="table-scroll" role="region" tabindex="0" aria-label="${esc(t.title)}"><table>
     <caption class="visually-hidden">${esc(t.title)}</caption><thead><tr>${t.columns.map(c => '<th scope="col">'+esc(c)+'</th>').join('')}</tr></thead>
-    <tbody>${t.rows.map(row => '<tr>'+row.map((c,iCol) => '<td data-label="'+esc(t.columns[iCol])+'">'+(i===0 && t.columns[iCol]?.toLowerCase()==='notes' && c.length>120 ? '<details><summary>Coverage notes</summary><p>'+esc(c)+'</p></details>' : esc(c))+'</td>').join('')+'</tr>').join('')}</tbody></table></div>${i===1?'<p><strong>Core operation</strong> '+esc(audit.narrative.core)+'</p>':i===8?conclusion:''}</section>`).join('');
+    <tbody>${t.rows.map(row => '<tr>'+row.map((c,iCol) => '<td data-label="'+esc(t.columns[iCol])+'">'+(i===0 && t.columns[iCol]?.toLowerCase()==='notes' && c.length>120 ? '<details><summary>Coverage notes</summary><p>'+esc(c)+'</p></details>' : opts.cite && citedColumn(t.title, t.columns[iCol]) ? opts.cite(c) : esc(c))+'</td>').join('')+'</tr>').join('')}</tbody></table></div>${i===1?'<p><strong>Core operation</strong> '+esc(audit.narrative.core)+'</p>':i===8?conclusion:''}</section>`).join('');
   return sections;
 }
 

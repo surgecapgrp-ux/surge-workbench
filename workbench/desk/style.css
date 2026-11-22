@@ -601,3 +601,10 @@ main{padding:24px}
 .engine-sources ul{display:flex;flex-wrap:wrap;gap:4px 16px;list-style:none;padding:0;margin:4px 0}
 .engine-sources li{min-width:0;overflow-wrap:anywhere}
 .engine-downloads,.engine-snapshot{margin-block:12px}
+
+/* Figure-to-source tracing. A cited engine ID sits inside report text, so it keeps the text's line height (inline
+   targets are exempt from the 24px minimum). The cited source line takes the Selection ground and a Current marker. */
+.source-button.cite-id{min-block-size:0;padding:0;text-align:start;overflow-wrap:anywhere}
+.source-line-cited{display:block;background:var(--selection);border-inline-start:3px solid var(--current);padding-inline-start:8px;margin-inline-start:-11px;scroll-margin-block:48px}
+@media(pointer:coarse){.source-button.cite-id{min-block-size:0}}
+@media(forced-colors:active){.source-line-cited{background:Canvas;border-inline-start-color:Highlight;outline:2px solid Highlight}}
