@@ -1,4 +1,4 @@
-import {esc} from './core.js';
+import {cents, esc, money} from './core.js';
 
 const format = 'exparsed-underwriting-report-v1';
 const numbers = ['1','2','3','4','4b','5','6','7','8','9'];
@@ -53,14 +53,14 @@ export function engineSummary(report, opts = {}) {
   return `<section class="engine-summary" aria-label="Underwriting decision">
     <h2>${esc(status)}</h2>
     ${reason ? `<p class="engine-reason">${esc(reason)}</p>` : ''}
-    ${coverageShort ? '<p>Review the coverage notes for missing periods before you rerun underwriting.</p>' : ''}${opts.answers ? answersHTML(engineAnswers(report)) : ''}
+    ${coverageShort ? '<p>Review the coverage notes for missing periods before you rerun underwriting.</p>' : ''}${opts.answers ? answersHTML(engineAnswers(report), opts.provenance ? engineProvenance(report) : null) : ''}
     <dl><div><dt>Qualifying months</dt><dd>${counted} of ${months.length}</dd></div>
     <div><dt>Open questions</dt><dd>${audit.questions_open.length}</dd></div>
     ${from ? `<div><dt>Statement date range</dt><dd>${esc(from)} to ${esc(through)}</dd></div>` : ''}</dl>
     ${coverageBlocks.length ? `<details><summary>Coverage flags</summary><ul>${coverageBlocks.map(flag => `<li>${esc(flag)}</li>`).join('')}</ul></details>` : ''}
     <details><summary>Calculation details</summary>
     <p>exparsed engine ${esc(audit.engine_version)} · Policy ${esc(audit.policy_version)}</p>
-    <p>${judgments?.answers.length ?? 0} judgment answers</p></details>
+    <p>${opts.provenance ? answerCounts(engineProvenance(report)) : `${judgments?.answers.length ?? 0} judgment answers`}</p></details>
   </section>`;
 }
 
@@ -70,8 +70,9 @@ const citedColumn = (title, column) => (title.startsWith('Table 4 ') && column =
 export function engineBody(report, opts = {}) {
   checkEngineReport(report);
   const {audit} = report;
+  const will = opts.provenance ? provenanceBadge(engineProvenance(report).character)+' ' : '';
   const conclusion = Object.entries(narratives).filter(([k])=>k!=='core')
-    .map(([k,title])=>'<p'+(opts.anchors && k==='will' ? ' id="engine-will-pay"' : '')+'><strong>'+title+'</strong> '+esc(audit.narrative[k])+'</p>').join('')
+    .map(([k,title])=>'<p'+(opts.anchors && k==='will' ? ' id="engine-will-pay"' : '')+'><strong>'+title+'</strong> '+(k==='will' ? will : '')+esc(audit.narrative[k])+'</p>').join('')
     + '<p>Capacity test with return/OD exception log. Not a fund recommendation.</p>';
   const sections = report.tables.map((t,i) => `<section class="report-section"><h3 id="engine-table-${numbers[i]}">${esc(t.title)}</h3>
     <div class="table-scroll" role="region" tabindex="0" aria-label="${esc(t.title)}"><table>
@@ -99,9 +100,10 @@ export function engineAnswers(report) {
     character:/^Character [^;]+/.exec(report.audit.narrative.will)?.[0] ?? null};
 }
 
-function answersHTML(a) {
+function answersHTML(a, prov) {
   const missing = '<dd>See the table</dd>';
-  const jump = (id, label, where) => `<dt><a href="#${id}" data-jump="${id}">${label}<span class="engine-answer-where"> · ${where}</span></a></dt>`;
+  const by = {'engine-table-8':'engine', 'engine-table-4':'engine', 'engine-will-pay':prov?.character};
+  const jump = (id, label, where) => `<dt><a href="#${id}" data-jump="${id}">${label}<span class="engine-answer-where"> · ${where}</span></a>${prov ? ' '+provenanceBadge(by[id]) : ''}</dt>`;
   const pay = a.status === null && a.ceilings.every(c => c.value === null) ? missing
     : (a.status === null ? '' : `<dd class="engine-answer-lead">${esc(a.status)}</dd>`)
       + a.ceilings.filter(c => c.value !== null).map(c => `<dd class="engine-answer-figure"><span>${esc(c.label)}</span> <span class="num">${esc(c.value)}</span></dd>`).join('');
@@ -121,4 +123,95 @@ export function engineHTML(report) {
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>exparsed underwriting report</title>
     <style>.engine-summary{padding:1rem 1.25rem;border-inline-start:4px solid #008A79;background:#F2F7F5;color:#102E38;margin-block:1rem}.engine-summary h2{margin:0;font-size:1.8rem}.engine-summary dl{display:flex;flex-wrap:wrap;gap:1.5rem}.engine-summary dd{margin:0;font-weight:650}.engine-reason{font-weight:650}.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}nav{display:flex;flex-wrap:wrap;gap:1rem}td,th{overflow-wrap:anywhere}table{font-variant-numeric:tabular-nums}body{font:1rem/1.45 system-ui;margin:2rem}table{border-collapse:collapse}td,th{padding:.4rem;border:1px solid #999;text-align:left}.table-scroll{overflow:auto}@media print{.table-scroll{overflow:visible}table{font-size:8pt}}</style>
     <main><h1>Underwriting report</h1>${engineSummary(report)}<nav aria-label="Report tables">${numbers.map(n=>`<a href="#engine-table-${n}">Table ${n}</a>`).join('')}</nav>${body}</main><script id="report-data" type="application/json">${data}</script></html>`;
+}
+
+// Issue #4: who produced each result. Engine calculates, model judges, reviewer decides. Read only from report fields:
+// audit.transactions[].tag_source ('rule' | 'default' | 'judgment'), report.judgments.answers (exparsed marks the
+// underwriter's own review-queue answers with reason 'underwriter'), report.questions.questions and
+// audit.questions_open. Nothing is guessed: when the report cannot say who answered, the label says so.
+const REVIEWER = 'underwriter';
+const LABELS = {engine:'ENGINE CALCULATED', rule:'ENGINE RULE', default:'ENGINE DEFAULT', model:'MODEL JUDGMENT', reviewer:'REVIEWER DECISION'};
+const STYLE = {engine:'engine', rule:'engine', default:'engine', model:'model', reviewer:'reviewer'};
+const QUESTION_TYPES = {credit:'Credit classification', debit_group:'Debit group', core_operation:'Core operation',
+  character:'Character read', document:'Document'};
+const provenanceCache = new WeakMap();
+export function engineProvenance(report) {
+  checkEngineReport(report);
+  if (provenanceCache.has(report)) return provenanceCache.get(report);
+  const questions = report.questions.questions;
+  const byId = new Map(questions.map(q => [q.question_id, q]));
+  const answers = new Map((report.judgments?.answers ?? []).map(a => [a.question_id, a]));
+  const open = new Set(report.audit.questions_open);
+  // A reviewer answer carries the marker. Core operation text is written without one by both, so it is not recorded.
+  const answeredBy = (q, a) => !a ? 'default' : a.reason === REVIEWER ? 'reviewer'
+    : !q || q.type === 'core_operation' ? 'unrecorded' : 'model';
+  const byTxn = new Map();
+  for (const q of questions) for (const id of Array.isArray(q.txn_ids) ? q.txn_ids : []) {
+    if (!byTxn.has(id)) byTxn.set(id, []);
+    byTxn.get(id).push(q);
+  }
+  const classification = item => {
+    if (item.tag_source === 'rule' || item.tag_source === 'default') return item.tag_source;
+    if (item.tag_source !== 'judgment') return {raw:String(item.tag_source ?? '')};
+    // The one answer that names this transaction's question and set this transaction's tag.
+    const found = (byTxn.get(item.txn_id) ?? []).filter(q => answers.get(q.question_id)?.tag === item.tag);
+    return found.length === 1 ? answeredBy(found[0], answers.get(found[0].question_id)) : 'unrecorded';
+  };
+  const cq = questions.find(q => q.type === 'character'), ca = cq && answers.get(cq.question_id);
+  const character = !ca || ca.tag === 'unsure' ? 'default' : answeredBy(cq, ca);
+  // The answered and the open questions, in the engine's order; an answer to a question not listed comes last.
+  const listed = [...questions.filter(q => answers.has(q.question_id) || open.has(q.question_id)).map(q => [q, answers.get(q.question_id)]),
+    ...[...answers.values()].filter(a => !byId.has(a.question_id)).map(a => [null, a])];
+  const rows = listed.map(([q, a]) => ({question:q, answer:a ?? null, id:q?.question_id ?? a.question_id, by:answeredBy(q, a),
+    status:open.has(q?.question_id ?? a.question_id) ? 'Open' : a ? 'Answered' : 'Closed by engine'}));
+  const result = {classification, character, rows, open:open.size, answered:answers.size};
+  provenanceCache.set(report, result);
+  return result;
+}
+
+export function provenanceBadge(by) {
+  if (by === 'unrecorded') return '<span class="provenance-unrecorded">Source not recorded</span>';
+  if (by?.raw !== undefined) return `<span class="badge">${esc(by.raw)}</span>`;
+  return `<span class="badge provenance provenance-${STYLE[by]}">${LABELS[by]}</span>`;
+}
+
+function answerCounts(prov) {
+  const n = k => prov.rows.filter(r => r.answer && r.by === k).length;
+  return `${prov.answered} ${prov.answered === 1 ? 'answer' : 'answers'}: ${n('reviewer')} reviewer · ${n('model')} model · ${n('unrecorded')} source not recorded`;
+}
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const amountOf = value => { try { return money(cents(String(value))); } catch { return String(value); } };
+function subjectOf(q) {
+  if (!q) return '';
+  if (q.type === 'credit') {
+    const t = Array.isArray(q.transactions) ? q.transactions[0] : null;
+    const n = q.count ?? q.txn_ids?.length ?? 1, more = n > 1 ? ` · ${plural(n, 'transaction')}` : '';
+    return t ? `${t.date} · ${amountOf(t.amount)} · ${t.description}${more}` : more.slice(3);
+  }
+  if (q.type === 'debit_group') return `${q.descriptor ?? ''} · ${plural(q.count ?? q.txn_ids?.length ?? 0, 'debit')}`;
+  if (q.type === 'document') return `${q.doc_id ?? ''} · ${q.kind ?? ''}`;
+  return '';
+}
+// Rows for the Desk's answers table: Question · Answer · Answered by · Evidence · Status, all escaped.
+export function judgmentRows(report) {
+  const prov = engineProvenance(report);
+  return prov.rows.map(({question:q, answer:a, id, by, status}) => {
+    const type = q ? QUESTION_TYPES[q.type] ?? q.type : 'Question not listed';
+    const subject = subjectOf(q);
+    const questionCell = `<strong>${esc(type)}</strong>${subject ? `<br>${esc(subject)}` : ''}<br><span class="small">${esc(id)}</span>`;
+    let answerCell;
+    if (!a) answerCell = `No answer. Default: ${esc(q?.default ?? '—')}`;
+    else {
+      const parts = [a.tag, a.failure_mode ? `Failure mode ${a.failure_mode}` : '', a.funder ? `Funder ${a.funder}` : '',
+        a.terms ? [a.terms.amount && `Amount ${a.terms.amount}`, a.terms.frequency, a.terms.good_through && `Good through ${a.terms.good_through}`].filter(Boolean).join(' · ') : '']
+        .filter(Boolean).map(esc).join(' · ');
+      answerCell = (parts || '') + (a.text ? `${parts ? '<br>' : ''}<span class="judgment-text">${esc(a.text)}</span>` : '') || '—';
+    }
+    const quote = (label, ev) => ev?.quote ? `<span class="judgment-quote">${label} “${esc(ev.quote)}”</span>` : '';
+    const evidence = [quote('Quote', a?.evidence), quote('Terminated', a?.terminated), quote('Terms', a?.terms),
+      quote('Date', a?.terms?.date_quote ? {quote:a.terms.date_quote} : null),
+      a?.reason && a.reason !== REVIEWER ? `<span class="judgment-quote">Reason: ${esc(a.reason)}</span>` : ''].filter(Boolean).join('<br>');
+    return [questionCell, answerCell, provenanceBadge(by), evidence || '—', esc(status)];
+  });
 }

@@ -28,7 +28,7 @@ async function reportValues(w: Workbench) {
     weekly: await cell('Max Weekly Payment'), daily: await cell('Max Daily Payment'),
     counts: `Y ${count('Y')} · U ${count('U')} · N ${count('N')}`,
     liveStack: t4.find(([first]) => first === 'Total Live Stack')![2],
-    character: /^Will-pay read (Character [^;]+);/.exec(will)![1],
+    character: /^Will-pay read (?:[A-Z ]+ )?(Character [^;]+);/.exec(will)![1],   // after the Desk's provenance badge (issue #4)
   };
 }
 

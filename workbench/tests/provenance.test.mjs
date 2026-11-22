@@ -1,0 +1,113 @@
+// Issue #4: the Desk tells engine output, model judgments and reviewer decisions apart, from report fields only.
+// The HTML export does not change.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {engineBody, engineHTML, engineProvenance, engineSummary, judgmentRows, provenanceBadge} from '../desk/engine-report.js';
+
+const sha = 'b'.repeat(64);
+const T = (title, columns, rows) => ({title, columns, rows});
+const q = (id, type, extra = {}) => ({question_id:`Q-${id}`, type, txn_ids:[], ...extra});
+function report({answers = [], open = [], judgments = 'set', transactions} = {}) {
+  const questions = [
+    q('credit-1', 'credit', {txn_ids:['t1'], transactions:[{txn_id:'t1', date:'2026-01-08', amount:'250.00', direction:'credit', description:'MOBILE DEPOSIT'}], default:'STRIP_UNRESOLVED'}),
+    q('debit-1', 'debit_group', {descriptor:'ACME FUNDING', txn_ids:['t2', 't3'], count:2, default:'MCA'}),
+    q('debit-2', 'debit_group', {descriptor:'ZED CAP', txn_ids:['t3'], count:1, default:'MCA'}),
+    q('core-1', 'core_operation', {default:'text written by engine from Table 3'}),
+    q('character-1', 'character', {default:'INDETERMINATE / INDETERMINATE: WILL-PAY shows the counts only'}),
+    q('document-1', 'document', {doc_id:'doc-7', kind:'contract', default:'UNRELATED'}),
+  ];
+  return {format:'exparsed-underwriting-report-v1', ledger:{format:'ledger-v1', files:[]},
+    judgments:judgments === null ? null : {ledger_sha256:sha, answers},
+    questions:{ledger_sha256:sha, questions},
+    audit:{report_gate:'PASS', ledger_sha256:sha, policy_version:'p', engine_version:'e', capacity:{status:'YES', binding:'Room'},
+      questions_open:open, months:[],
+      transactions:transactions ?? [
+        {txn_id:'t0', tag:'REV_PROCESSOR', tag_source:'rule', source_ref:'r0'},
+        {txn_id:'t1', tag:'REV_DEPOSIT', tag_source:'judgment', source_ref:'r1'},
+        {txn_id:'t2', tag:'MCA', tag_source:'judgment', source_ref:'r2'},
+        {txn_id:'t4', tag:'STRIP_UNRESOLVED', tag_source:'default', source_ref:'r4'},
+        {txn_id:'t5', tag:'X', tag_source:'heuristic', source_ref:'r5'}],
+      narrative:{core:'c', will:'Character LOW; failure-mode evidence NONE (model reading of engine evidence; capacity verdict independent).', peak:'p', flip:'f', commingling:'m', accounts:'a'}},
+    tables:['1','2','3','4','4b','5','6','7','8','9'].map(n => n === '8'
+      ? T('Table 8 — Conclusion', ['CAN THEY PAY','Max Monthly Payment','Max Weekly Payment','Max Daily Payment','Binding Constraint'], [['YES','$1.00','$1.00','$1.00','Room']])
+      : n === '4' ? T('Table 4 — Live Stack', ['Position/Funder','Live?','Monthly Cost'], [['A','Y','$1.00'],['Total Live Stack','—','$1.00']])
+      : T(`Table ${n} — X`, ['A'], [['x']]))};
+}
+const reviewer = {question_id:'Q-credit-1', tag:'REV_DEPOSIT', reason:'underwriter'};
+const model = {question_id:'Q-debit-1', tag:'MCA', funder:'ACME', reason:'recurring fixed debits', evidence:{kind:'bank_text', quote:'ACME FUNDING'}};
+
+test('each classification is labelled from tag_source and the answer that set it', () => {
+  const r = report({answers:[reviewer, model]});
+  const p = engineProvenance(r), by = id => p.classification(r.audit.transactions.find(t => t.txn_id === id));
+  assert.equal(by('t0'), 'rule');
+  assert.equal(by('t4'), 'default');
+  assert.equal(by('t1'), 'reviewer');          // reason 'underwriter' from the exparsed review queue
+  assert.equal(by('t2'), 'model');             // an answer without the marker
+  assert.deepEqual(by('t5'), {raw:'heuristic'});   // an unknown basis is shown as written, never mapped
+  assert.equal(provenanceBadge(by('t0')), '<span class="badge provenance provenance-engine">ENGINE RULE</span>');
+  assert.equal(provenanceBadge(by('t4')), '<span class="badge provenance provenance-engine">ENGINE DEFAULT</span>');
+  assert.equal(provenanceBadge(by('t1')), '<span class="badge provenance provenance-reviewer">REVIEWER DECISION</span>');
+  assert.equal(provenanceBadge(by('t2')), '<span class="badge provenance provenance-model">MODEL JUDGMENT</span>');
+  assert.equal(provenanceBadge(by('t5')), '<span class="badge">heuristic</span>');
+  assert.equal(provenanceBadge('engine'), '<span class="badge provenance provenance-engine">ENGINE CALCULATED</span>');
+});
+
+test('a judgment that cannot be traced to exactly one answer says the source is not recorded', () => {
+  // t3 sits in two debit questions and both answers set MCA; t2's answer set a different tag; t1 has no answer.
+  const transactions = [{txn_id:'t3', tag:'MCA', tag_source:'judgment'}, {txn_id:'t2', tag:'MCA', tag_source:'judgment'},
+    {txn_id:'t1', tag:'REV_DEPOSIT', tag_source:'judgment'}];
+  const r = report({transactions, answers:[{question_id:'Q-debit-1', tag:'MCA'}, {question_id:'Q-debit-2', tag:'MCA'}]});
+  const p = engineProvenance(r);
+  assert.equal(p.classification(transactions[0]), 'unrecorded');
+  const r2 = report({transactions, answers:[{question_id:'Q-debit-1', tag:'NOT_MCA'}]});
+  assert.equal(engineProvenance(r2).classification(transactions[1]), 'unrecorded');
+  assert.equal(engineProvenance(r2).classification(transactions[2]), 'unrecorded');
+  assert.equal(provenanceBadge('unrecorded'), '<span class="provenance-unrecorded">Source not recorded</span>');
+});
+
+test('the character read is the default unless an answer applies; core text has no recorded source', () => {
+  assert.equal(engineProvenance(report({judgments:null})).character, 'default');
+  assert.equal(engineProvenance(report({answers:[{question_id:'Q-character-1', tag:'unsure'}]})).character, 'default');
+  assert.equal(engineProvenance(report({answers:[{question_id:'Q-character-1', tag:'LOW', failure_mode:'CAPACITY', text:'t'}]})).character, 'model');
+  assert.equal(engineProvenance(report({answers:[{question_id:'Q-character-1', tag:'LOW', reason:'underwriter'}]})).character, 'reviewer');
+  const core = engineProvenance(report({answers:[{question_id:'Q-core-1', text:'Restaurant with card sales.'}]}));
+  assert.equal(core.rows.find(x => x.id === 'Q-core-1').by, 'unrecorded');
+});
+
+test('the answers table lists answered and open questions with who answered and the status', () => {
+  const r = report({answers:[reviewer, model, {question_id:'Q-character-1', tag:'LOW', failure_mode:'CAPACITY', text:'Paid through stress <b>.'}],
+    open:['Q-document-1', 'Q-credit-1']});
+  const rows = judgmentRows(r);
+  assert.deepEqual(rows.map(x => x[4]), ['Open', 'Answered', 'Answered', 'Open']);
+  const [credit, debit, character, doc] = rows;
+  assert.match(credit[0], /^<strong>Credit classification<\/strong><br>2026-01-08 · \$250\.00 · MOBILE DEPOSIT<br><span class="small">Q-credit-1<\/span>$/);
+  assert.equal(credit[1], 'REV_DEPOSIT');
+  assert.match(credit[2], /REVIEWER DECISION/);
+  assert.equal(credit[3], '—');                       // the reviewer marker is not shown as a reason
+  assert.match(debit[0], /Debit group<\/strong><br>ACME FUNDING · 2 debits/);
+  assert.equal(debit[1], 'MCA · Funder ACME');
+  assert.match(debit[2], /MODEL JUDGMENT/);
+  assert.equal(debit[3], '<span class="judgment-quote">Quote “ACME FUNDING”</span><br><span class="judgment-quote">Reason: recurring fixed debits</span>');
+  assert.equal(character[1], 'LOW · Failure mode CAPACITY<br><span class="judgment-text">Paid through stress &lt;b&gt;.</span>');
+  assert.match(doc[0], /Document<\/strong><br>doc-7 · contract/);
+  assert.equal(doc[1], 'No answer. Default: UNRELATED');
+  assert.match(doc[2], /ENGINE DEFAULT/);
+  // Only answered or open questions are listed; nothing reads as a verdict.
+  assert.equal(rows.length, 4);
+  assert.doesNotMatch(rows.flat().join(' ').replace(/<[^>]+>/g, ''), /approve|decline|recommend/i);
+});
+
+test('the Desk summary and body carry the badges; without the option, and in the export, nothing changes', () => {
+  const r = report({answers:[reviewer, model, {question_id:'Q-character-1', tag:'LOW', reason:'underwriter'}]});
+  const summary = engineSummary(r, {answers:true, provenance:true});
+  assert.equal((summary.match(/ENGINE CALCULATED/g) || []).length, 2);   // Can they pay and Stack
+  assert.match(summary, /Will-pay<span class="engine-answer-where"> · Table 8<\/span><\/a> <span class="badge provenance provenance-reviewer">REVIEWER DECISION<\/span>/);
+  assert.match(summary, /<p>3 answers: 2 reviewer · 1 model · 0 source not recorded<\/p>/);
+  // The engine's Will-pay sentence stays word for word after the badge.
+  assert.match(engineBody(r, {anchors:true, provenance:true}),
+    /<p id="engine-will-pay"><strong>Will-pay read<\/strong> <span class="badge provenance provenance-reviewer">REVIEWER DECISION<\/span> Character LOW; failure-mode evidence NONE \(model reading of engine evidence; capacity verdict independent\)\.<\/p>/);
+  assert.equal(engineSummary(r, {answers:true}), engineSummary(r, {answers:true, provenance:false}));
+  for (const html of [engineSummary(r), engineSummary(r, {answers:true}), engineBody(r), engineHTML(r)])
+    assert.doesNotMatch(html, /provenance|ENGINE CALCULATED|MODEL JUDGMENT|REVIEWER DECISION|Source not recorded/);
+  assert.match(engineSummary(r), /<p>3 judgment answers<\/p>/);
+});
