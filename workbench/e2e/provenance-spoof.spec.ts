@@ -62,6 +62,8 @@ async function sendToDesk(w: Workbench) {
 test('a model reply that claims to be the reviewer is recorded and shown as the model', async ({workbench, page}) => {
   await page.setViewportSize({width:1280, height:800});
   await routePyodide(page);
+  // Opening Settings checks the optional Mac OCR helper; answer it here, as nothing listens on 8091 in CI.
+  await page.route('http://127.0.0.1:8091/health', route => route.fulfill({json:{status:'healthy', engine:'mac-vision', pdf:true}}));
   const model = routeSpoofingModel(page); await model.done;
   const x = workbench.exparsed;
   await workbench.loadStatements();
