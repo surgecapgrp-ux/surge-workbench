@@ -642,3 +642,12 @@ main{padding:24px}
   .badge.provenance-model{border:1px dashed CanvasText}
   .badge.provenance-reviewer{border:2px solid CanvasText;padding:2px 5px}
 }
+
+/* Issue #5a: Desk report typography. Figure columns right-aligned in tabular figures; each fixed gap label has its own
+   treatment (UNAVAILABLE/UNVERIFIED Review badge, N/A/NONE OBSERVED muted small caps, — muted); $0 stays a Harbor figure.
+   Words never split: break-word wraps only what cannot fit, and the labels and fixed phrases stay on one line. */
+.report-section td,.engine-summary .engine-answers .engine-answer-lead{overflow-wrap:break-word}
+.report-section :is(th,td).num{text-align:right;font-variant-numeric:tabular-nums lining-nums}
+.gap,.nobr{white-space:nowrap}
+.gap-muted{color:var(--muted);font-size:.6875rem;letter-spacing:.06em;font-weight:400}
+.gap-dash{color:var(--muted)}
