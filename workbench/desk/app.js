@@ -234,7 +234,9 @@ function reportView(){
   if(engine){
     const r=review();
     const sources=r.sources.map(source=>`<li><button class="source-button" data-source="${E(source.id)}">${E(source.name)}</button></li>`).join('');
-    return `${engineSummary(engine)}
+    const index=engine.tables.map(t=>/^Table (\S+) /.exec(t.title)[1]).map(n=>`<a href="#engine-table-${E(n)}" data-jump="engine-table-${E(n)}">Table ${E(n)}</a>`).join('');
+    return `${engineSummary(engine,{answers:true})}
+    <nav class="report-index engine-index" aria-label="Report tables">${index}</nav>
     <section class="engine-sources" aria-label="Source statements">
       <h2>Source statements</h2><ul>${sources || '<li>No source statements linked.</li>'}</ul>
     </section>
@@ -242,7 +244,7 @@ function reportView(){
     <details class="engine-snapshot"><summary>About this report snapshot</summary><p>Ledger edits discard this snapshot. Export the report to keep a copy.</p></details>
     <section class="panel"><div class="panel-body">
     <details id="engine-evidence"><summary>Transaction classifications and source references</summary><div class="engine-evidence-page"></div></details>
-    ${engineBody(engine,{cite:citeHTML})}
+    ${engineBody(engine,{cite:citeHTML,anchors:true})}
     <details id="engine-judgments"><summary>Judgment answers and open questions</summary></details></div></section>`;
   }
   const r=currentReport(),errors=validateReport(r),ledgerErrors=C.validateLedger(review()),all=[...errors,...ledgerErrors];return `<div class="actions" style="margin-bottom:18px">${button('validate-report','Run schema validation','check')}${button('download-report','Export HTML report','download','primary')}${button('download-report-json','Export report JSON','download')}${button('report-json','Import reviewed report')}</div>${review().reportSnapshot?info('Report snapshot: '+review().reportSnapshotSource+'. Ledger changes discard this snapshot and regenerate the report.','info'):''}${info('Schema validation checks structure, field types, evidence references, and category separation. It does not certify underwriting conclusions.')}<section class="panel"><div class="report-header">${badge(all.length?'VALIDATION FAIL':'SCHEMA PASS',all.length?'error':'success')} ${badge('ANALYST REVIEW REQUIRED','warning')}<h2>${E(r.decision.verdict)}</h2><p class="subtitle">${E(r.decision.binding_constraint)}</p><p class="small">${r.revenue.qualifying_month_count} qualifying month(s) · ${r.coverage.accounts.length} account(s) · ${r.evidence.items.length} evidence records</p></div><div class="panel-body"><label>Primary servicing account<select id="primary-account">${opt('','Not verified',review().primaryAccount)}${accounts().map(a=>opt(a,a,review().primaryAccount)).join('')}</select></label><p class="small">Use source evidence to select the primary MCA-servicing account. Other accounts remain separate.</p><div class="report-index">${TABLES.map(t=>`<a href="#table-${t[0]}">Table ${t[0]}</a>`).join('')}</div>${all.length?`<pre class="error-message">${E(all.join('\n'))}</pre>`:''}</div>${TABLES.map(t=>reportTable(r,t)).join('')}<div class="panel-body"><h3>Validation results</h3>${table(['Check','Result','Detail'],r.quality.validation_checks.map(x=>[E(x.name),badge(x.result,x.result==='PASS'?'success':x.result==='FAIL'?'error':'warning'),E(x.detail)]))}<details><summary>Full canonical report data and evidence crosswalk</summary><pre>${E(JSON.stringify(r,null,2))}</pre></details></div></section>`}
@@ -381,6 +383,9 @@ $('#modal').addEventListener('cancel',()=>{
   if(input)pastedDraft=input.value;
 });
 $('#modal').addEventListener('close',()=>{const m=$('#modal');if(m.open)return;modalRevision++;m.replaceChildren();m.returnValue='';importState=null;pendingCanonical=null;for(const key of Object.keys(m.dataset))delete m.dataset[key]});
+// Report jumps scroll to a table and focus it. They leave the URL alone: the hash names the open view.
+function jumpTo(id){const t=document.getElementById(id);if(!t)return;if(!t.hasAttribute('tabindex'))t.setAttribute('tabindex','-1');t.scrollIntoView({block:'start'});t.focus({preventScroll:true});}
+document.addEventListener('click',e=>{const a=e.target.closest('a[data-jump]');if(a){e.preventDefault();jumpTo(a.dataset.jump);}});
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;try{if(b.dataset.view){view=b.dataset.view;history.pushState(null,'','#'+view);limit=100;render({focusHeading:true});return;}if(b.dataset.cite){openCitation(b.dataset.cite);return;}if(b.dataset.tx){inspectTx(b.dataset.tx);return;}if(b.dataset.source){inspectSource(b.dataset.source);return;}if(b.dataset.period!==undefined){periodForm(Number(b.dataset.period));return;}if(b.dataset.chain!==undefined){chainForm(Number(b.dataset.chain));return;}if(b.dataset.saved!==undefined){const v=review().savedViews[Number(b.dataset.saved)];filters={...v.filters};view=v.view;limit=100;render({focusHeading:true});return;}if(actions[b.dataset.action])await actions[b.dataset.action]();}catch(error){if($('#modal').open)modalError(error.message);else toast(error.message,'error')}});
 document.addEventListener('compositionend',e=>{if(e.target.id==='search'){filters.q=e.target.value;refreshContent({resultsOnly:true})}});
 document.addEventListener('input',e=>{if(e.target.id==='search'){filters.q=e.target.value;limit=100;if(!e.isComposing)refreshContent({resultsOnly:true})}});

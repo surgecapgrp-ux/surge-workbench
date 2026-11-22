@@ -56,6 +56,8 @@ test('a reviewed judgment reaches all ten report tables and its original evidenc
   await expect(desk.getByRole('dialog', {name:'Source evidence'})).toContainText('chase-style.pdf');
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:375,height:812});
+  // The decision block now holds the answer strip, so at 375px it is taller than the screen: bring its heading back.
+  await verdict.getByRole('heading').scrollIntoViewIfNeeded();
   await expect(verdict.getByRole('heading')).toBeInViewport();
   expect((await verdict.boundingBox())!.width).toBeLessThanOrEqual(375);
   await page.setViewportSize({width:1280,height:800});
