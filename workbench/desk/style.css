@@ -624,3 +624,21 @@ main{padding:24px}
 .engine-index{margin-block:0 16px}
 @media(max-width:760px){.engine-summary .engine-answers{grid-template-columns:1fr}}
 @media(pointer:coarse){.engine-answers dt a{min-block-size:44px}}
+
+/* Issue #4: who produced each result. Engine output keeps the neutral badge; a model judgment is outlined with a dashed
+   rule (not settled); a reviewer decision with a solid Harbor rule. No status hue and no Current teal: the words carry
+   the meaning, and fill and rule only repeat it. */
+.badge.provenance-model,.badge.provenance-reviewer{background:var(--white);color:var(--harbor);padding:3px 6px}
+.badge.provenance-model{border:1px dashed var(--control)}
+.badge.provenance-reviewer{border:1px solid var(--harbor)}
+.provenance-unrecorded{font-size:.6875rem;color:var(--muted)}
+.engine-answers dt{display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+.engine-provenance-note{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0 0;font-size:.75rem;color:var(--muted)}
+.judgment-answers td{vertical-align:top;white-space:normal;line-height:1.5}
+.judgment-answers td:first-child{min-width:15rem}
+.judgment-answers td:nth-child(2),.judgment-answers td:nth-child(4){min-width:12rem;max-width:28rem;overflow-wrap:anywhere}
+.judgment-answers td:nth-child(3),.judgment-answers td:nth-child(5){white-space:nowrap}
+@media(forced-colors:active){
+  .badge.provenance-model{border:1px dashed CanvasText}
+  .badge.provenance-reviewer{border:2px solid CanvasText;padding:2px 5px}
+}

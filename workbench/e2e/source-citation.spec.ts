@@ -82,7 +82,7 @@ test('the classifications list shows date, direction and signed amount, and its 
   const {desk} = workbench;
   await desk.getByText('Transaction classifications and source references').click();
   const list = desk.getByRole('region', {name: 'Engine classifications'});
-  await expect(list.locator('th')).toHaveText(['Engine ID','Date','Direction','Amount','Engine category','Basis','Source']);
+  await expect(list.locator('th')).toHaveText(['Engine ID','Date','Direction','Amount','Engine category','Classified by','Source']);
   const debit = list.getByRole('row').filter({hasText: '2026-01-15'}).filter({hasText: 'Debit'});
   await expect(debit).toHaveCount(1);
   const amount = debit.locator('td').nth(3);

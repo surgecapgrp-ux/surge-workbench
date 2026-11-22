@@ -44,9 +44,11 @@ test('a reviewed judgment reaches all ten report tables and its original evidenc
   await workbench.importAll();
   await expect(desk.getByRole('heading',{name:'Underwriting report',exact:true})).toBeVisible();
   const judgments=desk.locator('#engine-judgments');
-  await expect(judgments.locator('pre')).toHaveCount(0);
+  await expect(judgments.locator('table')).toHaveCount(0);
   await judgments.locator('summary').click();
-  await expect(judgments.locator('pre')).toContainText('REV_DEPOSIT');
+  // Issue #4: the reviewer's answer shows in the answers table as a reviewer decision, not raw JSON.
+  await expect(judgments.locator('pre')).toHaveCount(0);
+  await expect(judgments.getByRole('row').filter({hasText:'REV_DEPOSIT'})).toContainText('REVIEWER DECISION');
   await judgments.locator('summary').click();
   const verdict = desk.getByRole('region', {name:'Underwriting decision'});
   await expect(verdict.getByRole('heading', {name:'Insufficient data'})).toBeVisible();
