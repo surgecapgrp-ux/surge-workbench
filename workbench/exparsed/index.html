@@ -604,7 +604,7 @@
         <section class="uwverdict" id="uwVerdict" hidden aria-labelledby="uwVerdictTitle"></section>
         <div class="uwqueue" id="uwQueue" hidden aria-label="Review queue"></div>
         <details class="uwtools"><summary>Technical details</summary>
-          <pre class="uwreport" id="uwReport">Run underwriting to see the engine output.</pre>
+          <pre class="uwreport" id="uwReport" tabindex="0" role="region" aria-label="Engine report text">Run underwriting to see the engine output.</pre>
           <button class="act small" id="uwDlReport" type="button" disabled>Report</button>
           <button class="act small" id="uwDlAudit" type="button" disabled>Audit JSON</button>
           <button class="act small" id="uwDlJudg" type="button" disabled>Judgments</button>
@@ -8098,7 +8098,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
           var cs=document.createElement('select'), ms=document.createElement('select');
           cs.setAttribute('aria-label', 'character risk'); ms.setAttribute('aria-label', 'failure-mode evidence');
           uwFillTags(cs, it.tags, m ? 'Keep model answer' : 'Keep current read', false);
-          var none=document.createElement('option'); none.value=''; none.textContent='Not assessed'; ms.appendChild(none);
+          var none=document.createElement('option'); none.value=''; none.textContent=m ? 'Keep model answer' : 'Not assessed'; ms.appendChild(none);
           it.modes.forEach(function(v){ var o=document.createElement('option'); o.value=v; o.textContent=uwTagInfo(v).label; ms.appendChild(o); });
           field('Payment behavior',cs,''); field('Evidence of payment failure',ms,''); row.tag=cs; row.mode=ms;
           uwDefineOn(cs, cs.hint, 'INDETERMINATE, and WILL-PAY shows the counts only', m && m.tag ? uwTagInfo(m.tag).label : '');

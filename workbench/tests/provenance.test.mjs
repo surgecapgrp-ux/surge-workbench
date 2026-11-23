@@ -194,3 +194,37 @@ test('overridden answers are reviewer decisions and untouched model answers stay
   assert.match(html, /Reason: recurring fixed debits/);
   assert.doesNotMatch(html, /Reason: \s*underwriter\s*</i);
 });
+
+// PR #12 M-B: the Desk shows who answered next to the summary figures, not inside the closed Calculation details.
+test('the Desk answer count sits outside Calculation details; the engine and policy line stays inside', () => {
+  const r = report({answers:[reviewer, model]});
+  const summary = engineSummary(r, {answers:true, provenance:true});
+  const details = summary.slice(summary.indexOf('<details><summary>Calculation details'), summary.indexOf('</details>', summary.indexOf('Calculation details')));
+  assert.equal(counts(summary), '<p>2 answers: 1 reviewer · 1 model · 0 source not recorded</p>');
+  assert.doesNotMatch(details, /answers?: /);
+  assert.match(details, /exparsed engine e · Policy p/);
+  assert.ok(summary.indexOf(counts(summary)) > summary.indexOf('</dl>'));
+  assert.ok(summary.indexOf(counts(summary)) < summary.indexOf('Calculation details'));
+  // The export is unchanged: one count line, no Calculation details.
+  const html = engineHTML(r);
+  assert.equal((html.match(/2 answers: 1 reviewer · 1 model · 0 source not recorded/g) || []).length, 1);
+  assert.doesNotMatch(html, /Calculation details/);
+});
+
+// PR #12 M-D: the Core operation line under Table 2 carries who wrote it, in the Desk and the export.
+const coreLine = html => html.match(/<p><strong>Core operation<\/strong> (.*?)<\/p>/)?.[1];
+test('the Core operation line under Table 2 is labelled model, reviewer, engine default or not recorded', () => {
+  const cases = [
+    [[{question_id:'Q-core-1', text:'Model read.', answered_by:'model'}], 'core', 'model', '<span class="badge provenance provenance-model">MODEL JUDGMENT</span> c'],
+    [[{question_id:'Q-core-1', text:'Restaurant.', answered_by:'reviewer'}], 'core', 'reviewer', '<span class="badge provenance provenance-reviewer">REVIEWER DECISION</span> c'],
+    [[reviewer], 'core', 'default', '<span class="badge provenance provenance-engine">ENGINE DEFAULT</span> c'],
+    [[reviewer, {question_id:'Q-core-1', text:'Restaurant.'}], 'core', 'unrecorded', '<span class="provenance-unrecorded">Source not recorded</span> c'],   // legacy: no answered_by
+  ];
+  for (const [answers, , by, line] of cases) {
+    const r = report({answers});
+    assert.equal(engineProvenance(r).core, by, by);
+    assert.equal(coreLine(engineBody(r, {anchors:true, provenance:true})), line, `Desk ${by}`);
+    assert.equal(coreLine(engineHTML(r)), line, `export ${by}`);
+    assert.equal(coreLine(engineBody(r)), 'c');   // without the option the engine sentence is unchanged
+  }
+});

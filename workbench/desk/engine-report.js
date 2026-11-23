@@ -59,10 +59,11 @@ export function engineSummary(report, opts = {}) {
     <dl><div><dt>Qualifying months</dt><dd>${counted} of ${months.length}</dd></div>
     <div><dt>Open questions</dt><dd>${audit.questions_open.length}</dd></div>
     ${from ? `<div><dt>Statement date range</dt><dd>${esc(from)} to ${esc(through)}</dd></div>` : ''}</dl>
+    ${!opts.export && opts.provenance ? `<p>${answerCounts(engineProvenance(report))}</p>` : ''}
     ${opts.export ? exportDetails(report, coverageBlocks) : `${coverageBlocks.length ? `<details><summary>Coverage flags</summary><ul>${coverageBlocks.map(flag => `<li>${esc(flag)}</li>`).join('')}</ul></details>` : ''}
     <details><summary>Calculation details</summary>
     <p>exparsed engine ${esc(audit.engine_version)} · Policy ${esc(audit.policy_version)}</p>
-    <p>${opts.provenance ? answerCounts(engineProvenance(report)) : `${judgments?.answers.length ?? 0} judgment answers`}</p></details>`}
+    ${opts.provenance ? '' : `<p>${judgments?.answers.length ?? 0} judgment answers</p>`}</details>`}
   </section>`;
 }
 
@@ -100,13 +101,14 @@ export function engineBody(report, opts = {}) {
   checkEngineReport(report);
   const {audit} = report;
   const will = opts.provenance ? provenanceBadge(engineProvenance(report).character)+' ' : '';
+  const core = opts.provenance ? provenanceBadge(engineProvenance(report).core)+' ' : '';
   const conclusion = Object.entries(narratives).filter(([k])=>k!=='core')
     .map(([k,title])=>'<p'+(opts.anchors && k==='will' ? ' id="engine-will-pay"' : '')+'><strong>'+title+'</strong> '+(k==='will' ? will : '')+esc(audit.narrative[k])+'</p>').join('')
     + '<p>Capacity test with return/OD exception log. Not a fund recommendation.</p>';
   const sections = report.tables.map((t,i) => `<section class="report-section"><h3 id="engine-table-${numbers[i]}">${esc(t.title)}</h3>
     <div class="table-scroll" role="region" tabindex="0" aria-label="${esc(t.title)}"><table>
     <caption class="visually-hidden">${esc(t.title)}</caption><thead><tr>${t.columns.map(c => '<th scope="col"'+(opts.typeset && figureColumn(numbers[i], c) ? ' class="num"' : '')+'>'+esc(c)+'</th>').join('')}</tr></thead>
-    <tbody>${t.rows.map(row => '<tr>'+row.map((c,iCol) => '<td'+(opts.typeset && alignRight(numbers[i], t.columns[iCol], c) ? ' class="num"' : '')+' data-label="'+esc(t.columns[iCol])+'">'+(i===0 && t.columns[iCol]?.toLowerCase()==='notes' && c.length>120 ? (opts.export ? '<p>'+esc(c)+'</p>' : '<details><summary>Coverage notes</summary><p>'+esc(c)+'</p></details>') : opts.cite && citedColumn(t.title, t.columns[iCol]) ? opts.cite(c) : opts.typeset ? cellHTML(c) : esc(c))+'</td>').join('')+'</tr>').join('')}</tbody></table></div>${i===1?'<p><strong>Core operation</strong> '+esc(audit.narrative.core)+'</p>':i===8?conclusion:''}</section>`).join('');
+    <tbody>${t.rows.map(row => '<tr>'+row.map((c,iCol) => '<td'+(opts.typeset && alignRight(numbers[i], t.columns[iCol], c) ? ' class="num"' : '')+' data-label="'+esc(t.columns[iCol])+'">'+(i===0 && t.columns[iCol]?.toLowerCase()==='notes' && c.length>120 ? (opts.export ? '<p>'+esc(c)+'</p>' : '<details><summary>Coverage notes</summary><p>'+esc(c)+'</p></details>') : opts.cite && citedColumn(t.title, t.columns[iCol]) ? opts.cite(c) : opts.typeset ? cellHTML(c) : esc(c))+'</td>').join('')+'</tr>').join('')}</tbody></table></div>${i===1?'<p><strong>Core operation</strong> '+core+esc(audit.narrative.core)+'</p>':i===8?conclusion:''}</section>`).join('');
   return sections;
 }
 
@@ -250,12 +252,15 @@ export function engineProvenance(report) {
   };
   const cq = questions.find(q => q.type === 'character'), ca = cq && answers.get(cq.question_id);
   const character = !ca || ca.tag === 'unsure' ? 'default' : answeredBy(cq, ca);
+  // Who wrote the Core operation line under Table 2: the engine's default text when nobody answered.
+  const oq = questions.find(q => q.type === 'core_operation'), oa = oq && answers.get(oq.question_id);
+  const core = oa ? answeredBy(oq, oa) : 'default';
   // The answered and the open questions, in the engine's order; an answer to a question not listed comes last.
   const listed = [...questions.filter(q => answers.has(q.question_id) || open.has(q.question_id)).map(q => [q, answers.get(q.question_id)]),
     ...[...answers.values()].filter(a => !byId.has(a.question_id)).map(a => [null, a])];
   const rows = listed.map(([q, a]) => ({question:q, answer:a ?? null, id:q?.question_id ?? a.question_id, by:answeredBy(q, a),
     status:open.has(q?.question_id ?? a.question_id) ? 'Open' : a ? 'Answered' : 'Closed by engine'}));
-  const result = {classification, character, rows, open:open.size, answered:answers.size};
+  const result = {classification, character, core, rows, open:open.size, answered:answers.size};
   provenanceCache.set(report, result);
   return result;
 }

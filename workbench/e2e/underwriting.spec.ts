@@ -1,6 +1,10 @@
 import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {expect, test} from './fixtures';
+import {scanA11y} from './a11y';
+
+// axe loads its own font check, which exparsed's policy blocks; that one console error is expected.
+test.use({expectedErrors:[/^console: Connecting to 'https:\/\/fonts\.googleapis\.com\/.*violates the following Content Security Policy directive: "connect-src /]});
 
 test('a reviewed judgment reaches all ten report tables and its original evidence', async ({workbench, page}) => {
   const runtime = process.env.PYODIDE_DIR;
@@ -35,6 +39,17 @@ test('a reviewed judgment reaches all ten report tables and its original evidenc
   await expect(result).toContainText('1 underwriter');
   await exparsed.getByText('Technical details',{exact:true}).click();
   const engineText = await exparsed.locator('#uwReport').innerText();
+  // PR #12 M2: the engine report scrolls, so it takes keyboard focus (WCAG 2.1.1) with the shared focus ring.
+  const uwReport = exparsed.getByRole('region',{name:'Engine report text'});
+  await expect(uwReport).toHaveAttribute('id','uwReport');
+  await page.keyboard.press('Tab');
+  await expect(uwReport).toBeFocused();
+  expect(await uwReport.evaluate(el => [el.matches(':focus-visible'), getComputedStyle(el).outlineStyle, getComputedStyle(el).outlineWidth])).toEqual([true,'solid','2px']);
+  expect(await uwReport.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('PageDown');
+  await expect.poll(() => uwReport.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  expect(await scanA11y(page)).toEqual([]);
   await expect(send).toHaveText(/open questions?$/);
   await send.click();
   await expect(exparsed.locator('#uwSendNote')).toContainText('engine defaults');
