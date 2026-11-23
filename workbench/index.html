@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <!-- Only this file's own script and style run (hashes below; update them when either changes: npm test checks). -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-LhnRuBVMRn8qIHVA7OBnEYx2h5NSw8Cod9KREklGfHo='; style-src 'sha256-9Em4mh+fEfTnNiX9tAhSmBvTyVzI2RT+ddQNYjVqk4g='; img-src 'self'; frame-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-LhnRuBVMRn8qIHVA7OBnEYx2h5NSw8Cod9KREklGfHo='; style-src 'sha256-rRFvbQRUwtDnNGcu8I6Q/VIdWDSHjLuXf4bJR+T16Pg='; img-src 'self'; frame-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Surge Workbench · exparsed + Review Desk</title>
 <link rel="icon" href="./desk/favicon.svg" type="image/svg+xml">
@@ -13,17 +13,17 @@
   *{box-sizing:border-box}
   html,body{margin:0;height:100%;background:var(--paper);font-family:Arial,Helvetica,system-ui,sans-serif}
   .bar{height:var(--bar);display:flex;align-items:center;gap:16px;padding:0 14px;background:var(--harbor);color:#fff}
-  .brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:14px;white-space:nowrap}
+  .brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:.875rem;white-space:nowrap}
   .brand img{width:24px;height:24px}
   [role=tablist]{display:flex;gap:4px;height:100%;align-items:flex-end}
-  [role=tab]{font:inherit;font-size:13px;font-weight:600;color:#d7e6e2;background:transparent;border:0;border-bottom:3px solid transparent;
+  [role=tab]{font:inherit;font-size:.8125rem;font-weight:600;color:#d7e6e2;background:transparent;border:0;border-bottom:3px solid transparent;
     padding:0 14px;height:calc(var(--bar) - 6px);cursor:pointer;display:flex;align-items:center;gap:8px;
     touch-action:manipulation;-webkit-tap-highlight-color:transparent;white-space:nowrap}
   [role=tab]:hover{color:#fff;border-bottom-color:#ffffff55}
   [role=tab][aria-selected=true]:hover{border-bottom-color:var(--mint)}
   [role=tab][aria-selected=true]{color:#fff;border-bottom-color:var(--mint)}
   [role=tab]:focus-visible{outline:2px solid #fff;outline-offset:-4px}
-  .note{margin-left:auto;font-size:11.5px;color:#b9cfca;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .note{margin-left:auto;font-size:.71875rem;color:#b9cfca;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .panes{position:relative;height:calc(100% - var(--bar))}
   [role=tabpanel]{position:absolute;inset:0}
   [role=tabpanel][hidden]{display:none}

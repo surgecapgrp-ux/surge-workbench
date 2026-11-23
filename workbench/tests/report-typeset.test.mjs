@@ -129,7 +129,7 @@ test('the answer strip uses the same treatment; without the option nothing chang
   const strip = engineSummary(r, {answers:true, typeset:true});
   assert.match(strip, /<dd class="engine-answer-lead">YES \(<span class="nobr">UNVERIFIED DATA<\/span>\)<\/dd>/);
   assert.match(strip, /<span>Max Monthly Payment<\/span> <span class="num"><span class="badge warning gap gap-review">UNAVAILABLE<\/span><\/span>/);
-  assert.match(strip, /<span>Total Live Stack<\/span> <span class="num">\$10,500<\/span>/);
+  assert.match(strip, /<span>Total Live Stack<span class="engine-answer-where"> · Y positions only<\/span><\/span> <span class="num">\$10,500<\/span>/);
   assert.equal(text(strip), text(engineSummary(r, {answers:true})));
   for (const html of [engineSummary(r), engineSummary(r, {answers:true}), engineBody(r), engineBody(r, {anchors:true})])
     assert.doesNotMatch(html, /<t[dh][^>]*class="num"|gap-|nobr/);

@@ -85,6 +85,11 @@ for (const width of [1280, 375] as const) {
   test(`at ${width}px the exported gap labels keep their treatments on one line and the file passes axe`, async ({workbench, page}) => {
     const {viewer} = await openExport(workbench, page, {plant: true});
     await viewer.setViewportSize({width, height: width === 375 ? 812 : 800});
+    // PR #13 P8: the exported strip says the live stack counts Y positions only, beside its figure, without overflow.
+    const live = viewer.locator('.engine-answers dd.engine-answer-figure').filter({hasText:'Total Live Stack'});
+    await expect(live).toHaveText(/^Total Live Stack · Y positions only \$/);
+    expect(await live.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await viewer.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     const style = (sel: string) => viewer.locator(sel).first().evaluate(el => { const s = getComputedStyle(el);
       return {color: s.color, background: s.backgroundColor, size: s.fontSize, spacing: s.letterSpacing, weight: s.fontWeight}; });
     expect(await style('#engine-table-9 + .table-scroll .gap-review')).toMatchObject({color: REVIEW, background: REVIEW_TINT, weight: '700'});
@@ -123,6 +128,9 @@ test('the export prints: no index, no inner scroll, repeated headers, exact badg
   expect(await viewer.locator('thead').first().evaluate(el => getComputedStyle(el).display)).toBe('table-header-group');
   expect(await viewer.locator('.gap-review').first().evaluate(el => getComputedStyle(el).printColorAdjust)).toBe('exact');
   expect(await viewer.locator('tbody tr').first().evaluate(el => getComputedStyle(el).breakInside)).toBe('avoid');
+  // PR #13 P8: the qualified live-stack line fits the Letter width too.
+  const live = viewer.locator('.engine-answers dd.engine-answer-figure').filter({hasText:'Total Live Stack · Y positions only'});
+  expect(await live.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   // Nothing runs off the page edge.
   expect(await viewer.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   await viewer.screenshot({path: test.info().outputPath('export-print.png'), fullPage: true});

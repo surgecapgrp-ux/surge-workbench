@@ -140,7 +140,7 @@ function answersHTML(a, prov, cell = esc, offline = false) {
       + a.ceilings.filter(c => c.value !== null).map(c => `<dd class="engine-answer-figure"><span>${esc(c.label)}</span> <span class="num">${cell(c.value)}</span></dd>`).join('');
   const stack = a.counts === null && a.liveStack === null ? missing
     : (a.counts === null ? '' : `<dd class="engine-answer-lead">Y ${a.counts.Y} · U ${a.counts.U} · N ${a.counts.N}</dd>`)
-      + (a.liveStack === null ? '' : `<dd class="engine-answer-figure"><span>Total Live Stack</span> <span class="num">${cell(a.liveStack)}</span></dd>`);
+      + (a.liveStack === null ? '' : `<dd class="engine-answer-figure"><span>Total Live Stack<span class="engine-answer-where"> · Y positions only</span></span> <span class="num">${cell(a.liveStack)}</span></dd>`);
   const will = a.character === null ? missing : `<dd class="engine-answer-lead">${esc(a.character)}</dd>`;
   return `<dl class="engine-answers">
     <div>${jump('engine-table-8', 'Can they pay', 'Table 8')}${pay}</div>

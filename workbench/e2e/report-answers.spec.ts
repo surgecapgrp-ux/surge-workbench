@@ -47,7 +47,12 @@ for (const [width, height] of [[1280, 800], [1440, 900]] as const) {
 
     await expect(item(workbench, /^Can they pay · Table 8$/).locator('dd')).toHaveText([v.status,
       `Max Monthly Payment ${v.monthly}`, `Max Weekly Payment ${v.weekly}`, `Max Daily Payment ${v.daily}`]);
-    await expect(item(workbench, /^Stack · Table 4$/).locator('dd')).toHaveText([v.counts, `Total Live Stack ${v.liveStack}`]);
+    await expect(item(workbench, /^Stack · Table 4$/).locator('dd')).toHaveText([v.counts, `Total Live Stack · Y positions only ${v.liveStack}`]);
+    // PR #13 P8: the qualifier fits beside its figure; nothing in the strip or the Desk scrolls sideways.
+    const live = item(workbench, /^Stack · Table 4$/).locator('dd.engine-answer-figure');
+    expect(await live.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await s.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await workbench.desk.locator('body').evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     await expect(item(workbench, /^Will-pay · Table 8$/).locator('dd')).toHaveText([v.character]);
     // Figures right-aligned in tabular numerals.
     const figure = item(workbench, /^Stack/).locator('.num');
