@@ -163,6 +163,12 @@ dialog::backdrop{background:#102E3870;backdrop-filter:blur(3px)}
 /* Report tables grow to their full height; a wide table still scrolls sideways. */
 .report-section .table-scroll{max-height:none}
 .report-section td{max-width:350px;min-width:150px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.625rem}
+/* Short columns shrink to their content so Notes (cited IDs and reasoning) starts on screen at desktop width. */
+.report-section td{min-width:0}
+.report-section th{white-space:normal}
+.report-section :is(th,td){padding:.5rem .75rem}
+.report-section td[data-label="Notes"]{min-width:16rem}
+.report-section td.num{white-space:nowrap}
 .report-section h3{padding:0 16px}
 .report-section caption{padding:10px 16px;text-align:left;font-size:.625rem;color:var(--muted)}
 .report-index{display:flex;gap:7px;flex-wrap:wrap}

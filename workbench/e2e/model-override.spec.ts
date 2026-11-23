@@ -1,4 +1,4 @@
-import {readFile, writeFile} from 'node:fs/promises';
+import {copyFile, readFile, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import type {Locator, Page} from '@playwright/test';
 import {expect, test} from './fixtures';
@@ -117,6 +117,8 @@ test('every model answer is listed with its reason and quote, marked as a model 
   await expect(ch.locator('.uwmodel')).toContainText(`Read${CHARACTER_TEXT}`);
   await expect(ch.locator('.uwmodel')).toContainText(`Reason${REASON.character}`);
   await expect(ch.getByRole('combobox', {name:'character risk'}).locator('option').first()).toHaveText('Keep model answer');
+  // PR #12 M3: the failure-mode blank keeps the model's answer too, not "Not assessed".
+  await expect(ch.getByRole('combobox', {name:'failure-mode evidence'}).locator('option').first()).toHaveText('Keep model answer');
   await expect(ch.locator('.uwhint').first()).toContainText('Current treatment: the model answer');
   await expect(x.locator('.uwbadge-reviewer')).toHaveCount(0);
   // Order: open questions, then model answers.
@@ -197,8 +199,13 @@ test('overriding a credit, the core operation and the character read makes only 
   const deskRow = (id: string) => desk.locator('#engine-judgments tbody tr').filter({hasText:id});
   for (const id of [creditId, coreId, charId]) await expect(deskRow(id).locator('td').nth(2)).toHaveText('REVIEWER DECISION');
   for (const a of [...j.values()].filter(a => a.answered_by === 'model')) await expect(deskRow(a.question_id).locator('td').nth(2)).toHaveText('MODEL JUDGMENT');
-  await desk.getByText('Calculation details').click();
+  await expect(desk.locator('.engine-summary details').filter({hasText:'Calculation details'})).not.toHaveAttribute('open', '');
   await expect(desk.getByText(/^6 answers: 3 reviewer · 3 model · 0 source not recorded$/)).toBeVisible();
+  // PR #12 M-D: the overridden core operation line is the reviewer's, in the Desk and the export.
+  await expect(desk.locator('.report-section').filter({has:desk.locator('#engine-table-2')}).locator('p').filter({hasText:/^Core operation/}).locator('.badge')).toHaveText('REVIEWER DECISION');
+  const file = test.info().outputPath('export.html');
+  await copyFile((await (await workbench.download(desk.getByRole('button', {name:'Export HTML report'}))).path())!, file);
+  expect(await readFile(file, 'utf8')).toMatch(/<p><strong>Core operation<\/strong> <span class="badge provenance provenance-reviewer">REVIEWER DECISION<\/span> /);
 });
 
 test('"Use for similar credits" never replaces a credit the model answered', async ({workbench, page}, testInfo) => {
@@ -213,6 +220,9 @@ test('"Use for similar credits" never replaces a credit the model answered', asy
   // The model answers only the 202 credit and the core operation. A character answer would go stale once the open credit is
   // classified (the engine then asks the character question again), which is not what this test is about.
   await modelRun(workbench, page, {files:[csv], only:q => q.type === 'core_operation' || String(q.transactions?.[0]?.description).includes('202')});
+  // PR #12 M3: the model left the character read open, so its failure-mode blank still reads "Not assessed".
+  await expect(characterRow(workbench).locator('.uwbadge-model')).toHaveCount(0);
+  await expect(characterRow(workbench).getByRole('combobox', {name:'failure-mode evidence'}).locator('option').first()).toHaveText('Not assessed');
   const credit = (text: string) => rows(workbench).filter({hasText:/^Classify/}).filter({hasText:text});
   const answered = credit('Branch 202'), open = credit('Branch 101');
   await expect(answered.locator('.uwbadge')).toHaveText('MODEL JUDGMENT');

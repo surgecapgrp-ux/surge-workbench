@@ -107,7 +107,9 @@ test('a model reply that claims to be the reviewer is recorded and shown as the 
   await expect(by).toHaveCount(answers.length + report.audit.questions_open.filter((id: string) => !answers.some((a: any) => a.question_id === id)).length);
   await expect(desk.locator('#engine-judgments .provenance-reviewer')).toHaveCount(0);
   await expect(desk.locator('#engine-judgments .provenance-model')).toHaveCount(answers.length);
-  await desk.getByText('Calculation details').click();
+  await expect(desk.locator('.engine-summary details').filter({hasText:'Calculation details'})).not.toHaveAttribute('open', '');
+  // PR #12 M-D: the untouched model core operation is labelled on its line under Table 2.
+  await expect(desk.locator('.report-section').filter({has:desk.locator('#engine-table-2')}).locator('p').filter({hasText:/^Core operation/}).locator('.badge')).toHaveText('MODEL JUDGMENT');
   await expect(desk.getByText(new RegExp(`^${answers.length} answers: 0 reviewer · ${answers.length} model · 0 source not recorded$`))).toBeVisible();
 });
 
@@ -136,7 +138,8 @@ test('with no provider, the reviewer\'s credit and core operation answers are re
   const core = desk.locator('#engine-judgments tbody tr').filter({hasText:'Core operation'});
   await expect(core.locator('td').nth(2)).toHaveText('REVIEWER DECISION');
   await expect(desk.locator('#engine-judgments')).not.toContainText(/Reason:\s*underwriter/i);
-  await desk.getByText('Calculation details').click();
+  await expect(desk.locator('.engine-summary details').filter({hasText:'Calculation details'})).not.toHaveAttribute('open', '');
+  await expect(desk.locator('.report-section').filter({has:desk.locator('#engine-table-2')}).locator('p').filter({hasText:/^Core operation/}).locator('.badge')).toHaveText('REVIEWER DECISION');
   await expect(desk.getByText(/^2 answers: 2 reviewer · 0 model · 0 source not recorded$/)).toBeVisible();
 
   // The exported HTML carries the same labels and hides the bare marker in the Reason column.
@@ -145,5 +148,6 @@ test('with no provider, the reviewer\'s credit and core operation answers are re
   const html = await readFile(file, 'utf8');
   expect(html).toContain('2 answers: 2 reviewer · 0 model · 0 source not recorded');
   expect(html).not.toMatch(/Reason:\s*underwriter\s*</i);
+  expect(html).toMatch(/<p><strong>Core operation<\/strong> <span class="badge provenance provenance-reviewer">REVIEWER DECISION<\/span> /);
   expect(html.match(/provenance-reviewer">REVIEWER DECISION/g)?.length).toBeGreaterThanOrEqual(2);
 });

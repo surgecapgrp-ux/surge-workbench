@@ -82,8 +82,11 @@ test('engine output, engine defaults and the reviewer decision are labelled from
     await expect(strip.locator('dt').filter({has:desk.getByRole('link', {name:item})}).locator('.badge')).toHaveText(label);
   await expect(desk.locator('#engine-will-pay .badge')).toHaveText('ENGINE DEFAULT');
   await expect(desk.locator('.engine-provenance-note')).toHaveText('ENGINE CALCULATED Tables are engine calculated from the classifications. Each classification shows whether a rule, an engine default, the model or the reviewer set it.');
-  await desk.getByText('Calculation details').click();
+  // PR #12 M-B: the answer count is visible while Calculation details stays closed.
+  await expect(desk.locator('.engine-summary details').filter({hasText:'Calculation details'})).not.toHaveAttribute('open', '');
   await expect(desk.getByText(/^1 answer: 1 reviewer · 0 model · 0 source not recorded$/)).toBeVisible();
+  // PR #12 M-D: nobody answered the core operation, so its line under Table 2 is the engine default.
+  await expect(desk.locator('.report-section').filter({has:desk.locator('#engine-table-2')}).locator('p').filter({hasText:/^Core operation/}).locator('.badge')).toHaveText('ENGINE DEFAULT');
 
   // Classifications: every row's "Classified by" matches its tag_source; the one judgment is the reviewer's.
   await desk.getByText('Transaction classifications and source references').click();
@@ -149,7 +152,7 @@ test('an answer without the reviewer marker reads as a model judgment, dashed ev
   await page.emulateMedia({forcedColors:'none'});
   await answers(workbench).locator('summary').click();
   await expect(answers(workbench).locator('tbody tr').filter({hasText:'REV_DEPOSIT'}).locator('td').nth(2)).toHaveText('MODEL JUDGMENT');
-  await desk.getByText('Calculation details').click();
+  await expect(desk.locator('.engine-summary details').filter({hasText:'Calculation details'})).not.toHaveAttribute('open', '');
   await expect(desk.getByText(/^1 answer: 0 reviewer · 1 model · 0 source not recorded$/)).toBeVisible();
 });
 

@@ -25,6 +25,28 @@ test.describe('workbench shell', () => {
     await expect(deskTab).toHaveAttribute('tabindex', '-1');
   });
 
+  // PR #12 M-C: in forced colours the selected tab keeps its marker (Highlight) and the other tab shows none (Canvas).
+  test('in forced colours the selected tab is marked and the other is not; the arrow keys move the marker', async ({ workbench, page }) => {
+    const { exparsedTab, deskTab } = workbench;
+    const marker = (tab: typeof deskTab) => tab.evaluate(el => [getComputedStyle(el).borderBottomStyle, getComputedStyle(el).borderBottomWidth, getComputedStyle(el).borderBottomColor]);
+    const system = (name: string) => page.evaluate(n => { const d = document.createElement('div'); d.style.color = n; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; }, name);
+    const normal = { selected: await marker(exparsedTab), other: await marker(deskTab) };
+    expect(normal).toEqual({ selected: ['solid', '3px', 'rgb(124, 230, 195)'], other: ['solid', '3px', 'rgba(0, 0, 0, 0)'] });
+    await page.emulateMedia({ forcedColors: 'active' });
+    const [highlight, canvas] = [await system('Highlight'), await system('Canvas')];
+    expect(highlight).not.toEqual(canvas);
+    expect(await marker(exparsedTab)).toEqual(['solid', '3px', highlight]);
+    expect(await marker(deskTab)).toEqual(['solid', '3px', canvas]);
+    await exparsedTab.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(deskTab).toHaveAttribute('aria-selected', 'true');
+    expect(await marker(deskTab)).toEqual(['solid', '3px', highlight]);
+    expect(await marker(exparsedTab)).toEqual(['solid', '3px', canvas]);
+    await page.emulateMedia({ forcedColors: 'none' });
+    await page.mouse.move(0, 400);
+    expect({ selected: await marker(deskTab), other: await marker(exparsedTab) }).toEqual(normal);
+  });
+
   test('a #desk link opens on the Review Desk tab', async ({ page }) => {
     const workbench = new Workbench(page);
     await workbench.open('#desk');
