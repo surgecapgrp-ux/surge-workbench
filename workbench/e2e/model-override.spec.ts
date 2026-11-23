@@ -2,7 +2,8 @@ import {copyFile, readFile, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import type {Locator, Page} from '@playwright/test';
 import {expect, test} from './fixtures';
-import {scanA11y} from './a11y';
+import AxeBuilder from '@axe-core/playwright';
+import {scanA11y, WCAG_TAGS} from './a11y';
 import type {Workbench} from './workbench';
 
 // Workflow 2 fix #2: after a model run, every model answer is listed in the exparsed review queue with its reason and
@@ -259,6 +260,79 @@ for (const [width, height] of [[1280, 800], [375, 812]] as const) {
     expect(await borders(model)).toEqual(['dashed', '1px']);
     expect(await borders(reviewer)).toEqual(['solid', '2px']);
     expect(await borders(workbench.exparsed.locator('.uwmodel').first(), 'Left')).toEqual(['dashed', '1px']);
+    await page.emulateMedia({forcedColors:'none'});
+  });
+}
+});
+
+// PR #13 polish: the panel is a named region with its own heading, sized in rem, flat, with the shared focus treatment and
+// no Current teal; the character read shows once; Apply says why it is disabled; a ready row's state is a neutral badge
+// (Mark in forced colours); at 375px nothing overflows.
+test.describe('polish', () => {
+  test.use({expectedErrors:[/^console: Connecting to 'https:\/\/fonts\.googleapis\.com\/.*violates the following Content Security Policy directive: "connect-src /]});
+for (const [width, height] of [[1280, 800], [375, 812]] as const) {
+  test(`at ${width}px the underwriting panel is headed, rem-sized, flat and fits`, async ({workbench, page}) => {
+    await page.setViewportSize({width, height});
+    await modelRun(workbench, page);
+    const x = workbench.exparsed, panel = x.locator('#uwPanel');
+    // P6: the panel is a region named by its h2; the verdict heading sits under it.
+    const region = x.getByRole('region', {name:'Underwriting', exact:true});
+    await expect(region.getByRole('heading', {level:2, name:'Underwriting', exact:true})).toBeVisible();
+    await expect(region.locator('#uwVerdict').getByRole('heading', {level:3})).toBeVisible();
+    // P1: computed sizes are unchanged and no panel rule declares a px font size.
+    const type = await panel.evaluate(root => ({
+      sizes: [...new Set([root, ...root.querySelectorAll('*')].filter(e => (e as HTMLElement).getClientRects().length && [...e.childNodes].some(n => n.nodeType === 3 && n.textContent!.trim())).map(e => getComputedStyle(e).fontSize))].sort(),
+      token: getComputedStyle(root).getPropertyValue('--text-sm').trim(),
+      pxRules: [...document.styleSheets].filter(sh => !sh.href).flatMap(sh => [...sh.cssRules]).flatMap(r => 'cssRules' in r && !('selectorText' in r) ? [...(r as CSSGroupingRule).cssRules] : [r])
+        .filter(r => 'selectorText' in r && /\.uw/.test((r as CSSStyleRule).selectorText) && /px$/.test((r as CSSStyleRule).style.fontSize)).map(r => (r as CSSStyleRule).selectorText),
+    }));
+    expect(type.token).toBe('.8125rem');
+    expect(type.pxRules).toEqual([]);
+    for (const size of type.sizes) expect(['12px', '13px', '14px', '16px', '24px']).toContain(size);
+    // P2: nothing in the panel carries a shadow at rest.
+    expect(await panel.evaluate(root => [...root.querySelectorAll('*')].filter(e => (e as HTMLElement).getClientRects().length && getComputedStyle(e).boxShadow !== 'none').map(e => e.className))).toEqual([]);
+    // P3: the model's character read appears once, in the Model answer block, with no "now:" line.
+    const ch = characterRow(workbench);
+    await expect(ch.locator('.uwql')).toHaveCount(0);
+    expect((await ch.innerText()).split(CHARACTER_TEXT).length - 1).toBe(1);
+    // P4: the disabled Apply button is described by the caption that says why.
+    const applyBtn = x.getByRole('button', {name:'Apply answers'});
+    await expect(applyBtn).toBeDisabled();
+    await expect(applyBtn).toHaveAttribute('aria-describedby', 'uwProgress');
+    await expect(applyBtn).toHaveAccessibleDescription(/Choose answers, then apply them$/);
+    // P5: a ready row's state is a neutral badge, not a tint alone; no dashed edge, no teal.
+    await coreRow(workbench).locator('textarea').fill('Restaurant with card and cash sales.');
+    await expect(applyBtn).toBeEnabled();
+    await expect(applyBtn).toHaveAccessibleDescription(/1 ready to apply$/);
+    const state = coreRow(workbench).locator('.uwqstate');
+    await expect(state).toHaveText('Ready to apply');
+    const look = (el: typeof state) => el.evaluate(e => { const c = getComputedStyle(e); return [c.backgroundColor, c.color, c.borderTopStyle, c.borderRadius]; });
+    expect(await look(state)).toEqual(['rgb(238, 242, 243)', 'rgb(82, 101, 107)', 'none', '4px']);
+    expect(await coreRow(workbench).evaluate(e => [getComputedStyle(e).borderLeftStyle, getComputedStyle(e).borderLeftColor])).not.toContainEqual('dashed');
+    // P2: keyboard focus shows the 2px Harbor outline and a white halo, with no Current teal border, on plain and primary buttons.
+    for (const btn of [ch.getByRole('button', {name:'Use model answer'}), applyBtn]) {
+      await btn.focus(); await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab');
+      await expect(btn).toBeFocused();
+      // button.act animates box-shadow, so wait for the halo to settle.
+      await expect.poll(() => btn.evaluate(e => { const c = getComputedStyle(e); return [e.matches(':focus-visible'), c.outlineStyle, c.outlineWidth, c.outlineColor, c.boxShadow, c.borderTopColor === 'rgb(0, 138, 121)']; }))
+        .toEqual([true, 'solid', '2px', 'rgb(16, 46, 56)', 'rgb(255, 255, 255) 0px 0px 0px 2px', false]);
+    }
+    // M5: nothing overflows sideways, in the panel, the frame or the page.
+    expect(await panel.evaluate(e => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+    expect(await x.locator('body').evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    const amount = panel.locator('.uwev .amount').first();
+    expect(await amount.evaluate(e => [getComputedStyle(e).textAlign, getComputedStyle(e).whiteSpace])).toEqual(['right', 'nowrap']);
+    await panel.screenshot({path:test.info().outputPath(`panel-${width}.png`)});
+    expect(await scanA11y(page)).toEqual([]);
+    // P5 in forced colours: the ready badge takes the system Mark colours.
+    await page.emulateMedia({forcedColors:'active'});
+    const [mark, markText] = await x.locator('body').evaluate(() => ['Mark', 'MarkText'].map(n => { const d = document.createElement('div'); d.style.color = n; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; }));
+    expect((await look(state)).slice(0, 2)).toEqual([mark, markText]);
+    // Scan the exparsed frame only: axe-core does not model forced colours and reports the shell bar's author colours,
+    // which forced colours replace (critique Workflow 3, M4: an emulation artefact, not a defect).
+    const {violations} = await new AxeBuilder({page}).include('#pane-exparsed').withTags(WCAG_TAGS).analyze();
+    expect(violations.map(v => v.id)).toEqual([]);
     await page.emulateMedia({forcedColors:'none'});
   });
 }

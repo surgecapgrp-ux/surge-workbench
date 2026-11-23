@@ -46,9 +46,9 @@ For standalone exparsed browser scripts, set `NODE_PATH` to the absolute path of
 
 | Suite | Result |
 | --- | --- |
-| Workbench Node tests | 74 passed |
+| Workbench Node tests | 75 passed |
 | Workbench guide policy | 6 passed |
-| Workbench Chromium | 105 passed |
+| Workbench Chromium | 108 passed |
 | Standalone Desk Node tests | 25 passed |
 | Standalone exparsed parser | 285 passed |
 

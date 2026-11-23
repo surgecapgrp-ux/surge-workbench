@@ -47,6 +47,16 @@ test.describe('workbench shell', () => {
     expect({ selected: await marker(deskTab), other: await marker(exparsedTab) }).toEqual(normal);
   });
 
+  // PR #13 P7: the shell's type is written in rem; the computed sizes are unchanged.
+  test('the shell sizes its type in rem with the same computed sizes', async ({ workbench, page }) => {
+    const sizes = await page.evaluate(() => ['.brand', '#tab-exparsed', '#tab-desk', '#note'].map(s => getComputedStyle(document.querySelector(s)!).fontSize));
+    expect(sizes).toEqual(['14px', '13px', '13px', '11.5px']);
+    const px = await page.evaluate(() => [...document.styleSheets].flatMap(sh => [...sh.cssRules]).flatMap(r => 'cssRules' in r && !('selectorText' in r) ? [...(r as CSSGroupingRule).cssRules] : [r])
+      .filter(r => 'style' in r && /px$/.test((r as CSSStyleRule).style.fontSize)).map(r => (r as CSSStyleRule).selectorText));
+    expect(px).toEqual([]);
+    await expect(workbench.deskTab).toBeVisible();
+  });
+
   test('a #desk link opens on the Review Desk tab', async ({ page }) => {
     const workbench = new Workbench(page);
     await workbench.open('#desk');

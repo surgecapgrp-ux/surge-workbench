@@ -63,3 +63,14 @@ test('without Desk options the summary and body carry no strip, jumps or anchors
   assert.doesNotMatch(engineHTML(r), /data-jump/);
   assert.match(engineBody(r, {anchors:true}), /<p id="engine-will-pay"><strong>Will-pay read<\/strong> Character ACCEPTABLE;/);
 });
+
+// PR #13 P8: Total Live Stack counts Y positions only, so a $0.00 beside unresolved positions never reads as "no stack".
+test('the strip says Total Live Stack counts Y positions only, in the Desk and the export', () => {
+  const r = report();
+  const label = /<span>Total Live Stack<span class="engine-answer-where"> · Y positions only<\/span><\/span> <span class="num">\$7,350\.00<\/span>/;
+  assert.match(engineSummary(r, {answers:true}), label);
+  assert.match(engineSummary(r, {answers:true, provenance:true, typeset:true}), /Total Live Stack<span class="engine-answer-where"> · Y positions only<\/span>/);
+  assert.match(engineHTML(r), label);
+  assert.equal((engineHTML(r).match(/Y positions only/g) || []).length, 1);
+  assert.doesNotMatch(engineSummary(r), /Y positions only/);   // no strip without the option
+});

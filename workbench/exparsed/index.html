@@ -198,13 +198,13 @@
   .uwstatus.err{color:var(--neg)} .uwstatus.stale{color:var(--warn)}
   .uwsendnote{flex:1 0 100%; font-size:var(--text-sm); color:var(--warn)} .uwsendnote:empty{display:none}
   .uwsendresult{flex:1 0 100%; font-size:var(--text-sm); color:var(--fg)} .uwsendresult:empty{display:none} .uwsendresult.err{color:var(--neg)}
-  .uwreport{flex:1 1 55%; min-height:120px; overflow:auto; margin:0; padding:16px 20px; background:var(--paper); color:var(--fg); border:1px solid var(--border); border-radius:var(--radius-md); box-shadow:var(--shadow); font-family:var(--font-mono); font-size:12px; line-height:1.6; white-space:pre; font-variant-numeric:tabular-nums}
+  .uwreport{flex:1 1 55%; min-height:120px; overflow:auto; margin:0; padding:16px 20px; background:var(--paper); color:var(--fg); border:1px solid var(--border); border-radius:var(--radius-md); box-shadow:var(--shadow); font-family:var(--font-mono); font-size:.75rem; line-height:1.6; white-space:pre; font-variant-numeric:tabular-nums}
   .uwchat{flex:1 1 45%; min-height:160px; display:flex; flex-direction:column; background:var(--elev); border:1px solid var(--border); border-radius:var(--radius-md); box-shadow:var(--shadow)}
   .uwlog{flex:1 1 auto; overflow:auto; padding:12px 14px; display:flex; flex-direction:column; gap:10px; font-size:var(--text-sm)}
   .uwmsg{white-space:pre-wrap; line-height:1.5}
   .uwqueue{max-height:40%; overflow:auto; padding:8px 12px; border:1px solid var(--border); border-radius:var(--radius-md); background:var(--paper); font-size:var(--text-sm)}
   .uwq{padding:8px 0; border-top:1px solid var(--border)} .uwq:first-of-type{border-top:0}
-  .uwq .uwqt{font-weight:600} .uwq .uwql{font-family:var(--font-mono); font-size:11px; color:var(--muted); white-space:pre-wrap}
+  .uwq .uwqt{font-weight:600} .uwq .uwql{font-family:var(--font-mono); font-size:.6875rem; color:var(--muted); white-space:pre-wrap}
   .uwq .uwqf{display:flex; flex-wrap:wrap; gap:6px 12px; margin-top:6px} .uwq input{min-width:0; flex:1 1 160px}
   .uwfield{display:flex; flex-direction:column; gap:4px; flex:1 1 220px; min-width:0}
   .uwfield[hidden]{display:none}
@@ -220,7 +220,7 @@
   .uwsim[hidden]{display:none}
   .uwqnote{margin:4px 0; color:var(--neg); font-size:var(--text-sm)}
   .uwmsg.user{align-self:flex-end; max-width:85%; padding:8px 10px; background:var(--subtle); border-radius:var(--radius-sm)}
-  .uwmsg.tool{color:var(--muted); font-family:var(--font-mono); font-size:11px}
+  .uwmsg.tool{color:var(--muted); font-family:var(--font-mono); font-size:.6875rem}
   .uwmsg.error{color:var(--neg)}
   .uwask{display:flex; gap:8px; padding:10px; border-top:1px solid var(--border)}
   .uwask textarea{flex:1; height:56px; resize:none; font:inherit; font-size:var(--text-sm); color:var(--fg); background:var(--paper); border:1px solid var(--border-strong); border-radius:var(--radius-sm); padding:8px 10px; outline:none}
@@ -362,10 +362,11 @@
   /* ---- Underwrite panel in the Review Desk kit (DESIGN.md: the canonical dialect). Arial, flat
      panels, Harbor ink and primary buttons on Paper and white, 6px controls, 8px panels. Dark mode
      keeps exparsed's dark tokens, since the Desk kit is light only. ---- */
-  .uwpanel{--uw-ink:#102E38; --uw-ink-raised:#1B414C; --uw-ground:#FFFFFF; --uw-paper:#F2F7F5; --uw-line:#D8E2DE; --uw-sel:#E5F2EE; --uw-muted:#52656B; --uw-control:#70828A; --uw-current:#008A79;
+  .uwpanel{--uw-ink:#102E38; --uw-ink-raised:#1B414C; --uw-ground:#FFFFFF; --uw-paper:#F2F7F5; --uw-line:#D8E2DE; --uw-sel:#E5F2EE; --uw-muted:#52656B; --uw-control:#70828A; --uw-current:#008A79; --uw-neutral:#EEF2F3;
+    --text-xs:.75rem; --text-sm:.8125rem; --text-base:.875rem;
     font-family:Arial, Helvetica, sans-serif; font-feature-settings:normal; font-weight:400; color:var(--uw-ink)}
   @media (prefers-color-scheme:dark){
-    .uwpanel{--uw-ink:var(--fg); --uw-ink-raised:var(--fg); --uw-ground:var(--elev); --uw-paper:var(--paper); --uw-line:var(--border); --uw-sel:var(--subtle); --uw-muted:var(--muted); --uw-control:var(--border-strong); --uw-current:var(--accent)}
+    .uwpanel{--uw-ink:var(--fg); --uw-ink-raised:var(--fg); --uw-ground:var(--elev); --uw-paper:var(--paper); --uw-line:var(--border); --uw-sel:var(--subtle); --uw-muted:var(--muted); --uw-control:var(--border-strong); --uw-current:var(--accent); --uw-neutral:var(--subtle)}
   }
   .uwpanel .uwreport, .uwpanel .uwchat, .uwpanel .uwqueue{box-shadow:none; border-radius:8px; border-color:var(--uw-line)}
   .uwpanel .uwqueue{background:var(--uw-ground); padding:0 16px 8px}
@@ -416,6 +417,17 @@
   .uwverdict dt{font-size:0.75rem; color:var(--uw-muted)}
   .uwverdict dd{margin:2px 0 0; font-weight:700; font-variant-numeric:tabular-nums lining-nums}
   .uwnote{margin:12px 0 0; font-size:0.8125rem; color:var(--uw-muted); max-width:70ch}
+  /* Polish (PR #13). The panel's title heads its region; controls are flat and take the shared focus treatment
+     (2px outline, white halo) with no Current teal; a ready row's state reads as a neutral badge, and as Mark in
+     forced colours; source links wrap at phone width so the evidence table fits. */
+  .uwtitle{margin:0; font-size:1rem; line-height:1.5; font-weight:700; color:var(--uw-ink)}
+  .uwpanel button.act{box-shadow:none}
+  .uwpanel :focus-visible, .uwpanel button.act:focus-visible{box-shadow:0 0 0 2px var(--uw-ground)}
+  .uwpanel button.act:not(.primary):focus-visible{border-color:var(--uw-control)}
+  .uwpanel button.act.primary:focus-visible{border-color:transparent}
+  .uwpanel .uwq.ready .uwqstate{background:var(--uw-neutral); color:var(--uw-muted); border-radius:4px; padding:3px 6px}
+  @media (forced-colors:active){ .uwpanel .uwq.ready .uwqstate{background:Mark; color:MarkText} }
+  @media (max-width:520px){ .uwsrc{white-space:normal; overflow-wrap:anywhere} }
   .statement-preview tr.hit td{background:var(--accent-soft)}
   .statement-preview tr.hit td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
   .statement-preview .row-note{margin:0 0 8px;color:var(--muted);font-size:var(--text-sm)}
@@ -592,7 +604,8 @@
         <div class="redact-note"></div>
         <ul class="redact-lines" id="redactLines"></ul>
       </div>
-      <div class="uwpanel" id="uwPanel" hidden>
+      <div class="uwpanel" id="uwPanel" role="region" aria-labelledby="uwTitle" hidden>
+        <h2 class="uwtitle" id="uwTitle">Underwriting</h2>
         <div class="uwbar">
           <span class="uwstatus" id="uwStatus" role="status" aria-live="polite">Runs on every loaded statement. The engine computes all figures; the model answers only the questions the engine asks.</span>
           <span id="uwProviderNote"></span><button class="act primary small" id="uwRun" type="button">Run underwriting</button>
@@ -8041,8 +8054,8 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       $uwQueue.textContent=''; $uwQueue.hidden=!items.length;
       if(!items.length) return;
       var head=document.createElement('div'); head.className='uwbar';
-      var cap=document.createElement('span'); cap.className='uwstatus uwprogress'; cap.setAttribute('aria-live','polite');
-      var apply=document.createElement('button'); apply.type='button'; apply.className='act primary small'; apply.textContent='Apply answers';
+      var cap=document.createElement('span'); cap.className='uwstatus uwprogress'; cap.id='uwProgress'; cap.setAttribute('aria-live','polite');
+      var apply=document.createElement('button'); apply.type='button'; apply.className='act primary small'; apply.textContent='Apply answers'; apply.setAttribute('aria-describedby','uwProgress');
       head.appendChild(cap); head.appendChild(apply); $uwQueue.appendChild(head);
       var qnote=document.createElement('p'); qnote.className='uwqnote'; qnote.setAttribute('role','alert'); qnote.hidden=true; $uwQueue.appendChild(qnote);
       var rows=items.map(function(it){
@@ -8055,7 +8068,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         // The source rows sit in the question itself, so the evidence is read beside the answer.
         var ev=uwEvidenceTable(Array.from(new Set(it.refs||[])));
         if(ev) d.appendChild(ev);
-        else if(it.lines.length){ var l=document.createElement('div'); l.className='uwql'; l.textContent=it.lines.slice(0,3).join('\n'); d.appendChild(l); }
+        else if(it.lines.length && !(it.type==='character' && it.model)){ var l=document.createElement('div'); l.className='uwql'; l.textContent=it.lines.slice(0,3).join('\n'); d.appendChild(l); }
         if((it.why||[]).length){
           var why=document.createElement('details'); why.className='uwwhy';
           var ws=document.createElement('summary'); ws.textContent='Why the engine asks'; why.appendChild(ws);
