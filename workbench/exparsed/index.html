@@ -6145,7 +6145,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
           if(!p.tag) return;
           a.tag=p.tag; a.failure_mode=p.failure_mode||''; a.text=String(p.text||'').trim(); a.reason='underwriter';
         }
-        else if(p.text){ a.text=String(p.text).trim(); }
+        else if(p.text && String(p.text).trim()){ a.text=String(p.text).trim(); }
         else if(p.tag){
           a.tag=p.tag;
           if(p.tag==='MCA') a.funder=String(p.funder||'').trim();
@@ -8157,7 +8157,10 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
             // A quote hidden with its classification is discarded, so it cannot come back under a later one. Returning to an
             // applied answer's own classification shows that answer's quote again, as it did before.
             if(row.quote.parentElement.hidden) row.quote.value='';
-            else if(!row.quote.value){ var had=[it.applied, it.model].filter(function(x){ return x && x.tag===sel.value && x.evidence; })[0]; if(had) row.quote.value=had.evidence.quote||''; } }
+            else if(!row.quote.value){ var had=[it.applied, it.model].filter(function(x){ return x && x.tag===sel.value && x.evidence; })[0]; if(had) row.quote.value=had.evidence.quote||''; }
+            // PR #15 7a: the funder follows the same rule, so a funder typed under MCA is not kept behind another classification.
+            if(row.funder.parentElement.hidden) row.funder.value='';
+            else if(!row.funder.value){ var hadF=[it.applied, it.model].filter(function(x){ return x && x.tag==='MCA' && x.funder; })[0]; if(hadF) row.funder.value=hadF.funder; } }
           sel.addEventListener('change', shown); shown();
         }
         // An applied answer is filled back in, so leaving it alone keeps it and changing it replaces it.
@@ -8175,7 +8178,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         if(useModel) useModel.addEventListener('click', function(){
           if(row.tag){ row.tag.value=m.tag||''; row.tag.dispatchEvent(new Event('change')); }
           if(row.mode){ row.mode.value=m.failure_mode||''; row.mode.dispatchEvent(new Event('change')); }
-          if(row.funder) row.funder.value=m.funder||'';
+          if(row.funder && !row.funder.parentElement.hidden) row.funder.value=m.funder||'';
           if(row.quote && !row.quote.parentElement.hidden) row.quote.value=(m.evidence && m.evidence.quote)||'';
           if(row.text) row.text.value=m.text||'';
           refresh(); if(d.offer) d.offer(); (row.tag||row.text).focus();
@@ -8184,14 +8187,18 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       });
       function refresh(){
         var open=0, ready=0, applied=0, model=0, openIds=(uw.result && uw.result.audit && uw.result.audit.questions_open) || [];
+        var rejected=function(r){ return r.box.classList.contains('rejected'); }, hadRejected=rows.some(rejected);
         rows.forEach(function(x){
-          var changed=uwPickKey(x)!==x.base, isApplied=!!x.it.applied;
+          var isReady=uwPickReady(x), isApplied=!!x.it.applied;
           if(isApplied) applied++; else if(openIds.indexOf(x.question_id)>=0) open++;   // the same count as the status line and the Desk
           else if(x.it.model) model++;
-          if(changed) ready++;
-          x.box.classList.toggle('ready', changed);
-          x.box.stateEl.textContent=changed ? 'Ready to apply' : isApplied ? 'Applied' : '';
+          if(isReady) ready++;
+          // PR #15 4b: a rejected answer changed back to one Apply would not write no longer carries the rejection
+          else if(rejected(x)) uwClearRejection(x);
+          x.box.classList.toggle('ready', isReady);
+          x.box.stateEl.textContent=isReady ? 'Ready to apply' : isApplied ? 'Applied' : '';
         });
+        if(hadRejected && !rows.some(rejected)){ qnote.hidden=true; qnote.textContent=''; }
         cap.textContent=[open+' open', model?model+' model':'', applied?applied+' applied':'', ready?ready+' ready to apply':'Choose answers, then apply them'].filter(Boolean).join(' · ');
         apply.disabled=!ready;
       }
@@ -8207,7 +8214,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
           var q=x.quote && x.quote.value;
           sibs().forEach(function(y){
             y.tag.value=x.tag.value; y.tag.dispatchEvent(new Event('change'));
-            if(y.funder && x.funder) y.funder.value=x.funder.value;
+            if(y.funder && !y.funder.parentElement.hidden && x.funder) y.funder.value=x.funder.value;
             // a quote carries over only where it appears word for word in that credit's description
             if(y.quote && q && y.it.descs.some(function(dsc){ return dsc.indexOf(q)>=0; })) y.quote.value=q;
           });
@@ -8218,14 +8225,15 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       $uwQueue.addEventListener('input', refresh); $uwQueue.addEventListener('change', function(){ refresh(); rows.forEach(function(x){ if(x.box.offer) x.box.offer(); }); });
       refresh();
       apply.addEventListener('click', async function(){
-        rows.forEach(function(x){ uwClearRejection(x); });
+        rows.forEach(function(x){ uwClearRejection(x); }); qnote.hidden=true; qnote.textContent='';
         if(uw.busy || !uw.result) return;
         var missing=$uwQueue.querySelector('input:invalid');
         if(!missing) missing=$uwQueue.querySelector('select:invalid, textarea:invalid');
-        if(missing){missing.reportValidity();return;}
+        // the previous Apply's confirmation does not stay up while this one is blocked
+        if(missing){ if(/^Underwriter answers applied\./.test($uwStatus.textContent)) uwSetStatus('', ''); missing.reportValidity(); return; }
         // Only rows the underwriter changed are written. An untouched model answer stays the model's, and an untouched
         // applied answer stays exactly as it was.
-        var picks=rows.filter(function(r){ return uwPickKey(r)!==r.base; }).map(function(r){ return { question_id:r.question_id, type:r.type, tag:r.tag&&r.tag.value, funder:r.funder&&r.funder.value, quote:r.quote&&r.quote.value, text:r.text&&r.text.value, failure_mode:r.mode&&r.mode.value }; });
+        var picks=rows.filter(uwPickReady).map(function(r){ return { question_id:r.question_id, type:r.type, tag:r.tag&&r.tag.value, funder:r.funder&&r.funder.value, quote:r.quote&&r.quote.value, text:r.text&&r.text.value, failure_mode:r.mode&&r.mode.value }; });
         var j=uwReviewJudgments(uw.judgments, uw.result.questions.ledger_sha256, picks), setAside=null;
         const gen=uw.gen;
         uw.busy=true;
@@ -8259,6 +8267,9 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       });
     }
     function uwPickKey(x){ return [x.tag&&x.tag.value, x.mode&&x.mode.value, x.funder&&x.funder.value, x.quote&&x.quote.value, x.text&&x.text.value].map(function(v){ return v||''; }).join('\u0001'); }
+    // PR #15 4b: a row is ready only when it changed and Apply would write it: a chosen rating or classification
+    // ("Unsure" included), or non-blank text on a row without one. uwReviewJudgments drops every other pick.
+    function uwPickReady(x){ return uwPickKey(x)!==x.base && !!(x.tag ? x.tag.value : x.text && x.text.value.trim()); }
     // The engine names the question it rejected ("judgment Q-credit-…: reason"). Show the reason on that
     // question and keep the verdict line; the report stays as it was.
     function uwClearRejection(x){ if(!x.err) return; x.err.hidden=true; x.err.textContent=''; x.box.classList.remove('rejected');
@@ -8267,6 +8278,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var m=/judgment (\S+): ([^\n]+)/.exec(String(error||'')), x=m && rows.filter(function(r){ return r.question_id===m[1]; })[0];
       var reason=m ? m[2].replace(/\s*\(report unchanged\)\s*$/,'') : String(error||'unknown error');
       var note=$uwQueue.querySelector('.uwqnote');
+      uwSetStatus('', 'Answers not applied. The report is unchanged.');   // PR #15: never the previous Apply's confirmation
       if(!x){ note.textContent='Answers not applied: '+reason+'. The report is unchanged.'; note.hidden=false; return; }
       x.err.textContent='Not applied: '+reason.charAt(0).toUpperCase()+reason.slice(1)+'. Change this answer and apply again.'; x.err.hidden=false; x.box.classList.add('rejected');
       var c=(x.quote && !x.quote.parentElement.hidden) ? x.quote : x.text || x.tag;
