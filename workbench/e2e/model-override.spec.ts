@@ -237,6 +237,174 @@ test('"Use for similar credits" never replaces a credit the model answered', asy
   expect((await judgments(workbench, page)).get(answeredId)).toEqual(before);
 });
 
+// PR #14 M1: classifying an open credit changes the payment evidence, so the engine asks the character question again under a
+// new id and rejects the earlier character answer as stale. Apply sets that answer aside, re-runs the engine once in the page
+// (no model call) and shows a notice on the new, open character row. Nothing is pre-filled from the set-aside answer.
+async function sharedBranchCsv(outputPath: (name: string) => string) {
+  const csv = outputPath('shared-branch.csv');
+  await writeFile(csv, [
+    'Details,Posting Date,Description,Amount,Type,Balance,Check or Slip #',
+    'CREDIT,01/05/2026,"Deposit Shared Branch 202",750.00,DEPOSIT,2750.00,',
+    'CREDIT,01/05/2026,"Deposit Shared Branch 101",750.00,DEPOSIT,2000.00,',
+    'DEBIT,01/02/2026,"POS PURCHASE STARBUCKS",-25.00,DEBIT_CARD,1250.00,',
+    '',
+  ].join('\n'));
+  return csv;
+}
+const SET_ASIDE_STATUS = 'Underwriter answers applied. The character read was set aside because the payment evidence changed.';
+const creditRow = (w: Workbench, text: string) => rows(w).filter({hasText:/^Classify/}).filter({hasText:text});
+const characterIds = (j: Map<string, any>) => [...j.keys()].filter(id => id.startsWith('Q-character-'));
+const queueOrder = (w: Workbench) => rows(w).evaluateAll(els => els.map(e => {
+  const id = (e as HTMLElement).dataset.questionId || '';
+  return id.startsWith('Q-character-') ? 'character' : id;
+}));
+// The reviewer's own read on the character row: the first allowed label, the first failure mode, and a short text.
+async function answerCharacter(row: Locator) {
+  const risk = row.getByRole('combobox', {name:'character risk'});
+  await risk.selectOption(await risk.locator('option').nth(2).getAttribute('value') as string);
+  const mode = row.getByRole('combobox', {name:'failure-mode evidence'});
+  await mode.selectOption(await mode.locator('option').nth(1).getAttribute('value') as string);
+  await row.getByRole('textbox', {name:/Strongest fact/}).fill(CHARACTER_TEXT);
+}
+async function expectBlank(row: Locator) {
+  await expect(row.getByRole('combobox', {name:'character risk'})).toHaveValue('');
+  await expect(row.getByRole('combobox', {name:'failure-mode evidence'})).toHaveValue('');
+  await expect(row.getByRole('textbox', {name:/Strongest fact/})).toHaveValue('');
+}
+// The model answers the core operation, the 202 credit and (when asked) the character read; credit 101 is left open.
+async function setAsideRun(w: Workbench, page: Page, outputPath: (name: string) => string, modelCharacter: boolean) {
+  const csv = await sharedBranchCsv(outputPath);
+  await modelRun(w, page, {files:[csv], only:q => q.type === 'core_operation' || (modelCharacter && q.type === 'character')
+    || String(q.transactions?.[0]?.description).includes('202')});
+}
+
+test('M1: a model character read on older evidence is set aside, with no model call, and the reviewer answers afresh', async ({workbench, page}, testInfo) => {
+  await setAsideRun(workbench, page, p => testInfo.outputPath(p), true);
+  const x = workbench.exparsed, ch = characterRow(workbench);
+  await expect(ch.locator('.uwbadge')).toHaveText('MODEL JUDGMENT');
+  const before = await judgments(workbench, page);
+  expect(characterIds(before)).toHaveLength(1);
+  const open = creditRow(workbench, 'Branch 101'), openId = await idOf(open);
+  const order = await queueOrder(workbench);
+  let modelCalls = 0;
+  page.on('request', r => { if (new URL(r.url()).hostname === 'api.anthropic.com') modelCalls++; });
+  await open.getByRole('combobox', {name:/^tag for /}).selectOption('REV_DEPOSIT');
+  await x.getByRole('button', {name:'Apply answers'}).click();
+  await expect(x.locator('#uwStatus')).toHaveText(SET_ASIDE_STATUS);
+  await expect(x.locator('#uwQueue .uwqnote')).toBeHidden();
+  // The character row is open again, under its new id, with a notice that names the set-aside answer and its labels.
+  await expect(ch.locator('.uwbadge')).toHaveCount(0);
+  const notice = ch.locator('.uwaside');
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText('MODEL JUDGMENT');
+  await expect(notice).toContainText(/ELEVATED/);
+  await expect(notice).toContainText('run underwriting again');
+  await expect(ch.getByRole('combobox', {name:'character risk'})).toHaveAccessibleDescription(/MODEL JUDGMENT/);
+  await expectBlank(ch);
+  const after = await judgments(workbench, page);
+  expect(characterIds(after)).toEqual([]);
+  expect(after.get(openId)).toMatchObject({tag:'REV_DEPOSIT', answered_by:'reviewer'});
+  const model = [...before.values()].filter(a => a.answered_by === 'model' && !a.question_id.startsWith('Q-character-'));
+  expect(model.length).toBe(2);
+  for (const a of model) expect(after.get(a.question_id), a.question_id).toEqual(a);
+  expect(after.size).toBe(3);
+  expect(await queueOrder(workbench)).toEqual(order);
+  expect(modelCalls).toBe(0);
+
+  // The reviewer's own read on the new evidence clears the notice and is the reviewer's decision.
+  await answerCharacter(ch);
+  await apply(workbench);
+  await expect(ch.locator('.uwbadge')).toHaveText('REVIEWER DECISION');
+  await expect(ch.locator('.uwaside')).toHaveCount(0);
+  const last = await judgments(workbench, page);
+  const [charId] = characterIds(last);
+  expect(charId).not.toBe(characterIds(before)[0]);
+  expect(last.get(charId)).toMatchObject({answered_by:'reviewer', reason:'underwriter', text:CHARACTER_TEXT});
+  expect(modelCalls).toBe(0);
+});
+
+test('M1: a reviewer character read given in the same Apply as a credit is set aside and not pre-filled', async ({workbench, page}, testInfo) => {
+  await setAsideRun(workbench, page, p => testInfo.outputPath(p), false);
+  const x = workbench.exparsed, ch = characterRow(workbench);
+  await expect(ch.locator('.uwbadge')).toHaveCount(0);
+  await answerCharacter(ch);
+  await creditRow(workbench, 'Branch 101').getByRole('combobox', {name:/^tag for /}).selectOption('REV_DEPOSIT');
+  await x.getByRole('button', {name:'Apply answers'}).click();
+  await expect(x.locator('#uwStatus')).toHaveText(SET_ASIDE_STATUS);
+  await expect(ch.locator('.uwbadge')).toHaveCount(0);
+  await expect(ch.locator('.uwaside')).toContainText('REVIEWER DECISION');
+  await expect(ch.getByRole('combobox', {name:'character risk'})).toHaveAccessibleDescription(/REVIEWER DECISION/);
+  await expectBlank(ch);
+  expect(characterIds(await judgments(workbench, page))).toEqual([]);
+  // Another answer applied without a character read keeps the notice and still writes no character answer.
+  await coreRow(workbench).locator('textarea').fill('Restaurant with card and cash sales.');
+  await apply(workbench);
+  await expect(ch.locator('.uwaside')).toContainText('REVIEWER DECISION');
+  expect(characterIds(await judgments(workbench, page))).toEqual([]);
+  await answerCharacter(ch);
+  await apply(workbench);
+  await expect(ch.locator('.uwaside')).toHaveCount(0);
+  await expect(ch.locator('.uwbadge')).toHaveText('REVIEWER DECISION');
+  const ids = characterIds(await judgments(workbench, page));
+  expect(ids).toHaveLength(1);
+});
+
+// PR #14 M5: Apply keeps every row where it was, so an applied answer can be checked in place; focus lands on the progress line.
+test('M5: rows keep their order after Apply and focus moves to the progress line', async ({workbench, page}) => {
+  await modelRun(workbench, page);
+  const x = workbench.exparsed;
+  const order = await queueOrder(workbench);
+  expect(order.every(Boolean)).toBe(true);
+  const debit = rows(workbench).filter({hasText:/^Review debits to/}).first(), debitId = await idOf(debit);
+  const credit = modelCredits(workbench).filter({hasNot:x.locator('.uwquote')}).first(), creditId = await idOf(credit);
+  await debit.getByRole('combobox', {name:/^tag for /}).selectOption('OTHER');
+  await credit.getByRole('combobox', {name:/^tag for /}).selectOption('REV_DEPOSIT');
+  await apply(workbench);
+  expect(await queueOrder(workbench)).toEqual(order);
+  for (const id of [debitId, creditId]) {
+    const row = x.locator(`.uwq[data-question-id="${id}"]`);
+    await expect(row.locator('.uwbadge')).toHaveText('REVIEWER DECISION');
+    await expect(row.locator('.uwqstate')).toHaveText('Applied');
+  }
+  await expect(x.locator('#uwProgress')).toBeFocused();
+  await expect(x.locator('#uwProgress')).toHaveAttribute('tabindex', '-1');
+  // A second Apply keeps the same order.
+  await x.locator(`.uwq[data-question-id="${debitId}"]`).getByRole('combobox', {name:/^tag for /}).selectOption('RENT');
+  await apply(workbench);
+  expect(await queueOrder(workbench)).toEqual(order);
+  await expect(x.locator('#uwProgress')).toBeFocused();
+});
+
+test.describe('set-aside notice accessibility', () => {
+  test.use({expectedErrors:[/^console: Connecting to 'https:\/\/fonts\.googleapis\.com\/.*violates the following Content Security Policy directive: "connect-src /]});
+for (const [width, height] of [[1280, 800], [375, 812]] as const) {
+  test(`at ${width}px the set-aside notice passes axe, is rem-sized and flat, and is CanvasText in forced colours`, async ({workbench, page}, testInfo) => {
+    await page.setViewportSize({width, height});
+    await setAsideRun(workbench, page, p => testInfo.outputPath(p), true);
+    const x = workbench.exparsed;
+    await creditRow(workbench, 'Branch 101').getByRole('combobox', {name:/^tag for /}).selectOption('REV_DEPOSIT');
+    await x.getByRole('button', {name:'Apply answers'}).click();
+    await expect(x.locator('#uwStatus')).toHaveText(SET_ASIDE_STATUS);
+    const notice = characterRow(workbench).locator('.uwaside');
+    await notice.scrollIntoViewIfNeeded();
+    await expect(notice).toBeVisible();
+    expect(await notice.evaluate(e => { const c = getComputedStyle(e); return [c.fontSize, c.color, c.boxShadow, c.backgroundColor]; }))
+      .toEqual(['13px', 'rgb(143, 82, 0)', 'none', 'rgba(0, 0, 0, 0)']);
+    expect(await notice.evaluate(e => [...document.styleSheets].filter(sh => !sh.href).flatMap(sh => [...sh.cssRules])
+      .flatMap(r => 'cssRules' in r && !('selectorText' in r) ? [...(r as CSSGroupingRule).cssRules] : [r])
+      .filter(r => 'selectorText' in r && /\.uwaside/.test((r as CSSStyleRule).selectorText) && /px$/.test((r as CSSStyleRule).style.fontSize)).length)).toBe(0);
+    await characterRow(workbench).screenshot({path:testInfo.outputPath(`set-aside-${width}.png`)});
+    expect(await scanA11y(page)).toEqual([]);
+    await page.emulateMedia({forcedColors:'active'});
+    const canvasText = await x.locator('body').evaluate(() => { const d = document.createElement('div'); d.style.color = 'CanvasText'; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; });
+    expect(await notice.evaluate(e => getComputedStyle(e).color)).toBe(canvasText);
+    const {violations} = await new AxeBuilder({page}).include('#pane-exparsed').withTags(WCAG_TAGS).analyze();
+    expect(violations.map(v => v.id)).toEqual([]);
+    await page.emulateMedia({forcedColors:'none'});
+  });
+}
+});
+
 test.describe('accessibility', () => {
   // axe reads cross-origin stylesheets with a request; exparsed's policy refuses that read (as in a11y.spec.ts).
   test.use({expectedErrors:[/^console: Connecting to 'https:\/\/fonts\.googleapis\.com\/.*violates the following Content Security Policy directive: "connect-src /]});

@@ -428,6 +428,9 @@
   .uwpanel .uwq.ready .uwqstate{background:var(--uw-neutral); color:var(--uw-muted); border-radius:4px; padding:3px 6px}
   @media (forced-colors:active){ .uwpanel .uwq.ready .uwqstate{background:Mark; color:MarkText} }
   @media (max-width:520px){ .uwsrc{white-space:normal; overflow-wrap:anywhere} }
+  /* PR #14 M1: the set-aside notice on the character row. Text in the warn hue only: no tint, rule or shadow. */
+  .uwaside{margin:8px 0 4px; font-size:var(--text-sm); line-height:1.4; color:var(--warn); max-width:70ch}
+  @media (forced-colors:active){ .uwaside{color:CanvasText} }
   .statement-preview tr.hit td{background:var(--accent-soft)}
   .statement-preview tr.hit td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
   .statement-preview .row-note{margin:0 0 8px;color:var(--muted);font-size:var(--text-sm)}
@@ -7845,7 +7848,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     var $uwBtn=el('uwBtn'), $uwPanel=el('uwPanel'), $uwStatus=el('uwStatus'), $uwRun=el('uwRun'), $uwReport=el('uwReport'),
         $uwLog=el('uwLog'), $uwInput=el('uwInput'), $uwSend=el('uwSend'), $uwClose=el('uwClose'),
         $uwDlReport=el('uwDlReport'), $uwDlAudit=el('uwDlAudit'), $uwDlJudg=el('uwDlJudg'), $right=document.querySelector('section.right'), $uwQueue=el('uwQueue');
-    var uw={ pyLoading:null, py:null, result:null, judgments:null, busy:false, chatBusy:false, chatKey:'', history:[], gen:0 };
+    var uw={ pyLoading:null, py:null, result:null, judgments:null, busy:false, chatBusy:false, chatKey:'', history:[], gen:0, charSetAside:null, queueOrder:null };
     // New Batch: all underwriting state goes with the files. uw.gen identifies the batch; an engine
     // run or chat reply that started before the reset is discarded when it returns. Without this
     // the previous merchant's report, audit and conversation stayed active: the next chat question
@@ -7853,7 +7856,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // (2026-11-09 review, finding 1). The loaded Python engine (uw.py) is code, not merchant data, and stays.
     function uwReset(){
       uw.gen++;
-      uw.result=uw.judgments=uw.ledgerText=null; uw.sig=''; uw.note=uw.model=''; uw.history=[]; uw.chatKey='';
+      uw.result=uw.judgments=uw.ledgerText=null; uw.sig=''; uw.note=uw.model=''; uw.history=[]; uw.chatKey=''; uw.charSetAside=uw.queueOrder=null;
       uw.busy=uw.chatBusy=false; $uwRun.disabled=false; $uwSend.disabled=false;
       $uwReport.textContent=''; $uwLog.textContent=''; uwRenderQueue();
       $uwDlReport.disabled=$uwDlAudit.disabled=$uwDlJudg.disabled=true;
@@ -7939,7 +7942,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     function uwBatchSig(list){ return list.map(function(f){ var L=f._ledger; return f.id+':'+(f.ocrStatus||'')+':'+(L?L.status+'/'+(L.rows||[]).length:''); }).join('|'); }
     function uwCheckStale(){
       if(!uw || !uw.result || uw.busy || uwBatchSig(doneFiles())===uw.sig) return;
-      uw.result=uw.judgments=uw.ledgerText=null; uw.sig='';
+      uw.result=uw.judgments=uw.ledgerText=null; uw.sig=''; uw.charSetAside=uw.queueOrder=null;
       $uwReport.textContent=''; uwRenderQueue();
       $uwDlReport.disabled=$uwDlAudit.disabled=$uwDlJudg.disabled=true;
       uwSetStatus('stale', 'Report out of date: the statements changed after this run. Run underwriting again to build a report for the current statements.');
@@ -8025,7 +8028,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       if(uw.busy) return;
       if(!list.length){ uwSetStatus('err', 'Load statements first.'); return; }
       var prov=aiProviderChoice, cfg=aiCfg(), ledgerText=JSON.stringify(lgLedgerExport(list, { redact:false, compact:false })), gen=uw.gen;
-      uw.busy=true; uw.result=uw.ledgerText=uw.judgments=null; $uwReport.textContent=''; uwRenderQueue();
+      uw.busy=true; uw.result=uw.ledgerText=uw.judgments=null; uw.charSetAside=uw.queueOrder=null; $uwReport.textContent=''; uwRenderQueue();
       $uwDlReport.disabled=$uwDlAudit.disabled=$uwDlJudg.disabled=true; $uwRun.disabled=true;
       uwSetStatus('', uw.py ? 'Running the engine…' : 'Loading the Python engine (first run downloads about 10 MB)…');
       uwLoadPython().then(function(){
@@ -8035,7 +8038,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       }).then(function(out){
         if(gen!==uw.gen || !out) return;
         var r=out.result;
-        if(!r.ok){ uw.result=uw.judgments=null; $uwReport.textContent=''; uwRenderQueue(); uwSetStatus('err', 'Engine stopped: '+r.error); return; }   // no stale report from an earlier run
+        if(!r.ok){ uw.result=uw.judgments=null; uw.charSetAside=uw.queueOrder=null; $uwReport.textContent=''; uwRenderQueue(); uwSetStatus('err', 'Engine stopped: '+r.error); return; }   // no stale report from an earlier run
         uw.result=r; uw.judgments=out.judgments||null; uw.ledgerText=ledgerText; uw.sig=uwBatchSig(list);
         $uwReport.textContent=r.report;
         uwRenderQueue();
@@ -8053,18 +8056,39 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var items=uwQueue(uw.result);
       $uwQueue.textContent=''; $uwQueue.hidden=!items.length;
       if(!items.length) return;
+      // PR #14 M5: the first render after a run keeps uwQueue's rank order (open, model, applied) and records it; later
+      // renders keep that order, so an applied answer stays where the reviewer gave it. The character row is keyed by type,
+      // since its id changes with the evidence. Questions not seen before go last, in rank order.
+      var qkey=function(it){ return it.type==='character' ? 'character' : it.question_id; };
+      if(!uw.queueOrder) uw.queueOrder=items.map(qkey);
+      else {
+        var pos={}; uw.queueOrder.forEach(function(k,i){ pos[k]=i; });
+        var known=items.filter(function(it){ return pos[qkey(it)]!==undefined; }), unseen=items.filter(function(it){ return pos[qkey(it)]===undefined; });
+        items=known.sort(function(a,b){ return pos[qkey(a)]-pos[qkey(b)]; }).concat(unseen);
+        unseen.forEach(function(it){ uw.queueOrder.push(qkey(it)); });
+      }
       var head=document.createElement('div'); head.className='uwbar';
-      var cap=document.createElement('span'); cap.className='uwstatus uwprogress'; cap.id='uwProgress'; cap.setAttribute('aria-live','polite');
+      var cap=document.createElement('span'); cap.className='uwstatus uwprogress'; cap.id='uwProgress'; cap.setAttribute('aria-live','polite'); cap.tabIndex=-1;
       var apply=document.createElement('button'); apply.type='button'; apply.className='act primary small'; apply.textContent='Apply answers'; apply.setAttribute('aria-describedby','uwProgress');
       head.appendChild(cap); head.appendChild(apply); $uwQueue.appendChild(head);
       var qnote=document.createElement('p'); qnote.className='uwqnote'; qnote.setAttribute('role','alert'); qnote.hidden=true; $uwQueue.appendChild(qnote);
       var rows=items.map(function(it){
-        var d=document.createElement('div'); d.className='uwq'+(it.applied?' applied':it.model?' model':'');
+        var d=document.createElement('div'); d.className='uwq'+(it.applied?' applied':it.model?' model':''); d.dataset.questionId=it.question_id;
         var t=document.createElement('div'); t.className='uwqt'; t.textContent=it.title;
         // Who answered: the model's answer is a judgment to check, the underwriter's is the decision.
         if(it.applied || it.model){ var bd=document.createElement('span'); bd.className='uwbadge '+(it.applied?'uwbadge-reviewer':'uwbadge-model');
           bd.textContent=it.applied?'REVIEWER DECISION':'MODEL JUDGMENT'; t.appendChild(bd); }
         var st=document.createElement('span'); st.className='uwqstate'; t.appendChild(st); d.appendChild(t); d.stateEl=st;
+        // PR #14 M1: a character answer given on earlier payment evidence was set aside at Apply. Say whose it was and what
+        // it said; the fields stay blank so the reviewer reads the updated evidence afresh.
+        var aside=null, sa=uw.charSetAside;
+        if(it.type==='character' && sa && !it.applied && !it.model){
+          var was=[sa.tag, sa.failure_mode].filter(Boolean).map(function(c){ return uwTagInfo(c).label+' · '+c; }).join('; ');
+          aside=document.createElement('p'); aside.className='uwaside'; aside.id='uwaside'+(++uwFieldSeq);
+          aside.textContent='Set aside: the '+(sa.by==='reviewer'?'REVIEWER DECISION':'MODEL JUDGMENT')+(was?' ('+was+')':'')
+            +' was given on payment evidence that has since changed. Answer from the updated evidence, or run underwriting again, which calls the model.';
+          d.appendChild(aside);
+        }
         // The source rows sit in the question itself, so the evidence is read beside the answer.
         var ev=uwEvidenceTable(Array.from(new Set(it.refs||[])));
         if(ev) d.appendChild(ev);
@@ -8114,6 +8138,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
           var none=document.createElement('option'); none.value=''; none.textContent=m ? 'Keep model answer' : 'Not assessed'; ms.appendChild(none);
           it.modes.forEach(function(v){ var o=document.createElement('option'); o.value=v; o.textContent=uwTagInfo(v).label; ms.appendChild(o); });
           field('Payment behavior',cs,''); field('Evidence of payment failure',ms,''); row.tag=cs; row.mode=ms;
+          if(aside) cs.setAttribute('aria-describedby', aside.id+' '+cs.getAttribute('aria-describedby'));
           uwDefineOn(cs, cs.hint, 'INDETERMINATE, and WILL-PAY shows the counts only', m && m.tag ? uwTagInfo(m.tag).label : '');
           ms.addEventListener('change', function(){ ms.hint.textContent=ms.value ? uwTagInfo(ms.value).def : 'Required when you rate payment behavior.'; });
           row.text=input('Strongest fact, alternative explanation, and main data gap',true,'2 or 3 sentences, up to 400 characters. Describe conduct; never state intent as fact.',400);
@@ -8201,19 +8226,36 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         // Only rows the underwriter changed are written. An untouched model answer stays the model's, and an untouched
         // applied answer stays exactly as it was.
         var picks=rows.filter(function(r){ return uwPickKey(r)!==r.base; }).map(function(r){ return { question_id:r.question_id, type:r.type, tag:r.tag&&r.tag.value, funder:r.funder&&r.funder.value, quote:r.quote&&r.quote.value, text:r.text&&r.text.value, failure_mode:r.mode&&r.mode.value }; });
-        var j=uwReviewJudgments(uw.judgments, uw.result.questions.ledger_sha256, picks);
+        var j=uwReviewJudgments(uw.judgments, uw.result.questions.ledger_sha256, picks), setAside=null;
         const gen=uw.gen;
         uw.busy=true;
         let r;
-        try{r=await uwEngine(uw.ledgerText)(JSON.stringify(j));}
+        try{
+          r=await uwEngine(uw.ledgerText)(JSON.stringify(j));
+          // PR #14 M1: an answer that changes the payment evidence (classifying a credit, say) gives the character question a
+          // new id, and the engine rejects the earlier character answer as stale. Set that answer aside and run the engine
+          // once more in the page, without it. No model is called; the reviewer answers the new question or runs again.
+          var stale=r && !r.ok && /judgment (Q-character-\S+): character question is stale/.exec(String(r.error||''));
+          if(stale && gen===uw.gen){
+            var old=j.answers.filter(function(a){ return a.question_id===stale[1]; })[0]||{};
+            var kept={ ledger_sha256:j.ledger_sha256, answers:j.answers.filter(function(a){ return !/^Q-character-/.test(String(a.question_id||'')); }) };
+            var again=await uwEngine(uw.ledgerText)(JSON.stringify(kept));
+            if(again && again.ok){ r=again; j=kept; setAside={ by:old.answered_by==='reviewer'?'reviewer':'model', tag:old.tag||'', failure_mode:old.failure_mode||'' }; }
+            else if(again) r=again;   // the retry's own reason is the one to fix; the report stays as it was
+          }
+        }
         catch(error){if(gen===uw.gen) uwSetStatus('err',error.message);return;}
         finally{if(gen===uw.gen) uw.busy=false;}
         if(gen!==uw.gen) return;
         if(!r.ok){ uwShowRejection(rows, r.error); return; }
         rows.forEach(function(x){ uwClearRejection(x); });
+        if(setAside) uw.charSetAside=setAside;
+        else if(picks.some(function(p){ return p.type==='character' && p.tag; })) uw.charSetAside=null;   // a new character answer applied
         uw.result=r; uw.judgments=j; $uwReport.textContent=r.report; $uwDlJudg.disabled=false;
-        uwSetStatus('', 'Underwriter answers applied.');
+        uwSetStatus('', setAside ? 'Underwriter answers applied. The character read was set aside because the payment evidence changed.' : 'Underwriter answers applied.');
         uwRenderQueue();
+        // The Apply button was just rebuilt; keep focus in the queue, on the line that reports the result.
+        var progress=el('uwProgress'); if(progress) progress.focus({preventScroll:true});
       });
     }
     function uwPickKey(x){ return [x.tag&&x.tag.value, x.mode&&x.mode.value, x.funder&&x.funder.value, x.quote&&x.quote.value, x.text&&x.text.value].map(function(v){ return v||''; }).join('\u0001'); }
