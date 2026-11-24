@@ -2,7 +2,9 @@
 // account/statement split, lgFileLedger) in headless Chrome and appends one JSON line per ledger.
 //   node tests/batch/run.js <dir> <out.jsonl> [--ocr] [--workers 4] [--only list.txt]
 //   node tests/batch/run.js compare <old.jsonl> <new.jsonl>
-// --ocr sends needs-ocr PDFs to the Mac OCR server (python3 mac_ocr_server.py) first.
+// --ocr sends needs-ocr PDFs to the Mac OCR server (python3 mac_ocr_server.py) first, and PDFs whose
+// text layer reads but does not reconcile (fileOcrNeed().fallbackOcr) after their text reading. The
+// page is then served from an ephemeral 127.0.0.1 port: the server refuses file:// (Origin: null).
 // Reruns skip files already in out.jsonl, so a stopped run picks up where it left off.
 // Needs Playwright: npm i playwright (uses the installed Chrome, else Playwright's Chromium).
 //
@@ -102,9 +104,15 @@ const HOOK = `
       catch(e){ return [{ ledger:name, status:'error', note:String(e&&e.message||e), via:'text' }]; }
       var rec=recFromContent(name, file.size, c); rec.blob=file;
       var recs=c.children ? c.children.map(function(k){ return [recFromContent(k.name, file.size, k.content), k.name]; }) : [[rec, name]];
-      if(ocr && !c.children && lgFileLedger(rec).status==='needs-ocr'){
+      var needsOcr=ocr && !c.children && lgFileLedger(rec).status==='needs-ocr';
+      var fallback=ocr && !c.children && !needsOcr && !!fileOcrNeed(rec).fallbackOcr;
+      if(needsOcr || fallback){
         var r=await doOcrMac(rec);
-        if(!r || !r.ok) return [{ ledger:name, status:'needs-ocr', note:'OCR failed: '+(r&&r.message||'no result'), via:'ocr' }];
+        if(!r || !r.ok){
+          // a fallback keeps its text reading: OCR failing does not make a read file unread
+          if(fallback){ report(rec, name, 'text'); out[0].note=(out[0].note?out[0].note+'; ':'')+'OCR failed: '+(r&&r.message||'no result'); return out; }
+          return [{ ledger:name, status:'needs-ocr', note:'OCR failed: '+(r&&r.message||'no result'), via:'ocr' }];
+        }
         Object.assign(rec, { ocrMarkdown:r.text, ocrPages:r.pages||null, ocrSecs:r.secs, ocrStatus:'done', ocrProvider:'Mac OCR' });
         var kids=r.pages && lgAccountChildren(c, name, r.pages, { ocrStatus:'done', ocrProvider:'Mac OCR', ocrSecs:r.secs });
         recs=kids ? kids.map(function(k){ return [recFromContent(k.name, file.size, k.content), k.name]; }) : [[rec, name]];
@@ -137,6 +145,26 @@ const walk = (d, skip = []) =>
           ? [path.join(d, e.name)]
           : [],
     );
+
+// Serves the hooked page at http://127.0.0.1:<port>/exparsed.html (ephemeral port, loopback only).
+function servePage(file) {
+  const http = require("http");
+  const server = http.createServer((req, res) => {
+    if (req.method === "GET" && new URL(req.url, "http://127.0.0.1").pathname === "/exparsed.html") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(fs.readFileSync(file));
+    } else {
+      res.writeHead(404);
+      res.end();
+    }
+  });
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () =>
+      resolve({ server, url: "http://127.0.0.1:" + server.address().port + "/exparsed.html" }),
+    );
+  });
+}
 
 async function run(dir, outFile, opts) {
   const { chromium } = require("playwright");
@@ -182,75 +210,81 @@ async function run(dir, outFile, opts) {
     `${todo.length} files to read (${done.size} already in ${outFile})`,
   );
 
-  let browser;
+  let browser, served = null;
   try {
-    browser = await chromium.launch({ channel: "chrome" });
-  } catch {
-    browser = await chromium.launch();
-  }
-  const url = "file://" + path.resolve(page),
-    limit = opts.ocr ? 600e3 : 120e3;
-  const open = async () => {
-    const p = await browser.newPage();
-    await p.goto(url);
-    await p.waitForFunction(() => window.__exparsed);
-    return p;
-  };
-  let next = 0,
-    n = 0;
-  const worker = async () => {
-    let p = await open();
-    while (next < todo.length) {
-      const f = todo[next++],
-        rel = path.relative(dir, f);
-      let res;
-      const timer = new Promise((r) => setTimeout(() => r(null), limit));
-      try {
-        res = await Promise.race([
-          p.evaluate(
-            ([n, b, o]) => window.__exparsed(n, b, o),
-            [
-              path.basename(f),
-              fs.readFileSync(f).toString("base64"),
-              !!opts.ocr,
-            ],
-          ),
-          timer,
-        ]);
-      } catch (e) {
-        res = [
-          {
-            ledger: path.basename(f),
-            status: "error",
-            note: String(e.message).split("\n")[0],
-          },
-        ];
-      }
-      if (!res) {
-        res = [
-          {
-            ledger: path.basename(f),
-            status: "timeout",
-            note: `over ${limit / 1000}s`,
-          },
-        ];
-        await p.close().catch(() => {});
-        p = await open();
-      }
-      fs.appendFileSync(
-        outFile,
-        res.map((r) => JSON.stringify({ file: rel, ...r })).join("\n") + "\n",
-      );
-      if (++n % 25 === 0 || n === todo.length)
-        console.log(`${n}/${todo.length}`);
+    try {
+      browser = await chromium.launch({ channel: "chrome" });
+    } catch {
+      browser = await chromium.launch();
     }
-    await p.close();
-  };
-  await Promise.all(
-    Array.from({ length: Math.min(opts.workers, todo.length) || 1 }, worker),
-  );
-  await browser.close();
-  fs.unlinkSync(page);
+    // Mac OCR answers only a local Origin, so --ocr loads the page over loopback HTTP
+    if (opts.ocr) served = await servePage(page);
+    const url = served ? served.url : "file://" + path.resolve(page),
+      limit = opts.ocr ? 600e3 : 120e3;
+    const open = async () => {
+      const p = await browser.newPage();
+      await p.goto(url);
+      await p.waitForFunction(() => window.__exparsed);
+      return p;
+    };
+    let next = 0,
+      n = 0;
+    const worker = async () => {
+      let p = await open();
+      while (next < todo.length) {
+        const f = todo[next++],
+          rel = path.relative(dir, f);
+        let res;
+        const timer = new Promise((r) => setTimeout(() => r(null), limit));
+        try {
+          res = await Promise.race([
+            p.evaluate(
+              ([n, b, o]) => window.__exparsed(n, b, o),
+              [
+                path.basename(f),
+                fs.readFileSync(f).toString("base64"),
+                !!opts.ocr,
+              ],
+            ),
+            timer,
+          ]);
+        } catch (e) {
+          res = [
+            {
+              ledger: path.basename(f),
+              status: "error",
+              note: String(e.message).split("\n")[0],
+            },
+          ];
+        }
+        if (!res) {
+          res = [
+            {
+              ledger: path.basename(f),
+              status: "timeout",
+              note: `over ${limit / 1000}s`,
+            },
+          ];
+          await p.close().catch(() => {});
+          p = await open();
+        }
+        fs.appendFileSync(
+          outFile,
+          res.map((r) => JSON.stringify({ file: rel, ...r })).join("\n") + "\n",
+        );
+        if (++n % 25 === 0 || n === todo.length)
+          console.log(`${n}/${todo.length}`);
+      }
+      await p.close();
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(opts.workers, todo.length) || 1 }, worker),
+    );
+  } finally {
+    if (browser) await browser.close().catch(() => {});
+    if (served) await new Promise((r) => served.server.close(() => r()));
+    fs.rmSync(page, { force: true });
+  }
 }
 
 // Copies inbox files into CORPUS/REGRESSION. An identical file already there is skipped; a

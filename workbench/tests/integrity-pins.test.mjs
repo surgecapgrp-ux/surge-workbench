@@ -64,3 +64,23 @@ test("the shell's policy allows exactly its own inline script and style", () => 
   assert.ok(policy.includes(`style-src '${sha256(style)}'`), 'style hash ' + sha256(style));
   assert.ok(!policy.includes('unsafe-inline'));
 });
+
+test('both copies of exparsed carry byte-identical parser and OCR regions', () => {
+  // Every /* @test-begin NAME */ ... /* @test-end */ region is pure parser or OCR code that the
+  // standalone tests run. ai-calls differs on purpose (the workbench sends to the desk).
+  const regions = html => {
+    const out = new Map();
+    for (const m of html.matchAll(/\/\* @test-begin ([\w-]+) \*\/([\s\S]*?)\/\* @test-end \*\//g)) {
+      assert.ok(!out.has(m[1]), `region ${m[1]} appears once`);
+      out.set(m[1], m[2]);
+    }
+    return out;
+  };
+  const a = regions(exparsed), b = regions(standalone);
+  const shared = ['common-words', 'csv', 'extraction', 'finalize', 'ledger', 'markdown-build', 'md-rows', 'ownership', 'providers'];
+  for (const name of shared) {
+    assert.ok(a.has(name), `workbench exparsed has region ${name}`);
+    assert.ok(b.has(name), `standalone exparsed has region ${name}`);
+    assert.ok(a.get(name) === b.get(name), `region ${name} is byte-identical in both copies`);
+  }
+});

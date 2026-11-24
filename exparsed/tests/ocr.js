@@ -178,3 +178,43 @@ cloud('photo encoded as an image', { name:'h.jpg', type:'image', size:30*1048576
   function(r, log){ return r.ok && log[0]==='encode image'; });
 cloud('cancel during the request', { name:'i.pdf', type:'pdf', size:1000 }, cloudPort([200], 'x', 'end_turn'),
   function(r, log){ return r.cancelled===true && log.join()==='encode pdf,send 200'; }, 2);
+
+// ---- O4: a text layer that reads but does not reconcile is offered OCR ('unreconciled'), and Mac OCR
+// reads every page again; a non-statement, an untestable reading, no amounts printed, a split-out
+// account and plain prose stay 'readable' with their text layer kept
+(function(){
+  function line(s){ return { text:s, items:[{ s:s, x:50, w:200 }] }; }
+  function rec(ledger, o){ var f={ name:'u.pdf', status:'done', type:'pdf', scanned:0, pages:[textPage(WORDS)] };
+    f.pages[0].lines.push(line('06/04 WITHDRAWAL 21.44')); for(var k in (o||{})) f[k]=o[k];
+    if(ledger){ f._ledgerKey='1:0'; f._ledger=ledger; } return f; }
+  var cases=[
+    ['breaks',                    rec({ status:'breaks' }),                                       'unreconciled'],
+    ['dated rows no reader took', rec({ status:'unparsed' }),                                     'unreconciled'],
+    ['unread dated lines',        rec({ status:'unparsed', unclaimed:[{ page:1, text:'x' }] }),   'unreconciled'],
+    ['not a statement',           rec({ status:'not-statement', docKind:'funding contract' }),    'readable'],
+    ['rows with nothing to test', rec({ status:'untestable' }),                                   'readable'],
+    ['no amounts printed',        rec({ status:'unparsed', docKind:'no amounts printed' }),       'readable'],
+    ['one account split out',     rec({ status:'breaks' }, { splitFrom:'all.pdf' }),              'readable'],
+    ['verified',                  rec({ status:'verified' }),                                     'readable']
+  ];
+  cases.forEach(function(c){
+    var n=fileOcrNeed(c[1]), want=c[2]==='unreconciled';
+    t('O4 '+c[0]+' is '+c[2], n.state===c[2] && n.button===(want?'Try OCR':null) && n.dot===(want?'warn':'ok') && n.autoOcr===false && n.fallbackOcr===want,
+      JSON.stringify([n.state, n.button, n.dot, n.autoOcr, n.fallbackOcr]));
+    t('O4 '+c[0]+': Mac OCR plan', JSON.stringify(macOcrPlan(c[1]))===(want?'[false]':'[true]'), JSON.stringify(macOcrPlan(c[1])));
+  });
+  // plain prose (no dated row), read for real: unparsed, readable, its page kept
+  var prose={ name:'b.pdf', status:'done', type:'pdf', scanned:0, pages:[textPage(WORDS)] };
+  t('O4 prose with no dated row stays readable', fileOcrNeed(prose).state==='readable' && fileOcrNeed(prose).fallbackOcr===false && JSON.stringify(macOcrPlan(prose))==='[true]', fileOcrNeed(prose).state);
+  t('O4 a removed or unread file is never a fallback', fileOcrNeed(rec({ status:'breaks' }, { removed:true })).fallbackOcr===false && fileOcrNeed(rec({ status:'breaks' }, { status:'busy' })).fallbackOcr===false);
+  // the partly scanned and partly unreadable states are fallbacks too; a whole scan is auto-OCR instead
+  var two=[PG(),PG()];
+  t('O4 scanned-pages and broken-pages are fallbacks, scanned is auto-OCR',
+    fileOcrNeed(withLedger({ status:'done', type:'pdf', pages:two, scanned:1 }, 'breaks')).fallbackOcr===true
+    && fileOcrNeed(withLedger({ status:'done', type:'pdf', pages:two, scanned:0, suspectPages:[2] }, 'untestable')).fallbackOcr===true
+    && fileOcrNeed({ status:'done', type:'pdf', pages:two, scanned:2 }).fallbackOcr===false);
+  // Mac OCR on a text layer that does not reconcile: the PDF goes up and every page is read again
+  run('text that does not reconcile is read again in full',
+    rec({ status:'breaks' }), fakePort({ 0:vision('RE-READ PAGE') }, 1), null,
+    function(r, log){ return r.ok && r.recognized===1 && log.join()==='upload,page 0,release u1' && /RE-READ PAGE/.test(r.text); });
+})();

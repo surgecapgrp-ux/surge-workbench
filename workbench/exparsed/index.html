@@ -4083,8 +4083,60 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         if(best && best.status==='verified') break;
         if(R.ifNone && best) continue;
         var X=null; try{ X=R.read(); }catch(e){ X=null; if(onError) onError(e); }
-        if(X && lgReadingRank(X)>lgReadingRank(best)){ best=X; if(R.final) break; }
+        if(X && lgReadingBetter(X, best)){ best=X; if(R.final) break; }
       }
+      return best;
+    }
+    // Checks a reading passed, and printed balances its checks tested.
+    function lgPassedChecks(L){ return (L.checks||[]).filter(function(c){ return c.result==='pass'; }).length; }
+    function lgTestedBalances(L){ return (L.checks||[]).reduce(function(n, c){ return n+(c.tested||0); }, 0); }
+    // Whether reading X replaces the reading in hand (best). A higher rank always wins. Between two
+    // readings of rank 1 that both ran their checks, X wins only on the bank's own math: a chain that
+    // mostly holds beats a reading nothing could test, and fewer breaks beat more breaks when X
+    // passes as many checks and tests as many printed balances. Any other tie keeps the earlier,
+    // more trusted reading.
+    function lgReadingBetter(X, best){
+      if(!X) return false;
+      var rx=lgReadingRank(X), rb=lgReadingRank(best);
+      if(rx!==rb) return rx>rb;
+      if(rx!==1 || !Array.isArray(X.checks) || !Array.isArray(best.checks)) return false;
+      if(X.status==='breaks' && best.status==='untestable' && lgChainMostlyHolds(X)) return true;
+      if(X.status==='breaks' && best.status==='breaks'){
+        var bx=lgBreakTotal(X), px=lgPassedChecks(X);
+        return px+bx>0 && bx<lgBreakTotal(best) && px>=lgPassedChecks(best) && lgTestedBalances(X)>=lgTestedBalances(best);
+      }
+      return false;
+    }
+    // A PDF read both ways (text layer and Mac OCR), neither reconciling: the pages are spliced, each
+    // page taken from one reading or the other, and read again as one statement. First the pages the
+    // text reading's checks flagged come from OCR; then (12 pages or fewer) one OCR page at a time.
+    // Nothing is invented: every row is a row one of the two readings printed on that page, and the
+    // spliced reading wins only when its own checks against the bank's figures come out better.
+    // Returns the best splice (its note names the OCR pages), or null.
+    function lgHybridPages(textPages, ocrPages, readFn, textL, ocrL){
+      if(!Array.isArray(textPages) || !Array.isArray(ocrPages) || textPages.length!==ocrPages.length || textPages.length<2) return null;
+      var n=textPages.length, best=null, bestPages=null, tried={};
+      function attempt(swap){
+        var key=swap.join(','); if(tried[key]) return; tried[key]=1;
+        var pages=textPages.map(function(p, i){ return swap.indexOf(i)>=0 ? ocrPages[i] : p; });
+        var X=null; try{ X=readFn(pages); }catch(e){ X=null; }
+        if(X && lgReadingBetter(X, best)){ best=X; bestPages=swap.map(function(i){ return i+1; }); }
+      }
+      var review=textL && Array.isArray(textL.reviewPages) ? textL.reviewPages : [];
+      if(review.length>0 && review.length<n){
+        var swap=review.filter(function(p){ return p>=1 && p<=n && ocrPages[p-1]; }).map(function(p){ return p-1; }).sort(function(a, b){ return a-b; });
+        if(swap.length) attempt(swap);
+      }
+      if(!(best && best.status==='verified') && n<=12){
+        for(var i=0;i<n;i++){
+          if(best && best.status==='verified') break;
+          if(!ocrPages[i] || !ocrPages[i].hasText) continue;
+          attempt([i]);
+        }
+      }
+      if(!best) return null;
+      best.note=(best.note?best.note+'; ':'')+'OCR used on p. '+bestPages.join(', ');
+      best.hybridPages=bestPages;
       return best;
     }
     function lgBuild(f){
@@ -4137,34 +4189,61 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       }
       // Every reading of the file, in order of trust; lgChooseReading keeps the best (see there).
       var mdSrc=f.ocrMarkdown || f.ledgerMarkdown || null;
+      // the text layer's and Mac OCR's readings (for the page splice), and whether any reading
+      // before the fallbacks had rows: a fallback then replaces it only when it reconciles at
+      // least partly, never on a tie among readings that break
+      var textRead=null, ocrRead=null, hadRows=false;
+      function seen(X){ if(X && X.rows && X.rows.length) hadRows=true; return X; }
+      // the page sources a fallback reader tries: the text layer, then Mac OCR's pages; the
+      // better reading wins (lgReadingBetter) and a verified one ends the search
+      function pageSources(){
+        var srcs=[]; if((f.pages||[]).some(function(p){ return p && p.hasText; })) srcs.push(f.pages);
+        if(f.ocrPages && f.ocrPages.length) srcs.push(f.ocrPages);
+        if(!srcs.length && f.pages) srcs.push(f.pages);
+        return srcs;
+      }
+      function bestOfSources(read){
+        var srcs=pageSources(), best=null;
+        for(var i=0;i<srcs.length;i++){ var X=read(srcs[i]); if(X && lgReadingBetter(X, best)) best=X; if(best && best.status==='verified') break; }
+        return best;
+      }
       var L=lgChooseReading([
         // the text layer: when it reconciles, it is proven and always wins
         { name:'text layer', read:function(){ if(f.type!=='pdf') return null; var X=readPages(f.pages);
-            if(X && X.status==='verified' && f.ocrMarkdown) X.note='text layer reconciled; OCR output not used for the ledger'; return X; } },
+            if(X && X.status==='verified' && f.ocrMarkdown) X.note='text layer reconciled; OCR output not used for the ledger'; textRead=X; return seen(X); } },
         // Mac OCR pages carry text positions like a text layer, so they are read the same way
-        { name:'OCR pages', read:function(){ return f.ocrPages ? readPages(f.ocrPages) : null; } },
+        { name:'OCR pages', read:function(){ ocrRead=f.ocrPages ? readPages(f.ocrPages) : null; return seen(ocrRead); } },
+        // neither reconciled: pages spliced from the two readings (lgHybridPages)
+        { name:'hybrid pages', read:function(){
+            if(f.type!=='pdf' || !Array.isArray(f.pages) || !Array.isArray(f.ocrPages) || f.pages.length!==f.ocrPages.length || f.pages.length<2) return null;
+            var tu=textUnread, e0=err, H=lgHybridPages(f.pages, f.ocrPages, readPages, textRead, ocrRead);
+            textUnread=tu; err=e0; return seen(H); } },
         // a DecisionLogic report exported as text: its tables reflowed into paragraphs
-        { name:'DecisionLogic text', final:true, read:function(){ if(!mdSrc || f.ocrMarkdown) return null; var d=lgParseDecisionLogicText(mdSrc); return d ? lgFinalize(d) : null; } },
+        { name:'DecisionLogic text', final:true, read:function(){ if(!mdSrc || f.ocrMarkdown) return null; var d=lgParseDecisionLogicText(mdSrc); return seen(d ? lgFinalize(d) : null); } },
         // OCR output or statement text as markdown tables: replaces the text layer only when it
         // checks out better (verified, or partial against a text layer that is neither)
         { name:'markdown tables', read:function(){ if(!mdSrc) return null; var o=lgParseOcrTables(mdSrc, f.ocrMarkdown?'ocr-tables':'statement-text');
-            if(o.rows && o.rows.length) return lgFinalize(o); ocrUnread=o.unclaimed||null; return null; } },
-        // nothing parsed yet: the fixed layouts one by one
-        // (a scan with no text layer gives them Mac OCR's pages)
-        { name:'fixed layouts', ifNone:true, read:function(){
-            var fp=(f.pages||[]).some(function(p){ return p.hasText; }) ? f.pages : (f.ocrPages && f.ocrPages.length ? f.ocrPages : f.pages); if(!fp) return null;
-            var sd=lgParseCuSections(fp)||lgParseShareDraft(fp)||lgParseShareBlocks(fp)||lgParseCards(fp)||lgParseStackedRows(fp)||lgParseAmtDateBal(fp)||lgParseDayMonth(fp)||lgParseCreditDebitColumns(fp); return sd ? lgFinalize(sd) : null; } },
+            if(o.rows && o.rows.length) return seen(lgFinalize(o)); ocrUnread=o.unclaimed||null; return null; } },
+        // the fixed layouts one by one, on the text layer and on Mac OCR's pages (a scan with no
+        // text layer gives them Mac OCR's pages only)
+        { name:'fixed layouts', read:function(){
+            var sd=bestOfSources(function(fp){ var X=lgParseCuSections(fp)||lgParseShareDraft(fp)||lgParseShareBlocks(fp)||lgParseCards(fp)||lgParseStackedRows(fp)||lgParseAmtDateBal(fp)||lgParseDayMonth(fp)||lgParseCreditDebitColumns(fp); return X ? lgFinalize(X) : null; });
+            return sd && (!hadRows || lgReadingRank(sd)>=2) ? sd : null; } },
         // the general reader, only for a file that reads as a statement: never for a contract, a
         // report or a scan (soft: a label read from rows lgDocRows did not see; it still gets its try)
-        { name:'general reader', ifNone:true, read:function(){ if(!f.pages) return null;
+        { name:'general reader', read:function(){ if(!f.pages && !f.ocrPages) return null;
             var dk0=null; if(f.type==='pdf'){ try{ dk0=lgDocKind(f); }catch(e){} }
             if(dk0 && dk0.status!=='unparsed' && !dk0.soft) return null;
-            var grs=[[false,false,false],[true,false,false],[false,true,false],[true,true,false],[false,false,true],[false,false,false,true]].map(function(o){ return lgParseDatedRecords(f.pages,o[0],o[1],o[2],o[3]); }).filter(Boolean);
-            grs.forEach(function(g){ lgFinalize(g); g._brk=lgBreakTotal(g); });
-            grs.sort(function(a,b){ return lgReadingRank(b)-lgReadingRank(a) || a._brk-b._brk; });
+            var grs=[], hasOcr=!!(f.ocrPages && f.ocrPages.length);
+            function readAll(pp){ [[false,false,false],[true,false,false],[false,true,false],[true,true,false],[false,false,true],[false,false,false,true]].forEach(function(o){
+                var g=lgParseDatedRecords(pp,o[0],o[1],o[2],o[3]); if(g){ lgFinalize(g); g._brk=lgBreakTotal(g); grs.push(g); } }); }
+            if(f.pages && ((f.pages||[]).some(function(p){ return p && p.hasText; }) || !hasOcr)) readAll(f.pages);
+            if(hasOcr && !grs.some(function(g){ return g.status==='verified'; })) readAll(f.ocrPages);
+            grs.sort(function(a,b){ return lgReadingBetter(b, a) ? 1 : lgReadingBetter(a, b) ? -1 : a._brk-b._brk; });
             var gr=grs[0]; if(gr){
             var mostly=lgChainMostlyHolds(gr);
-            if(gr.status==='verified' || gr.status==='partial' || (gr.status==='breaks' && mostly) || (gr.status==='untestable' && gr.rows.every(function(r){ return r.signSource==='printed' || r.signSource==='described' || r.signSource==='convention'; }))) return gr; }
+            if((gr.status==='verified' || gr.status==='partial' || (gr.status==='breaks' && mostly) || (gr.status==='untestable' && gr.rows.every(function(r){ return r.signSource==='printed' || r.signSource==='described' || r.signSource==='convention'; })))
+               && (!hadRows || lgReadingRank(gr)>=2)) return gr; }
             return null; } }
       ], function(e){ err=String(e&&e.message||e); });
       if(!L){
@@ -4215,6 +4294,22 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     var LG_DOC_ROW=/^\s*(?:\d{6,}\s+)?(\d{1,2}[\/-]\d{1,2}([\/-]\d{2,4})?|(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d{1,2}(, \d{4})?)\b/i;
     // A dated row: a line starting with a date, with an amount on it or on one of the next 7 lines.
     function lgDocRows(lines){ var n=0; for(var i=0;i<lines.length;i++) if(LG_DOC_ROW.test(lines[i]) || (/^\s*(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s*$/i.test(lines[i]) && /^\s*\d{1,2}\s*$/.test(lines[i+1]||''))){ for(var j=i;j<Math.min(lines.length,i+8);j++) if(/\d\.\d{2}\b|^\s*-\d[\d,]*\s*$/.test(lines[j])){ n++; break; } } return n; }
+    // A PDF whose text layer reads but does not reconcile: its checks break, or it reads as a
+    // statement with dated rows or unread lines that no reader took. Mac OCR re-reads its rendered
+    // pages (fileOcrNeed 'unreconciled', macOcrPlan). Not for a non-statement, a statement read with
+    // no checks to test (untestable), one with no amounts printed, or one account split from a file.
+    function lgTextUnreconciled(f){
+      if(!f || f.type!=='pdf' || f.splitFrom) return false;
+      var hasPages=Array.isArray(f.pages) && f.pages.some(function(p){ return p && p.hasText; });
+      if(!hasPages && !f._ledger) return false;
+      var L=lgFileLedger(f);
+      if(!L) return false;
+      if(L.status==='breaks') return true;
+      if(L.status!=='unparsed' || L.docKind) return false;
+      if((L.unclaimed||[]).length>0) return true;
+      var lines=[]; (f.pages||[]).forEach(function(p){ (p&&p.lines||[]).forEach(function(l){ lines.push(l.text||''); }); });
+      return lgDocRows(lines)>=1;
+    }
     function lgDocKind(f){
       var pages=(f.ocrPages&&f.ocrPages.length)?f.ocrPages:(f.pages||[]);
       var texts=pages.map(function(p){ return (p.lines||[]).map(function(l){ return l.text; }); });
@@ -5741,7 +5836,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // where a reconciling text layer means OCR is not needed.
     var OCR_NEED_DOT={ reading:'busy', 'read-error':'err', ocring:'busy', queued:'busy', 'ocr-done':'ok', 'ocr-failed':'err',
       damaged:'err', image:'err', scanned:'err', 'image-pages-verified':'ok', 'scanned-pages':'warn',
-      'broken-text':'err', 'broken-pages':'warn', readable:'ok' };
+      'broken-text':'err', 'broken-pages':'warn', unreconciled:'warn', readable:'ok' };
     var OCR_NEED_AUTO={ damaged:1, image:1, scanned:1, 'broken-text':1 };
     function fileOcrNeed(f){
       var verified=function(){ return lgFileLedger(f).status==='verified'; };
@@ -5761,9 +5856,13 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       else if(f.scanned>0){ state='scanned-pages'; button='OCR full doc'; }
       else if(broken==='whole'){ state='broken-text'; button='Run OCR'; }
       else if(broken!=='none' && !verified()){ state='broken-pages'; button='OCR full doc'; }
+      else if(lgTextUnreconciled(f)){ state='unreconciled'; button='Try OCR'; }
       else state='readable';
       return { state:state, button:button, dot:OCR_NEED_DOT[state],
         autoOcr: !f.removed && f.status==='done' && !!OCR_NEED_AUTO[state],
+        // a text layer that reads but does not reconcile: Mac OCR (free, local) re-reads it on its
+        // own when auto-OCR is on and the server answers; a paid provider waits for Try OCR
+        fallbackOcr: !f.removed && f.status==='done' && (state==='unreconciled' || state==='scanned-pages' || state==='broken-pages'),
         brokenBanner: broken==='whole' && !f.ocrMarkdown && !f.ocrStatus };
     }
 
@@ -5854,9 +5953,13 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // A scanner's PDF carries the scanner's own OCR as its text layer (First Community Bank's Canon
     // scan: "7/0t/26", "L,7 02.90"), readable or not page by page, so every page is read again;
     // lgBuild still keeps the text layer's reading if that one reconciles.
+    // A text layer that reads on every page but does not reconcile (lgTextUnreconciled) is read
+    // again in full: its words read fine and its figures do not add up, so Vision reads them anew.
     function macOcrPlan(f){
       var scannerText=!!(f.prov && lgProducerClass(f.prov.producer, f.prov.creator)==='scanner / scan app');
-      return (f.pages||[]).map(function(p, i){ return !scannerText && textLayerReadable(f, i); });
+      var keep=(f.pages||[]).map(function(p, i){ return !scannerText && textLayerReadable(f, i); });
+      if(keep.length && keep.every(Boolean) && lgTextUnreconciled(f)) return keep.map(function(){ return false; });
+      return keep;
     }
     // Reads a file with Apple Vision through a port, and merges kept and recognized pages in page order.
     //   port.upload(blob), port.page(id, i), port.image(f): resolve to a response ({ok, json()});
@@ -6397,6 +6500,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
           case 'scanned-pages': meta+='<span class="flag">'+f.scanned+' scanned pg</span>'; break;
           case 'broken-text': meta+='<span class="flag">text layer unreadable — recommend OCR</span>'; break;
           case 'broken-pages': meta+='<span class="flag" title="the text on these pages does not read as a statement (broken font map); OCR reads the rendered page instead">text unreadable on p. '+f.suspectPages.join(', ')+'</span>'; break;
+          case 'unreconciled': meta+='<span class="flag" style="color:var(--amber)" title="text layer did not reconcile; OCR re-reads the rendered pages">text did not reconcile</span>'; break;
         }
         if(need.button){
           ocrBtnId='ocrbtn_'+f.id;
@@ -6776,6 +6880,16 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
             }
             queueOcr(f);
           });
+          // A text layer that reads but does not reconcile (or reconciles only around scanned or
+          // unreadable pages) goes to Mac OCR too, once the server answers /health. Free and local
+          // only: a paid provider never gets these on its own (the Try OCR button sends one).
+          if(!paid){
+            var fallbacks=queue.map(function(item){ return item.rec; }).filter(function(f){ if(f.children) return false; var n=fileOcrNeed(f); return !n.autoOcr && n.fallbackOcr; });
+            if(fallbacks.length) ensureMacHealthy().then(function(ok){
+              if(!ok || gen!==importGen) return;
+              fallbacks.forEach(function(f){ if(!f.removed && fileOcrNeed(f).fallbackOcr) queueOcr(f); });
+            });
+          }
         }
         return;
       }
@@ -6944,23 +7058,40 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     var MAC_LOCAL_RE=/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
     function macReady(){ return MAC_LOCAL_RE.test(macBase()); }
     var macPingTimer=null;
+    // The last health check's answer: true (Mac OCR ready), false (not), null (not asked since the
+    // address last changed). Auto-OCR's fallback for unreconciled text layers asks first, once.
+    var macHealthy=null;
     function scheduleMacPing(){
+      macHealthy=null;
       if(macPingTimer) clearTimeout(macPingTimer);
       macPingTimer=setTimeout(pingMac, 400);
     }
     function setMacState(cls, text){ $macKeystate.className='keystate'+(cls?' '+cls:''); $macKeystate.textContent=text; }
-    function pingMac(){
-      setMacState('', 'checking Mac OCR server…');
-      if(!macReady()){ setMacState('err', PROVIDER_DEFS.mac.notReady); return; }   // never contact a non-local address
-      fetch(macBase()+'/health')
+    // One /health request: records macHealthy, shows the answer in Settings and resolves to it.
+    function checkMac(){
+      return fetch(macBase()+'/health')
         .then(function(r){ return r.json().then(function(j){ return {ok:r.ok, j:j||{}}; }, function(){ return {ok:r.ok, j:{}}; }); })
         .then(function(res){
+          macHealthy=!!(res.ok && res.j.engine==='mac-vision' && res.j.pdf);
           if(!res.ok) setMacState('err', 'server answered with an HTTP error — restart mac_ocr_server.py');
           else if(res.j.engine!=='mac-vision') setMacState('err', 'a different server is on this port — start mac_ocr_server.py (default 8091)');
           else if(!res.j.pdf) setMacState('err', 'an older mac_ocr_server.py is running — restart it (Ctrl+C, then start it again)');
           else setMacState('ok', 'local · Mac OCR ready · free · nothing uploaded');
+          return macHealthy;
         })
-        .catch(function(){ setMacState('err', 'not reachable — '+MAC_START_CMD); });
+        .catch(function(){ macHealthy=false; setMacState('err', 'not reachable — '+MAC_START_CMD); return false; });
+    }
+    function pingMac(){
+      setMacState('', 'checking Mac OCR server…');
+      if(!macReady()){ macHealthy=false; setMacState('err', PROVIDER_DEFS.mac.notReady); return; }   // never contact a non-local address
+      checkMac();
+    }
+    // Resolves to whether Mac OCR answers, asking /health at most once per address; never rejects
+    // and never contacts a non-local address.
+    function ensureMacHealthy(){
+      if(!macReady()) return Promise.resolve(false);
+      if(macHealthy!==null) return Promise.resolve(macHealthy);
+      return checkMac();
     }
 
     // Which single provider actually runs. No chain, no auto-fallback: whichever radio is
