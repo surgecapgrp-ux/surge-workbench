@@ -151,3 +151,64 @@ print((r10.length===2 && r10[0].cents===263887 && r10[0].desc==='1056' && r10[1]
   eq('E16d raw export keeps ORIG ID', lgRowStr(r, { redact:false, compact:false }), '2026-09-01|wd|-525.00||1|KAPITUS SERVICIN ORIG ID:1234567890 IND ID:ACME');
   eq('E16e compact export strips reference ids', lgRowStr(r, { redact:false, compact:true }).split('|')[5], 'KAPITUS SERVICIN ACME');
 })();
+// E17: lgReadingBetter, the reading choice's comparator. A higher rank wins; between two readings of
+// rank 1 with checks, fewer breaks win only when passed checks and tested balances do not drop, and
+// a chain that mostly holds beats a reading nothing could test. Any other tie keeps the earlier one.
+(function(){
+  function eq(name, got, want){ var g=JSON.stringify(got), w=JSON.stringify(want); print((g===w?'PASS ':'FAIL ')+name+'  '+g); }
+  function chain(tested, breaks){ return lgChainCheck({ tested:tested, untested:0, order:'oldest first', breaks:Array.from({ length:breaks }, function(_, i){ return { date:'01/0'+(i+1), page:1, diff:100 }; }) }, 'x'); }
+  var pass={ check:'totals', result:'pass', detail:'' }, fail={ check:'totals', result:'break', detail:'' };
+  var b3={ status:'breaks', checks:[chain(20, 3), pass] }, b1={ status:'breaks', checks:[chain(20, 1), pass] };
+  eq('E17a fewer breaks, same passes and balances tested, wins', [lgReadingBetter(b1, b3), lgReadingBetter(b3, b1)], [true, false]);
+  eq('E17b fewer breaks but fewer passed checks does not win', lgReadingBetter({ status:'breaks', checks:[chain(20, 1)] }, b3), false);
+  eq('E17c fewer breaks but fewer balances tested does not win', lgReadingBetter({ status:'breaks', checks:[chain(12, 1), pass] }, b3), false);
+  eq('E17d a chain that mostly holds beats untestable; one that does not, does not', [lgReadingBetter({ status:'breaks', checks:[chain(20, 1)] }, { status:'untestable', checks:[] }), lgReadingBetter({ status:'breaks', checks:[chain(20, 5)] }, { status:'untestable', checks:[] })], [true, false]);
+  eq('E17e bare statuses tie and keep the earlier reading', [lgReadingBetter({ status:'breaks' }, { status:'breaks' }), lgReadingBetter({ status:'breaks', checks:[fail] }, { status:'breaks', checks:[fail, fail] })], [false, true]);
+  eq('E17f rank decides first; nothing beats nothing', [lgReadingBetter({ status:'partial' }, b1), lgReadingBetter(b1, { status:'partial' }), lgReadingBetter(b1, null), lgReadingBetter(null, b1), lgReadingBetter({ status:'verified' }, { status:'verified' })], [true, false, true, false, false]);
+})();
+// E18: the fixed layouts and the general reader run after a reading with rows that does not reconcile
+// (one stray dated line the columnar reader took), on the text layer and on Mac OCR's pages
+(function(){
+  var T=function(s){ return L([at(s,36)]); };
+  function cu(beg){ return [ T('STATEMENT FOR 06/01/2026 - 06/30/2026'), T('BUSINESS SHARE SAVINGS ID 0001 $4.08-'), T('ACCOUNT BALANCE TOTAL $4.08-'),
+    T('BUSINESS SHARE SAVINGS BEGINNING BALANCE $'+beg+'-'), T('1 TOTAL CREDITS $0.02-'), T('1 TOTAL DEBITS $21.44-'), T('ENDING BALANCE $4.08-'),
+    T('DATE DEBIT TRANSACTION DESCRIPTION $0.00 1 1 - AMOUNT-'), T('06/04 WITHDRAWAL $21.44-'),
+    T('DATE CREDIT TRANSACTION DESCRIPTION $0.00 1 1 - AMOUNT-'), T('06/30 DEPOSIT DIVIDEND $0.02') ]; }
+  var stray=function(d){ return [L([at('Date',50),at('Description',110),A('Amount')]), L([at(d,50),at('Courtesy pay notice',110),A('1.00')])]; };
+  var text=[{ hasText:true, lines:cu('25.50').concat(stray('06/12')) }];
+  var colL=lgFinalize(lgParseColumnar(text));
+  ok('E18a the columnar reader takes the stray line, untestable', colL, { status:'untestable', rows:1 });
+  var a=lgBuild({ type:'pdf', pages:text });
+  ok('E18b fixed layouts replace it on the text layer', a, { status:'verified', rows:2 });
+  print((a.layout==='cu-sections' ? 'PASS ' : 'FAIL ')+'E18c read as credit-union sections  '+a.layout);
+  var b=lgBuild({ type:'pdf', pages:[{ hasText:true, lines:cu('26.50').concat(stray('06/12')) }], ocrPages:[{ hasText:true, ocr:true, lines:cu('25.50') }] });
+  ok('E18d fixed layouts on Mac OCR pages when the text layer breaks', b, { status:'verified', rows:2 });
+  function P(ls, extra){ return { hasText:true, lines:ls.map(function(t){ return { text:t, items:[{ s:t, x:50, w:200 }] }; }).concat(extra||[]) }; }
+  var app=['Silver Business Checking ...3272','Posted','$36.00','10/13/2026 Overdraft Fee','-$306.95','$271.25','10/09/2026 Fast','-$270.95','+$500.00','10/08/2026 Deposit','$0.30'];
+  var g=lgBuild({ type:'pdf', pages:[P(app, stray('10/12'))] });
+  ok('E18e the general reader replaces it on the text layer', g, { status:'verified', rows:3 });
+  var go=lgBuild({ type:'pdf', pages:[P(app.slice(0, 5), stray('10/12'))], ocrPages:[P(app)] });
+  ok('E18f the general reader on Mac OCR pages', go, { status:'verified', rows:3 });
+  print((go.layout==='dated-records' && go.rows.some(function(r){ return r.date==='2026-10-08'; }) ? 'PASS ' : 'FAIL ')+'E18g its rows are the OCR pages\' rows  '+go.layout);
+  // a fallback that only breaks too never replaces the columnar reading that has rows
+  var keep=lgBuild({ type:'pdf', pages:[{ hasText:true, lines:cu('26.50').concat(stray('06/12')) }] });
+  print((keep.layout!=='cu-sections' ? 'PASS ' : 'FAIL ')+'E18h a fallback that breaks does not replace a reading with rows  '+keep.layout+' '+keep.status);
+})();
+// E19: lgHybridPages. Text layer and Mac OCR each misread one digit, on different pages; neither
+// reconciles alone. Text page 1 with OCR page 2 reconciles, and the note names the OCR page.
+(function(){
+  function swapAmt(pages, pi, from, to){ return pages.map(function(pg, i){ return { hasText:true, lines:pg.lines.map(function(l){
+      if(i!==pi) return l; var it=l.items.map(function(x){ return x.s===from ? { s:to, x:x.x, w:x.w } : x; });
+      return { text:it.map(function(x){ return x.s; }).join(' '), y:l.y, items:it }; }) }; }); }
+  var text=swapAmt(chase, 1, '25.00', '26.00'), ocr=swapAmt(chase, 0, '100.00', '106.00');
+  ocr.forEach(function(p){ p.ocr=true; });
+  var t=lgFinalize(lgParseColumnar(text)), o=lgFinalize(lgParseColumnar(ocr));
+  print((t.status==='breaks' && o.status==='breaks' ? 'PASS ' : 'FAIL ')+'E19a each reading alone breaks  '+t.status+' '+o.status);
+  var H=lgBuild({ type:'pdf', pages:text, ocrPages:ocr });
+  ok('E19b text p1 + OCR p2 reconciles', H, { status:'verified', rows:4 });
+  print((/OCR used on p\. 2$/.test(H.note||'') && JSON.stringify(H.hybridPages)==='[2]' ? 'PASS ' : 'FAIL ')+'E19c the note names the OCR page  '+H.note);
+  print((H.rows.every(function(r){ return r.page===1 || r.page===2; }) && H.rows.filter(function(r){ return r.page===2; }).length===1 ? 'PASS ' : 'FAIL ')+'E19d rows keep their page numbers');
+  print((lgHybridPages(text.slice(0,1), ocr.slice(0,1), function(){ return null; })===null && lgHybridPages(text, ocr.slice(0,1), function(){ return null; })===null ? 'PASS ' : 'FAIL ')+'E19e one page, or page counts that differ: no splice');
+  var calls=0; lgHybridPages(text, ocr, function(p){ calls++; return lgFinalize(lgParseColumnar(p)); }, t, o);
+  print((calls<=2 ? 'PASS ' : 'FAIL ')+'E19f the search stops at the first splice that reconciles  '+calls+' read(s)');
+})();
