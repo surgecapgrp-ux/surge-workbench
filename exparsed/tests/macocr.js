@@ -124,3 +124,34 @@ t('letter-spaced word rejoined', texts(p7)[0]==='Deposits and Additions', texts(
 t('lone "Deposit" label is not a heading', lgSectionOf('Deposit')===null && lgSectionOf('DEPOSIT')!==null && lgSectionOf('Deposits').key==='dep');
 var p8=page([V('Jul', 19, 165, 14), V('2 Electronic Withdrawal', 40, 165, 104), V('To ACMEPAYMERCHANTS', 206, 165, 103), V('10.00-', 561, 165, 30)]);
 t('day joined to the text after it split off', p8.lines[0].items[1].s==='2' && p8.lines[0].items[2].s==='Electronic Withdrawal', JSON.stringify(p8.lines[0].items.map(function(i){ return i.s; })));
+
+// ---- M5: other readings of an amount (the helper's word "alts") reach the page items as alternatives
+(function(){
+  function withAlts(l, k, alts){ l.words[k].alts=alts; return l; }
+  var a=page([withAlts(V('01/12 ACH Credit 206.00', 56, 480, 300), 3, ['200.00', '206.00', 'abc', '200.00'])]).lines[0].items;
+  t('M5 word alternatives reach the amount item', a.length===2 && JSON.stringify(a[1].alts)==='[{"s":"200.00","src":"vision"}]', JSON.stringify(a));
+  t('M5 the text run gets none', !('alts' in a[0]));
+  var plain=page([V('01/12 ACH Credit 206.00', 56, 480, 300), V('Deposit', 56, 460, 60)]);
+  t('M5 a page without alternatives keeps items { s, x, w }', plain.lines.every(function(l){ return l.items.every(function(it){ return Object.keys(it).join()==='s,x,w'; }); }), JSON.stringify(plain.lines.map(function(l){ return l.items; })));
+  var one=page([withAlts(V('1,306.00', 480, 480, 40), 0, ['1,300.00'])]).lines[0].items;
+  t('M5 a single-cell amount keeps its word\'s alternatives', one.length===1 && one[0].alts && one[0].alts[0].s==='1,300.00', JSON.stringify(one));
+  var la=page([V('$506.00', 480, 480, 40, '$500.00')]).lines[0].items;
+  t('M5 a one-cell amount the whole page read otherwise ("a") gets that reading', la[0].s==='$506.00' && la[0].alts && la[0].alts[0].s==='$500.00', JSON.stringify(la));
+  var da=page([V('Aug 21 CHECK 3281', 56, 488, 100, 'Aug 27 CHECK 3281')]).lines[0].items;
+  t('M5 a dated line\'s other reading is not an amount alternative', da.every(function(it){ return !it.alts; }), JSON.stringify(da));
+  var sp=V('Transfer to x2222 900 .00', 106, 480, 360); sp.words[3].alts=['960'];
+  var spi=page([sp]).lines[0].items;
+  t('M5 a figure split at its decimal point carries its alternatives', spi.length===2 && spi[1].s==='900.00' && spi[1].alts && spi[1].alts[0].s==='960.00', JSON.stringify(spi));
+  var cap=page([withAlts(V('06/03 Fee 10.00', 56, 480, 300), 2, ['11.00', '12.00', '13.00', '14.00'])]).lines[0].items;
+  t('M5 at most 3 alternatives', cap[1].alts.length===3, JSON.stringify(cap[1].alts));
+  // lgMergeAlts: the amount another reading has at the same place, with its own alternatives
+  function pg(items){ return { hasText:true, ocr:true, lines:items.map(function(x, i){ return { text:x[0], y:700-i*14, size:10, items:[{ s:x[0], x:x[1], w:x[2] }] }; }) }; }
+  var base=pg([['Deposit', 100, 60], ['506.00', 480, 40], ['25.00', 480, 30]]), hi=pg([['Deposit', 100, 60], ['500.00', 482, 38], ['25.00', 480, 30]]);
+  hi.lines[1].items[0].alts=[{ s:'508.00', src:'vision' }];
+  var before=JSON.stringify(base), m=lgMergeAlts(base, hi, '360 dpi');
+  t('M5 lgMergeAlts aligns the one item at that place', JSON.stringify(m.lines[1].items[0].alts)==='[{"s":"500.00","src":"360 dpi"},{"s":"508.00","src":"360 dpi"}]', JSON.stringify(m.lines[1].items[0]));
+  t('M5 lgMergeAlts skips an equal value and changes nothing in place', !m.lines[2].items[0].alts && m.lines[2]===base.lines[2] && JSON.stringify(base)===before);
+  t('M5 lgMergeAlts returns the page itself when nothing is gained', lgMergeAlts(base, pg([['Deposit', 100, 60]]), '360 dpi')===base && lgMergeAlts(base, base, 'text layer')===base);
+  var two=pg([['506.00', 480, 40]]), crowd={ hasText:true, lines:[{ text:'500.00 501.00', y:700, size:10, items:[{ s:'500.00', x:478, w:30 }, { s:'501.00', x:490, w:30 }] }] };
+  t('M5 lgMergeAlts takes nothing when two items sit at that place', lgMergeAlts(two, crowd, '360 dpi')===two);
+})();

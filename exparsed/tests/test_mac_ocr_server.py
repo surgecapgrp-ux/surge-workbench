@@ -1,4 +1,4 @@
-"""Origin rules of mac_ocr_server.py (security review finding 2), with a fake OCR worker.
+"""Origin rules of mac_ocr_server.py (security review finding 2) and its ?dpi= pages, with fake OCR workers.
 
 Run from exparsed/: python3 -m unittest tests/test_mac_ocr_server.py. Synthetic bytes only; Vision never runs.
 """
@@ -13,11 +13,47 @@ spec.loader.exec_module(srv_mod)
 
 
 class FakeWorker:  # snip:safe — stands in for the Swift helper, which only builds on macOS
+    """An older helper: it reads "caps" as an image path and answers an error. Records every command."""
+    CAPS = {"error": "could not decode the page image"}
+
+    def __init__(self):
+        self.cmds = []
+
     def ask(self, cmd):
+        self.cmds.append(cmd)
         return {"pages": 1} if cmd.startswith("count") else {"lines": ["SYNTHETIC LINE"], "secs": 0}
+
+    def caps(self):
+        self.cmds.append("caps")
+        return dict(self.CAPS)
 
     def recognize(self, path):
         return {"lines": ["SYNTHETIC"], "secs": 0}
+
+    def pages_asked(self):
+        return [c for c in self.cmds if c.startswith("pdf")]
+
+
+class CapsWorker(FakeWorker):  # snip:safe — a helper that draws pages at 150 to 450 dpi
+    CAPS = {"dpi": [150, 450]}
+
+
+def serve(worker):
+    store = srv_mod.PdfStore.__new__(srv_mod.PdfStore)  # skip the sweep thread
+    store.lock, store.files = threading.Lock(), {}
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), srv_mod.make_handler(worker, store))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return httpd, f"http://127.0.0.1:{httpd.server_address[1]}"
+
+
+def call(base, method, path, origin=None, data=None):
+    h = {"Origin": origin} if origin else {}
+    r = urllib.request.Request(base + path, data=data, method=method, headers=h)
+    try:
+        with urllib.request.urlopen(r) as x:
+            return x.status, x.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
 
 
 class OriginRules(unittest.TestCase):
@@ -78,6 +114,136 @@ class OriginRules(unittest.TestCase):
 
     def test_local_tool_without_origin_still_works(self):
         self.assertEqual(self.req("GET", "/health")[0], 200)
+
+
+class PageDpi(unittest.TestCase):
+    """GET /pdf/<id>/<n>?dpi=<150..450>, with a helper that answers "caps" with that range."""
+
+    def setUp(self):
+        self.worker = CapsWorker()
+        self.httpd, self.base = serve(self.worker)
+        status, body = call(self.base, "POST", "/pdf", data=b"%PDF-1.4 synthetic")
+        self.assertEqual(status, 200)
+        self.reply = json.loads(body)
+        self.pid = self.reply["id"]
+        self.path = next(c for c in self.worker.cmds if c.startswith("count")).split("\t")[1]
+
+    def tearDown(self):
+        call(self.base, "DELETE", f"/pdf/{self.pid}")  # deletes the temp copy of the synthetic upload
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+    def test_upload_and_health_report_the_range(self):
+        self.assertEqual(self.reply["dpi"], [150, 450])
+        status, body = call(self.base, "GET", "/health")
+        self.assertEqual((status, json.loads(body)["dpi"]), (200, [150, 450]))
+        self.assertEqual(self.worker.cmds.count("caps"), 2)  # this fake answers each time; Worker asks once
+
+    def test_no_query_sends_the_same_command_as_before(self):
+        self.assertEqual(call(self.base, "GET", f"/pdf/{self.pid}/0")[0], 200)
+        self.assertEqual(self.worker.pages_asked(), ["pdf\t" + self.path + "\t0"])
+
+    def test_dpi_360_adds_a_fourth_field(self):
+        self.assertEqual(call(self.base, "GET", f"/pdf/{self.pid}/2?dpi=360")[0], 200)
+        self.assertEqual(self.worker.pages_asked(), ["pdf\t" + self.path + "\t2\t360"])
+
+    def test_bad_dpi_is_refused_before_the_worker(self):
+        for q in ("dpi=abc", "dpi=149", "dpi=451", "dpi=1000", "dpi=", "dpi=0360", "dpi=+360", "dpi=%09360",
+                  "dpi=360%0A", "dpi=360&dpi=300", "dpi=360&x=1", "x=1", "dpi", "DPI=360"):
+            status, body = call(self.base, "GET", f"/pdf/{self.pid}/0?{q}")
+            self.assertEqual(status, 400, q)
+            self.assertIn("150 to 450", json.loads(body)["error"]["message"], q)
+        self.assertEqual(self.worker.pages_asked(), [])
+
+    def test_dpi_from_another_page_or_host_is_refused(self):
+        import http.client
+        self.assertEqual(call(self.base, "GET", f"/pdf/{self.pid}/0?dpi=360", "null")[0], 403)
+        self.assertEqual(call(self.base, "GET", f"/pdf/{self.pid}/0?dpi=360", "https://evil.example")[0], 403)
+        c = http.client.HTTPConnection("127.0.0.1", self.httpd.server_address[1])
+        c.request("GET", f"/pdf/{self.pid}/0?dpi=360", headers={"Host": "attacker.example"})
+        self.assertEqual(c.getresponse().status, 403)
+        self.assertEqual(self.worker.pages_asked(), [])
+
+
+class OlderHelperDpi(unittest.TestCase):
+    """A helper without "caps" (built before it): no dpi is advertised and ?dpi= is refused."""
+
+    def test_no_dpi_advertised_and_dpi_refused(self):
+        worker = FakeWorker()
+        httpd, base = serve(worker)
+        try:
+            status, body = call(base, "POST", "/pdf", data=b"%PDF-1.4 synthetic")
+            reply = json.loads(body)
+            self.assertEqual(status, 200)
+            self.assertNotIn("dpi", reply)
+            self.assertNotIn("dpi", json.loads(call(base, "GET", "/health")[1]))
+            status, body = call(base, "GET", f"/pdf/{reply['id']}/0?dpi=360")
+            self.assertEqual(status, 400)
+            self.assertEqual(worker.pages_asked(), [])
+            self.assertEqual(call(base, "GET", f"/pdf/{reply['id']}/0")[0], 200)  # plain pages still read
+            self.assertEqual(len(worker.pages_asked()), 1)
+        finally:
+            call(base, "DELETE", f"/pdf/{reply['id']}")
+            httpd.shutdown()
+            httpd.server_close()
+
+
+class FakeProc:  # snip:safe — stands in for the helper process; answers lines in order
+    def __init__(self, answers):
+        self.answers, self.written, self.killed = list(answers), [], False
+        self.stdin, self.stdout = self, self
+
+    def poll(self):
+        return None
+
+    def write(self, s):
+        self.written.append(s)
+
+    def flush(self):
+        pass
+
+    def readline(self):
+        return (json.dumps(self.answers.pop(0)) + "\n") if self.answers else ""
+
+    def kill(self):
+        self.killed = True
+
+
+class WorkerCaps(unittest.TestCase):
+    """Worker.caps asks the helper once, under its lock, and keeps the answer."""
+
+    def make(self, answers):
+        w = srv_mod.Worker()
+        procs = []
+
+        def start():
+            procs.append(FakeProc(answers))
+            w.proc = procs[-1]
+        w._start = start
+        return w, procs
+
+    def test_caps_is_asked_once(self):
+        w, procs = self.make([{"dpi": [150, 450]}])
+        self.assertEqual((w.caps(), w.caps()), ({"dpi": [150, 450]}, {"dpi": [150, 450]}))
+        self.assertEqual(procs[0].written, ["caps\n"])
+        self.assertEqual(srv_mod.helper_dpi(w), [150, 450])
+
+    def test_older_helper_error_is_kept_and_not_retried(self):
+        w, procs = self.make([{"error": "could not decode the page image"}])
+        self.assertEqual((w.caps(), w.caps()), ({}, {}))
+        self.assertEqual((len(procs), procs[0].written, procs[0].killed), (1, ["caps\n"], False))
+        self.assertIsNone(srv_mod.helper_dpi(w))
+
+    def test_only_the_exact_range_is_advertised(self):
+        for answer in ({"dpi": [150, 600]}, {"dpi": "150-450"}, {"pages": 0}):
+            w, _ = self.make([answer])
+            self.assertIsNone(srv_mod.helper_dpi(w), answer)
+
+    def test_page_dpi_parses_exactly_one_value(self):
+        self.assertIsNone(srv_mod.page_dpi(""))
+        self.assertEqual([srv_mod.page_dpi("dpi=150"), srv_mod.page_dpi("dpi=360"), srv_mod.page_dpi("dpi=450")], [150, 360, 450])
+        for q in ("dpi=149", "dpi=36O", "dpi=360&", "dpi=0360", "dpi= 360"):
+            self.assertRaises(ValueError, srv_mod.page_dpi, q)
 
 
 class ListensOnThisMacOnly(unittest.TestCase):

@@ -3,16 +3,13 @@ import path from 'node:path';
 import type {Page} from '@playwright/test';
 import {expect, test} from './fixtures';
 import {scanA11y} from './a11y';
+import {right, stubMacOcr as macOcr, textPdf, vision, type Run} from './mac-ocr-stub';
 
 // A text PDF whose words read cleanly but whose figures do not reconcile: the summary prints
 // Deposits and Additions as $400.00 while the one deposit and its section total print $500.00.
 // The Mac OCR helper (stubbed here; nothing listens on 8091 in CI) reads the rendered page with
 // the true $500.00, and that reading reconciles: $1,000.00 + $500.00 - $200.00 = $1,300.00.
 const NAME = 'ocr-fallback.pdf';
-const CW = 5.4;   // Courier advance at 9 pt (600/1000 em)
-const right = (s: string, x: number) => x - s.length * CW;
-
-type Run = [text: string, x: number, y: number];
 function runs(summaryDeposits: string): Run[] {
   return [
     ['January 01, 2026 through January 31, 2026', 300, 740], ['Account Number: 000000987654321', 300, 726],
@@ -32,50 +29,8 @@ function runs(summaryDeposits: string): Run[] {
   ];
 }
 
-// One Letter page in Courier (a base font: nothing embedded, WinAnsi), xref offsets computed.
-function textPdf(lines: Run[]): Buffer {
-  const esc = (s: string) => s.replace(/[\\()]/g, m => '\\' + m);
-  const stream = 'BT /F1 9 Tf\n' + lines.map(([t, x, y]) => `1 0 0 1 ${x.toFixed(2)} ${y.toFixed(2)} Tm (${esc(t)}) Tj`).join('\n') + '\nET';
-  const objs = [
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>',
-    `<< /Length ${Buffer.byteLength(stream, 'latin1')} >>\nstream\n${stream}\nendstream`,
-    '<< /Type /Page /Parent 4 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Catalog /Pages 4 0 R >>',
-  ];
-  let out = '%PDF-1.4\n';
-  const offs: number[] = [];
-  objs.forEach((o, i) => { offs.push(Buffer.byteLength(out, 'latin1')); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
-  const xref = Buffer.byteLength(out, 'latin1');
-  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offs.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('');
-  out += `trailer\n<< /Size ${objs.length + 1} /Root 5 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  return Buffer.from(out, 'latin1');
-}
-
-// What mac_ocr_server.py returns for a page (visionToPage input): pixel boxes, top-left origin.
-const PX = 2;
-const vision = () => ({
-  w: 612 * PX, h: 792 * PX, pxPerPt: PX, heightPt: 792,
-  lines: runs('500.00').map(([t, x, y]) => ({t, x: x * PX, y: (792 - y - 7) * PX, w: t.length * CW * PX, h: 10 * PX})),
-});
-
-// Stubs every request to the Mac OCR helper and records them ("GET /health", "POST /pdf", ...).
-async function stubMacOcr(page: Page) {
-  const calls: string[] = [];
-  const cors = {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type'};
-  await page.route('http://127.0.0.1:8091/**', async route => {
-    const req = route.request(), url = new URL(req.url()), method = req.method();
-    if (method === 'OPTIONS') return route.fulfill({status: 204, headers: cors});
-    calls.push(`${method} ${url.pathname}`);
-    const json = (body: unknown) => route.fulfill({status: 200, headers: cors, contentType: 'application/json', body: JSON.stringify(body)});
-    if (method === 'GET' && url.pathname === '/health') return json({status: 'healthy', engine: 'mac-vision', pdf: true});
-    if (method === 'POST' && url.pathname === '/pdf') return json({id: 'fb1', pages: 1});
-    if (method === 'GET' && url.pathname === '/pdf/fb1/0') return json(vision());
-    if (method === 'DELETE' && url.pathname === '/pdf/fb1') return json({});
-    return route.fulfill({status: 404, headers: cors, body: ''});
-  });
-  return calls;
-}
+// The page JSON the stubbed helper returns: the same runs, with the true $500.00 in the summary.
+const stubMacOcr = (page: Page) => macOcr(page, {pages: {'': vision(runs('500.00'))}});
 
 async function writePdf(testInfo: {outputPath: (...p: string[]) => string}) {
   const file = testInfo.outputPath(NAME);
