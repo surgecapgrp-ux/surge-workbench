@@ -218,3 +218,72 @@ cloud('cancel during the request', { name:'i.pdf', type:'pdf', size:1000 }, clou
     rec({ status:'breaks' }), fakePort({ 0:vision('RE-READ PAGE') }, 1), null,
     function(r, log){ return r.ok && r.recognized===1 && log.join()==='upload,page 0,release u1' && /RE-READ PAGE/.test(r.text); });
 })();
+
+// ---- O5: a reading that still breaks, from a server that draws pages at 150-450 dpi: the pages its
+// failed checks point at are read again at 360 dpi, before the upload is released
+(function(){
+  function VL(text, x, y, w){ var px=2, top=(792-y)*px-10, h=20, words=[], ws=text.split(' '), at=x*px, per=w*px/Math.max(1,text.length);
+    ws.forEach(function(wd){ words.push({ t:wd, x:at, y:top, w:wd.length*per, h:h }); at+=(wd.length+1)*per; });
+    return { t:text, x:x*px, y:top, w:w*px, h:h, words:words }; }
+  // a one-page statement whose first deposit (really 100.00) is read as `first`
+  function stmt(first){ return { w:1224, h:1584, pxPerPt:2, heightPt:792, lines:[
+    VL('January 01, 2026 through January 31, 2026', 300, 760, 220), VL('CHECKING SUMMARY', 50, 740, 100),
+    VL('Beginning Balance', 50, 728, 90), VL('$1,000.00', 480, 728, 50),
+    VL('Deposits and Additions', 50, 716, 110), VL('2', 300, 716, 5), VL('300.00', 485, 716, 35),
+    VL('Ending Balance', 50, 704, 80), VL('$1,300.00', 480, 704, 50),
+    VL('DEPOSITS AND ADDITIONS', 50, 680, 130), VL('DATE', 50, 668, 25), VL('DESCRIPTION', 100, 668, 60), VL('AMOUNT', 480, 668, 40),
+    VL('01/05', 50, 656, 25), VL('Deposit', 100, 656, 40), VL(first, 485, 656, 35),
+    VL('01/12', 50, 644, 25), VL('ACH Credit Stripe', 100, 644, 90), VL('200.00', 485, 644, 35),
+    VL('Total Deposits and Additions', 50, 632, 140), VL('$300.00', 482, 632, 40) ] }; }
+  // lo: page JSON at 200 dpi; hi: at 360 dpi ('fail' answers 404, 'down' drops the connection); dpi: what the upload lists
+  function capPort(lo, hi, dpi){
+    var log=[];
+    return { log:log,
+      upload:function(){ log.push('upload'); var up={ id:'u1', pages:1 }; if(dpi) up.dpi=dpi; return Promise.resolve(res(true, up)); },
+      page:function(id, i, o){ var at=o && o.dpi; log.push('page '+i+(at ? ' @'+at : ''));
+        var p=at ? hi : lo;
+        if(p==='down') return Promise.reject(new TypeError('Failed to fetch'));
+        if(p==='fail') return Promise.resolve({ ok:false, status:404, json:function(){ return Promise.resolve({}); } });
+        return Promise.resolve(res(true, JSON.parse(JSON.stringify(p)))); },
+      release:function(id){ log.push('release '+id); },
+      fail:function(r, pageNo, total){ log.push('fail '+pageNo+'/'+total); return Promise.resolve({ ok:false, message:'HTTP '+r.status }); } };
+  }
+  function file(name){ return { name:name, type:'pdf', pages:[{ hasText:false, lines:[] }] }; }
+  function ledger(f, r){ return r && r.ok ? lgBuild({ type:'pdf', pages:f.pages, ocrPages:r.pages, ocrMarkdown:r.text }) : null; }
+  function o5(name, f, port, check, cancel){
+    var h=hooks(null, port); if(cancel) h.cancelled=function(){ return cancel(port.log); };
+    macOcrRead(f, port, h).then(function(r){ var c=check(r, port.log, ledger(f, r)); t('O5 '+name, c===true, JSON.stringify({ log:port.log, ok:r.ok, cancelled:r.cancelled, sharpened:r.sharpened })); },
+      function(e){ t('O5 '+name, false, 'threw '+e); });
+  }
+  var CAP=[150, 450], once=function(log){ return log.filter(function(l){ return /^release/.test(l); }).length===1 && /^release/.test(log[log.length-1]); };
+  o5('verified at 200 dpi: no request at 360', file('a.pdf'), capPort(stmt('100.00'), stmt('100.00'), CAP),
+    function(r, log, L){ return r.ok && log.join()==='upload,page 0,release u1' && !r.sharpened && L.status==='verified'; });
+  o5('breaks at 200 dpi, fixed at 360: re-read before the release', file('b.pdf'), capPort(stmt('106.00'), stmt('100.00'), CAP),
+    function(r, log, L){ return r.ok && log.join()==='upload,page 0,page 0 @360,release u1' && JSON.stringify(r.sharpened)==='[1]' && r.recognized===1
+      && L.status==='verified' && /p1 r1 amount \$100\.00 \(first reading \$106\.00, from the 360 dpi re-read\)/.test(L.note||''); });
+  o5('an older server (no dpi listed): no request at 360', file('c.pdf'), capPort(stmt('106.00'), stmt('100.00'), null),
+    function(r, log, L){ return r.ok && log.join()==='upload,page 0,release u1' && L.status==='breaks'; });
+  o5('a range without 360: no request at 360', file('c2.pdf'), capPort(stmt('106.00'), stmt('100.00'), [150, 300]),
+    function(r, log){ return r.ok && log.join()==='upload,page 0,release u1'; });
+  o5('a failed 360 request keeps the 200 dpi result and releases once', file('d.pdf'), capPort(stmt('106.00'), 'fail', CAP),
+    function(r, log, L){ return r.ok && log.join()==='upload,page 0,page 0 @360,release u1' && !r.sharpened && L.status==='breaks' && once(log); });
+  o5('a rejected 360 request keeps the 200 dpi result and releases once', file('e.pdf'), capPort(stmt('106.00'), 'down', CAP),
+    function(r, log, L){ return r.ok && /^upload,page 0,page 0 @360,(page 0 @360,)*release u1$/.test(log.join()) && !r.sharpened && L.status==='breaks' && once(log); });
+  o5('cancel during the 360 pass: cancelled, released once', file('f.pdf'), capPort(stmt('106.00'), stmt('100.00'), CAP),
+    function(r, log){ return r.cancelled===true && log.join()==='upload,page 0,page 0 @360,release u1' && once(log); },
+    function(log){ return log.some(function(l){ return /@360/.test(l); }); });
+  // an exception from lgBuild inside the 360 pass (here: the file's ledger getter throws for the copies
+  // the pass reads) never fails the run
+  var g=file('g.pdf'); Object.defineProperty(g, 'parsedLedger', { get:function(){ if(this!==g) throw new Error('boom'); return undefined; } });
+  o5('an exception from lgBuild during the pass keeps the 200 dpi result, released once', g, capPort(stmt('106.00'), stmt('100.00'), CAP),
+    function(r, log){ return r.ok && log.join()==='upload,page 0,release u1' && !r.sharpened && /106\.00/.test(r.text) && once(log); });
+  // which pages: recognized pages only, at most 4, in priority order
+  var rows=[1,2,3,4,5,6].map(function(p){ return { page:p, kind:'credit', section:'dep', date:'2026-01-0'+p, cents:100, signed:100 }; });
+  var six={ cls:'statement', status:'breaks', rows:rows, reviewPages:[5, 2], summary:{ beginning:0, ending:0, sections:{} },
+    checks:[{ check:'daily roll-forward vs printed daily ending balance', result:'break', breaks:[{ page:3, diff:1 }] }, { check:'section total vs summary', section:'dep', result:'break' },
+      { check:'beginning + credits - debits = ending', result:'break' }] };
+  t('O5 six broken pages: at most 4, in priority order', JSON.stringify(lgSharpenTargets(six, 6, []))==='[4,1,2,0]', JSON.stringify(lgSharpenTargets(six, 6, [])));
+  t('O5 pages kept from the text layer are never re-read', JSON.stringify(lgSharpenTargets(six, 6, [false, true, false, false, true, false]))==='[2,0,3,5]', JSON.stringify(lgSharpenTargets(six, 6, [false, true, false, false, true, false])));
+  t('O5 a verified or untestable reading: no pages', lgSharpenTargets({ status:'verified', rows:rows, checks:[] }, 6, []).length===0 && lgSharpenTargets({ status:'untestable', rows:rows, checks:[] }, 6, []).length===0);
+  t('O5 an unparsed reading of 4 pages or fewer: every recognized page', JSON.stringify(lgSharpenTargets({ status:'unparsed', rows:[] }, 3, [false, true, false]))==='[0,2]' && lgSharpenTargets({ status:'unparsed', rows:[] }, 5, []).length===0);
+})();

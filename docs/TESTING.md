@@ -38,7 +38,7 @@ done
 npm run e2e -- --workers=4
 ```
 
-Playwright starts a loopback server on port 4181. It injects the local Pyodide files for the report test. Other browser libraries can still require network access. Without `PYODIDE_DIR`, Playwright skips every test that runs underwriting in the browser. The full run should show **121 passed** and zero skipped.
+Playwright starts a loopback server on port 4181. It injects the local Pyodide files for the report test. Other browser libraries can still require network access. Without `PYODIDE_DIR`, Playwright skips every test that runs underwriting in the browser. The full run should show **125 passed** and zero skipped.
 
 For standalone exparsed browser scripts, set `NODE_PATH` to the absolute path of `workbench/node_modules` after installation. Each script in `exparsed/tests/browser/` accepts a page URL.
 
@@ -48,20 +48,16 @@ For standalone exparsed browser scripts, set `NODE_PATH` to the absolute path of
 | --- | --- |
 | Workbench Node tests | 76 passed |
 | Workbench guide policy | 6 passed |
-| Workbench Chromium | 121 passed |
+| Workbench Chromium | 125 passed (also 125 passed with port 8091 refused by a loopback proxy) |
 | Standalone Desk Node tests | 25 passed |
-| Standalone exparsed parser | 325 passed |
+| Standalone exparsed parser | 373 passed |
 | Standalone exparsed underwriting | 132 run: 131 passed, 1 skipped (no jsonschema) |
-
-The following results come from earlier checks.
-
-| Suite | Earlier result |
-| --- | --- |
 | Standalone exparsed sample ledgers | 0 worse, 0 changed against `samples-baseline.jsonl` |
 | Standalone exparsed browser scripts | 9 of 9 pass, including `pinned-downloads.js` |
-| Mac OCR endpoints | 7 passed with a fake Vision worker |
+| Mac OCR endpoints | 17 passed with fake Vision workers (with and without the `caps` command) |
+| Mac OCR helper (local macOS only) | new and `HEAD` builds read the synthetic Courier page alike, line for line; 360 dpi, a refused dpi and `caps` answer as specified |
 
-The workbench and standalone suites share some cases. These results cover synthetic data. This handoff has no live AI, native Vision recognition, hosted deployment, or full policy-parity test result.
+The workbench and standalone suites share some cases. These results cover synthetic data. Native Vision recognition ran only on that one synthetic page, on this Mac (CI runs on Ubuntu and never builds the helper). This handoff has no live AI, scanned-statement corpus, hosted deployment, or full policy-parity test result.
 
 ## GitHub Actions
 

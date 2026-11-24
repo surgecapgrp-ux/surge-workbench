@@ -4,10 +4,17 @@
 //   <image path>                       recognize that image
 //   pdf<TAB><path><TAB><page index>    draw that PDF page with PDFKit, then recognize it
 //                                      (adds "pxPerPt" and "heightPt" for the page's points)
+//   pdf<TAB><path><TAB><index><TAB><dpi>   the same, drawn at <dpi> (150 to 450; the long edge
+//                                      is capped at 4400 px)
 //   count<TAB><path>                   {"pages": n}
+//   caps                               {"dpi":[150,450]}: what this helper accepts (an older
+//                                      helper reads "caps" as an image path and answers an error)
 // A recognition result is:
 //   {"w":px,"h":px,"secs":s,"skew":deg,"lines":[{"t":text,"a":other reading,"c":confidence,"x","y","w","h",
-//     "words":[{"t","x","y","w","h"}]}],"sideways":n,"replaced":n,"added":n,"implausible":n}
+//     "words":[{"t","x","y","w","h","alts":[other readings]}]}],"sideways":n,"replaced":n,"added":n,"implausible":n}
+// A word's "alts" (only on amounts, at most 3, never its own "t", left out when empty) are the
+// other well-formed amounts Vision or a second reading of the same text saw there. "t" is
+// always the first candidate, exactly what the reading was before alternatives were kept.
 // Coordinates are image pixels, top-left origin, with the page's skew removed (a scan fed
 // in a degree or two crooked would otherwise drift a whole row up or down across the page,
 // and the extractor groups text into rows by height on the page).
@@ -34,7 +41,8 @@ func emit(_ obj: Any) {
     FileHandle.standardOutput.write(Data("\n".utf8))
 }
 
-struct Obs { var text: String; var conf: Float; var box: Quad; var words: [(String, Quad)]; var alt: String? = nil }
+// wordAlts runs parallel to words, or is empty: other amounts read at that word.
+struct Obs { var text: String; var conf: Float; var box: Quad; var words: [(String, Quad)]; var alt: String? = nil; var wordAlts: [[String]] = [] }
 
 // One recognition pass over `roi` (normalized, bottom-left origin). Vision reports boxes
 // relative to the ROI; they come back here in whole-image pixels.
@@ -60,7 +68,10 @@ func pass(_ cg: CGImage, _ roi: CGRect) throws -> [Obs] {
     }
     var obs: [Obs] = []
     for o in req.results ?? [] {
-        guard let c = o.topCandidates(1).first else { continue }
+        // the first candidate is the reading, exactly as with topCandidates(1); the runners-up
+        // only give amounts their alternatives
+        let cands = o.topCandidates(3)
+        guard let c = cands.first else { continue }
         let s = c.string
         guard let whole = try? c.boundingBox(for: s.startIndex..<s.endIndex) else { continue }
         var words: [(String, Quad)] = []
@@ -73,7 +84,9 @@ func pass(_ cg: CGImage, _ roi: CGRect) throws -> [Obs] {
             if let b = try? c.boundingBox(for: i..<e) { words.append((String(s[i..<e]), q(b))) }
             i = e
         }
-        obs.append(Obs(text: s, conf: c.confidence, box: q(whole), words: words))
+        var ob = Obs(text: s, conf: c.confidence, box: q(whole), words: words)
+        for other in cands.dropFirst() { addAlts(&ob, alignedAlts(s, other.string)) }
+        obs.append(ob)
     }
     return obs
 }
@@ -130,6 +143,34 @@ func overlap(_ a: Quad, _ b: Quad) -> Double {   // intersection over the smalle
     return ix * iy / max(1, min(a.w * a.h, b.w * b.h))
 }
 
+// Other readings of an observation's amounts. Two readings of the same text are lined up token
+// by token (tokens split on spaces, as pass() splits words): all of them when the counts agree
+// (a single-token cell included), otherwise only the trailing run of amounts, when both readings
+// end in the same number of them. Only an amount read as another well-formed amount counts.
+func alignedAlts(_ primary: String, _ other: String) -> [Int: String] {
+    let p = primary.split(separator: " ").map(String.init), q = other.split(separator: " ").map(String.init)
+    var pairs: [(Int, Int)] = []
+    if p.count == q.count { pairs = p.indices.map { ($0, $0) } }
+    else {
+        let pm = p.reversed().prefix { matches(amount, $0) }.count, qm = q.reversed().prefix { matches(amount, $0) }.count
+        if pm == qm && pm > 0 { pairs = (0..<pm).map { (p.count - pm + $0, q.count - qm + $0) } }
+    }
+    var out: [Int: String] = [:]
+    for (i, j) in pairs where p[i] != q[j] && matches(amount, p[i]) && matches(amount, q[j]) && !implausible(q[j]) { out[i] = q[j] }
+    return out
+}
+func goodAlt(_ word: String, _ a: String) -> Bool { a != word && matches(amount, word) && matches(amount, a) && !implausible(a) }
+// Adds alternatives by token index. An observation whose words do not line up one to one with
+// its text's tokens (a word box Vision could not give) gets none.
+func addAlts(_ o: inout Obs, _ alts: [Int: String]) {
+    if alts.isEmpty || o.words.count != o.text.split(separator: " ").count { return }
+    if o.wordAlts.count != o.words.count { o.wordAlts = Array(repeating: [], count: o.words.count) }
+    for k in alts.keys.sorted() where k < o.words.count {
+        let a = alts[k]!
+        if goodAlt(o.words[k].0, a) && !o.wordAlts[k].contains(a) && o.wordAlts[k].count < 3 { o.wordAlts[k].append(a) }
+    }
+}
+
 // Re-read one region of the page (pixels, top-left origin) at twice the size.
 func reread(_ cg: CGImage, _ rect: CGRect, margin: Int = 0, scale: Double = 2) -> [Obs] {
     let H = Double(cg.height)
@@ -148,7 +189,7 @@ func reread(_ cg: CGImage, _ rect: CGRect, margin: Int = 0, scale: Double = 2) -
     func back(_ q: Quad) -> Quad {   // canvas pixels (bottom-left) -> page pixels (bottom-left)
         Quad(cx: Double(r.minX) + (q.cx - Double(ox)) / k, cy: (H - Double(r.maxY)) + (q.cy - Double(oy)) / k, w: q.w / k, h: q.h / k, angle: q.angle)
     }
-    return found.map { o in Obs(text: o.text, conf: o.conf, box: back(o.box), words: o.words.map { ($0.0, back($0.1)) }) }
+    return found.map { o in Obs(text: o.text, conf: o.conf, box: back(o.box), words: o.words.map { ($0.0, back($0.1)) }, wordAlts: o.wordAlts) }
 }
 
 // The page turned by a quarter turns (1 = 90° clockwise).
@@ -166,12 +207,13 @@ func rotated(_ cg: CGImage, _ quarters: Int) -> CGImage? {
 // A PDF page drawn by PDFKit at the size the extractor's own renderer uses (long edge
 // 2200 px, at most 3x): about 200 dpi for Letter. PDFKit draws a scan's embedded image with
 // proper smoothing; pdf.js in the browser drew Chase's compressed scans coarser, and Vision
-// dropped rows from those renders that it read from these.
-func pdfPage(_ path: String, _ index: Int) -> Any {
+// dropped rows from those renders that it read from these. Given a dpi (150 to 450), the page
+// is drawn at that instead, its long edge capped at 4400 px (Legal at 360 comes out ~314 dpi).
+func pdfPage(_ path: String, _ index: Int, dpi: Int? = nil) -> Any {
     guard let doc = PDFDocument(url: URL(fileURLWithPath: path)), let page = doc.page(at: index) else { return ["error": "could not open page \(index + 1) of the PDF"] }
     let box = page.bounds(for: .mediaBox), turned = page.rotation % 180 != 0
     let wPt = Double(turned ? box.height : box.width), hPt = Double(turned ? box.width : box.height)
-    let scale = min(3.0, 2200.0 / max(wPt, hPt, 1))
+    let scale = dpi.map { min(Double($0) / 72, 4400.0 / max(wPt, hPt, 1)) } ?? min(3.0, 2200.0 / max(wPt, hPt, 1))
     let img = page.thumbnail(of: NSSize(width: wPt * scale, height: hPt * scale), for: .mediaBox)
     guard let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return ["error": "could not draw page \(index + 1)"] }
     guard var out = recognize(cg) as? [String: Any] else { return ["error": "recognition failed"] }
@@ -249,8 +291,16 @@ func recognize(_ image: CGImage) -> Any {
     whole = whole.filter { abs($0.box.angle - skew) <= 2 * tilt }
     var replaced = 0, added = 0
     for i in obs.indices {
-        guard let m = whole.first(where: { overlap($0.box, obs[i].box) > 0.6 && abs($0.box.w - obs[i].box.w) < obs[i].box.h * 2 }),
-              m.text != obs[i].text, !implausible(m.text) else { continue }
+        guard let m = whole.first(where: { overlap($0.box, obs[i].box) > 0.6 && abs($0.box.w - obs[i].box.w) < obs[i].box.h * 2 }) else { continue }
+        // two plausible readings of the same text: each amount the whole page read differently,
+        // and the whole page's own runners-up, become alternatives (the reading itself is unchanged)
+        if !implausible(m.text) && !implausible(obs[i].text) {
+            addAlts(&obs[i], alignedAlts(obs[i].text, m.text))
+            if m.words.count == obs[i].words.count {
+                for (k, alts) in m.wordAlts.enumerated() { for a in alts { addAlts(&obs[i], [k: a]) } }
+            }
+        }
+        guard m.text != obs[i].text, !implausible(m.text) else { continue }
         // a garbled reading gives way to the clean one; two clean readings that disagree
         // ("Aug 21" / "Aug 27") are both passed on, for the extractor to settle from context
         if implausible(obs[i].text) { obs[i] = m; replaced += 1 } else { obs[i].alt = m.text }
@@ -286,6 +336,10 @@ func recognize(_ image: CGImage) -> Any {
             if let j = r.first(where: { overlap(obs[$0].box, n.box) > 0.5 && abs(obs[$0].box.w - n.box.w) < n.box.h * 2 }), implausible(obs[j].text) {
                 if matches(figureStart, obs[j].text) && !hasAmount(n.text) { continue }
                 obs[j] = n; replaced += 1; continue
+            }
+            // a plausible reading the strip read differently: its amounts become alternatives
+            if let j = r.first(where: { overlap(obs[$0].box, n.box) > 0.5 && abs(obs[$0].box.w - n.box.w) < n.box.h * 2 }), obs[j].text != n.text {
+                addAlts(&obs[j], alignedAlts(obs[j].text, n.text))
             }
             // a figure or date the page readings missed (only those are taken from a strip)
             for w in n.words where (matches(amount, w.0) || matches(leadingDate, w.0)) && !obs.contains(where: { overlap($0.box, w.1) > 0.3 }) {
@@ -328,7 +382,7 @@ func recognize(_ image: CGImage) -> Any {
             if bare && !hasAmount(text) { continue }
             // (exactly a figure: the whole box can take in a table rule beside it, "$519.80 |")
             if figure && !matches(amount, text) { continue }
-            obs[i].text = text; obs[i].words = [(text, b)]; replaced += 1
+            obs[i].text = text; obs[i].words = [(text, b)]; obs[i].wordAlts = []; replaced += 1
             done = true
         } }
     }
@@ -342,7 +396,13 @@ func recognize(_ image: CGImage) -> Any {
         var d: [String: Any] = place(o.box)
         d["t"] = o.text; d["c"] = Double(o.conf)
         if let a = o.alt { d["a"] = a }
-        d["words"] = o.words.map { w -> [String: Any] in var wd: [String: Any] = place(w.1); wd["t"] = w.0; return wd }
+        d["words"] = o.words.enumerated().map { (k, w) -> [String: Any] in
+            var wd: [String: Any] = place(w.1); wd["t"] = w.0
+            var alts: [String] = []
+            for a in (k < o.wordAlts.count ? o.wordAlts[k] : []) where goodAlt(w.0, a) && !alts.contains(a) && alts.count < 3 { alts.append(a) }
+            if !alts.isEmpty { wd["alts"] = alts }
+            return wd
+        }
         return d
     }
     return ["w": W, "h": H, "secs": Date().timeIntervalSince(t0), "skew": skew * 180 / .pi, "sideways": sideways,
@@ -355,6 +415,11 @@ while let line = readLine() {
     let f = req.components(separatedBy: "\t")
     autoreleasepool {
         if f[0] == "pdf" && f.count == 3, let n = Int(f[2]) { emit(pdfPage(f[1], n)) }
+        else if f[0] == "pdf" && f.count == 4, let n = Int(f[2]) {
+            if let d = Int(f[3]), (150...450).contains(d), String(d) == f[3] { emit(pdfPage(f[1], n, dpi: d)) }
+            else { emit(["error": "dpi must be 150 to 450"]) }
+        }
+        else if req == "caps" { emit(["dpi": [150, 450]]) }
         else if f[0] == "count" && f.count == 2 { emit(["pages": PDFDocument(url: URL(fileURLWithPath: f[1]))?.pageCount ?? 0]) }
         else { emit(recognize(req)) }
     }

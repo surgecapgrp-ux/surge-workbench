@@ -1112,7 +1112,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     }
     // items (text run + x + width) are kept per line for the ledger parser: column position,
     // not text order, decides which figure is the row amount and which cell is which.
-    function finishLine(items,y){ items.sort(function(a,b){return a.x-b.x;}); var a=assembleLine(items); return { text:a.text, y:y, size:a.size, items:items.filter(function(it){ return it.str.trim()!==''; }).map(function(it){ return { s:it.str, x:it.x, w:it.w }; }) }; }
+    function finishLine(items,y){ items.sort(function(a,b){return a.x-b.x;}); var a=assembleLine(items); return { text:a.text, y:y, size:a.size, items:items.filter(function(it){ return it.str.trim()!==''; }).map(function(it){ var o={ s:it.str, x:it.x, w:it.w }; if(it.alts) o.alts=it.alts; return o; }) }; }
     // Mac OCR (mac_ocr_server.py) returns a page image's text lines with pixel boxes, top-left
     // origin, skew already removed. They become the same { lines, hasText } page a PDF text
     // layer gives, so a scanned statement is read by the column parser that reads text PDFs.
@@ -1197,7 +1197,10 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var src=(v&&v.lines)||[], hs=src.map(function(l){ return l.h; }).sort(function(a,b){ return a-b; });
       visionPickDates(src);
       var medH=hs.length?hs[hs.length>>1]:12*pxPerPt, raw=[];
-      function push(t, x, w, yc, h){
+      // alts: the helper's other readings of an amount (its "alts"), kept on the run as
+      // [{ s, src:'vision' }] -- only well-formed amounts that differ from the reading, at most 3;
+      // a run with none keeps the shape { str, x, y, w, size }
+      function push(t, x, w, yc, h, alts){
         // a narrow letter in a letter-spaced word comes back on its own ("Depos i ts", "Opt i mumBank"
         // -- Simmons); English never has a lowercase "i" or "l" standing alone between letters
         t=String(t||'').trim().replace(/([A-Za-z]) ([il]) (?=[a-z])/g, '$1$2')
@@ -1206,7 +1209,16 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         // a box is ~1.25x the type size; clamped so a tall "$" or a heading cannot swing the
         // row tolerance (half the size) across neighbouring rows
         var size=Math.min(Math.max(h, medH*0.8), medH*2)/1.25/pxPerPt;
-        raw.push({ str:t, x:x/pxPerPt, y:heightPt-yc/pxPerPt, w:w/pxPerPt, size:size });
+        var run={ str:t, x:x/pxPerPt, y:heightPt-yc/pxPerPt, w:w/pxPerPt, size:size }, as=[];
+        if(lgIsMoney(t)) (alts||[]).forEach(function(a){ a=String(a==null?'':a).trim(); if(a && a!==t && lgIsMoney(a) && as.indexOf(a)<0 && as.length<3) as.push(a); });
+        if(as.length) run.alts=as.map(function(a){ return { s:a, src:'vision' }; });
+        raw.push(run);
+      }
+      // a line read as one cell: its one word's alternatives, or else the whole page's other reading
+      // of the line (the helper's "a") when both readings are amounts
+      function cellAlts(l, words){
+        if(words.length===1 && words[0].t===l.t && words[0].alts) return words[0].alts;
+        return l.a!=null && l.a!==l.t && lgIsMoney(l.t) && lgIsMoney(l.a) ? [l.a] : null;
       }
       // A day joined to the text after it, beside its month ("Jul" | "2 Electronic Withdrawal" -- U.S.
       // Bank), is split back off so the row reads "Jul 2".
@@ -1222,15 +1234,18 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         var yc=l.y+l.h/2, words=(l.words||[]).reduce(function(acc, wd){
           // a figure Vision split at its decimal point ("900 .00") is one figure again
           var pv=acc[acc.length-1];
-          if(pv && /^[-+(]?\$?\d[\d,]*$/.test(pv.t) && /^\.\d{2}\)?-?$/.test(wd.t)) acc[acc.length-1]={ t:pv.t+wd.t, x:pv.x, y:pv.y, w:wd.x+wd.w-pv.x, h:pv.h };
+          if(pv && /^[-+(]?\$?\d[\d,]*$/.test(pv.t) && /^\.\d{2}\)?-?$/.test(wd.t)){
+            var ja=(pv.alts||[]).map(function(a){ return a+wd.t; }).concat(wd.alts||[]).filter(function(a){ return lgIsMoney(a); });
+            acc[acc.length-1]={ t:pv.t+wd.t, x:pv.x, y:pv.y, w:wd.x+wd.w-pv.x, h:pv.h }; if(ja.length) acc[acc.length-1].alts=ja;
+          }
           else acc.push(wd);
           return acc;
         }, []);
         if(words.length<(l.words||[]).length) l={ t:words.map(function(wd){ return wd.t; }).join(' '), x:l.x, y:l.y, w:l.w, h:l.h, words:words };
-        if(words.length<2 || !words.some(function(wd, i){ return visionMoney(words, i); })){ push(l.t, l.x, l.w, yc, l.h); return; }
+        if(words.length<2 || !words.some(function(wd, i){ return visionMoney(words, i); })){ push(l.t, l.x, l.w, yc, l.h, cellAlts(l, words)); return; }
         var run=null;
         words.forEach(function(wd, i){
-          if(visionMoney(words, i)){ if(run) push(run.t, run.x, run.w, yc, l.h); run=null; push(wd.t, wd.x, wd.w, yc, l.h); return; }
+          if(visionMoney(words, i)){ if(run) push(run.t, run.x, run.w, yc, l.h); run=null; push(wd.t, wd.x, wd.w, yc, l.h, wd.alts); return; }
           if(run){ run.t+=' '+wd.t; run.w=wd.x+wd.w-run.x; } else run={ t:wd.t, x:wd.x, w:wd.w };
         });
         if(run) push(run.t, run.x, run.w, yc, l.h);
@@ -1243,6 +1258,41 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       }); });
       var lines=runsToLines(raw);
       return { lines:lines, hasText:lines.length>0, ocr:true };
+    }
+    // A copy of page `base` whose amounts gain, as alternatives tagged `src`, the amount another
+    // reading of the same page (`other`: a 360 dpi re-read, the PDF text layer) has at the same place,
+    // with that amount's own alternatives. The same place: one money item of `other` within
+    // max(3, size*0.6) points of the line's height and overlapping more than half the narrower item.
+    // An item with no such item, or with more than one, gains nothing. Nothing is changed in place;
+    // a page that gains nothing is returned as it is.
+    function lgMergeAlts(base, other, src){
+      if(!base || !other || !Array.isArray(base.lines) || !Array.isArray(other.lines)) return base;
+      var pool=[];
+      other.lines.forEach(function(l){ (l.items||[]).forEach(function(it){ if(lgIsMoney(it.s)) pool.push({ it:it, y:l.y }); }); });
+      if(!pool.length) return base;
+      var changed=false;
+      var lines=base.lines.map(function(l){
+        var items=null, tol=Math.max(3, (l.size||10)*0.6);
+        (l.items||[]).forEach(function(it, ii){
+          if(!lgIsMoney(it.s)) return;
+          var hits=pool.filter(function(p){
+            if(Math.abs(p.y-l.y)>tol) return false;
+            var ov=Math.min(it.x+it.w, p.it.x+p.it.w)-Math.max(it.x, p.it.x);
+            return ov>0.5*Math.min(it.w, p.it.w);
+          });
+          if(hits.length!==1) return;
+          var h=hits[0].it, cur=(it.alts||[]).slice(), got=false;
+          [h.s].concat((h.alts||[]).map(function(a){ return a.s; })).forEach(function(s){
+            if(s!==it.s && lgIsMoney(s) && !cur.some(function(a){ return a.s===s; }) && cur.length<3){ cur.push({ s:s, src:src }); got=true; }
+          });
+          if(!got) return;
+          if(!items) items=l.items.slice();
+          items[ii]=Object.assign({}, it, { alts:cur });
+        });
+        if(!items) return l;
+        changed=true; return Object.assign({}, l, { items:items });
+      });
+      return changed ? Object.assign({}, base, { lines:lines }) : base;
     }
     /* @test-end */
     function extract(file){
@@ -4139,6 +4189,220 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       best.hybridPages=bestPages;
       return best;
     }
+    // ---- Mac OCR's other readings of an amount, tested against the bank's own figures ----
+    // A scanned statement that breaks may have misread a figure that Mac OCR also read another way:
+    // Vision's runner-up candidates, a second reading of the same text, a 360 dpi re-read, the PDF's
+    // text layer (alternatives on page items, see visionToPage and lgMergeAlts). Those readings are
+    // tried against the failed checks. Nothing is computed from a difference: every value tried was
+    // read on the page. One is taken only when it reconciles the statement (verified), no other
+    // reading does, a control figure it changes is confirmed by another check, and the pages read
+    // again with it give the same rows with only that figure changed.
+    var LG_OPTIC_FROM={ 'vision':'from Vision\'s other candidates', '360 dpi':'from the 360 dpi re-read', 'text layer':'from the PDF text layer', 'first reading':'from the first reading' };
+    // The sizes, in cents, of the differences the failed checks found (each size once): the summary
+    // roll-forward, each daily and running-balance break, and each section and direction total
+    // against the summary, by simple sums. A difference missed here only loses a candidate.
+    function lgOpticDiffs(L){
+      var out=[], S=L.summary||{}, rows=L.rows||[], sec=S.sections||{};
+      function add(d){ d=Math.abs(d||0); if(d && out.indexOf(d)<0) out.push(d); }
+      var net=rows.reduce(function(s, r){ return s+r.signed; }, 0);
+      if(S.beginning!=null && S.ending!=null) add(S.beginning+net-S.ending);
+      (L.checks||[]).forEach(function(c){ if(c.result==='break' && Array.isArray(c.breaks)) c.breaks.forEach(function(b){ add(b.diff); }); });
+      var chainRows=rows.filter(function(r){ return r.mixed; });
+      if(chainRows.some(function(r){ return r.balance!=null; })) lgBalanceChain(chainRows, S.beginning, lgNewestFirst(chainRows, false)).breaks.forEach(function(b){ add(b.diff); });
+      Object.keys(sec).forEach(function(k){ if(!sec[k] || sec[k].total==null) return; var skd=LG_CREDIT_KEYS.indexOf(k)>=0?'credit':'debit';
+        add(rows.filter(function(r){ return r.section===k; }).reduce(function(s, r){ return s+(r.kind===skd||r.mixed?r.cents:-r.cents); }, 0)-sec[k].total); });
+      ['credit','debit'].forEach(function(kd){
+        var tot=rows.filter(function(r){ return r.kind===kd; }).reduce(function(s, r){ return s+r.cents; }, 0);
+        if(S.aggregate && S.aggregate[kd] && S.aggregate[kd].total!=null) add(tot-S.aggregate[kd].total);
+        var ks=Object.keys(sec).filter(function(k){ return sec[k] && sec[k].total!=null && (LG_CREDIT_KEYS.indexOf(k)>=0)===(kd==='credit'); });
+        if(ks.length) add(tot-ks.reduce(function(s, k){ return s+sec[k].total; }, 0));
+      });
+      return out;
+    }
+    // L: a statement reading that breaks; pages: the pages it was read from (items may carry alts);
+    // readFn(pages): reads pages into a finalized ledger (lgBuild's readPages).
+    // Returns { ledger, tried, confirmed, refused, note }: ledger is the repaired reading (a new
+    // object; L and pages are never changed) or null; tried counts the patched ledgers evaluated;
+    // note says why nothing was taken, when there was something to take (the caller puts it on the
+    // reading it returns). Any exception: null.
+    function lgResolveOpticalBreaks(L, pages, readFn){
+      try{
+        var res={ ledger:null, tried:0, confirmed:0, refused:null, note:null };
+        if(!L || L.cls!=='statement' || L.status!=='breaks' || !Array.isArray(L.rows) || !L.rows.length || !Array.isArray(pages)) return res;
+        // the grounded pool: every other reading of an amount, in page, line, item, alternative order
+        var G=[];
+        pages.forEach(function(pg, pi){ ((pg && pg.lines)||[]).forEach(function(l, li){ (l.items||[]).forEach(function(it, ii){
+          if(!Array.isArray(it.alts) || !lgIsMoney(it.s)) return;
+          var c0=lgCents(it.s);
+          it.alts.forEach(function(a, ai){ var c1=a && lgIsMoney(a.s) ? lgCents(a.s) : null;
+            if(c0==null || c1==null || Math.abs(c1)===Math.abs(c0)) return;
+            G.push({ pi:pi, li:li, ii:ii, ai:ai, from:it.s, to:a.s, src:a.src, v:Math.abs(c0), nv:Math.abs(c1), d:Math.abs(c1)-Math.abs(c0) }); });
+        }); }); });
+        if(!G.length) return res;
+        // only a reading that differs by exactly a difference a failed check found can close it (each
+        // control figure counts a field once, with a sign)
+        var diffs=lgOpticDiffs(L);
+        G=G.filter(function(g){ return diffs.indexOf(Math.abs(g.d))>=0; });
+        if(!G.length) return res;
+        // the fields each reading can be, by value: a row's amount or balance or a daily balance on its
+        // page, or a summary figure on any page. One candidate per (reading, field).
+        var S=L.summary||{}, D=L.daily||{}, cands=[];
+        G.forEach(function(g){
+          L.rows.forEach(function(r, k){
+            if(r.page===g.pi+1 && Math.abs(r.cents)===g.v) cands.push({ g:g, f:{ t:'amount', k:k } });
+            if(r.page===g.pi+1 && r.balance!=null && Math.abs(r.balance)===g.v) cands.push({ g:g, f:{ t:'balance', k:k } });
+          });
+          Object.keys(D).sort().forEach(function(d){ if(D[d] && D[d].page===g.pi+1 && Math.abs(D[d].cents)===g.v) cands.push({ g:g, f:{ t:'daily', d:d } }); });
+          if(S.beginning!=null && Math.abs(S.beginning)===g.v) cands.push({ g:g, f:{ t:'beginning' } });
+          if(S.ending!=null && Math.abs(S.ending)===g.v) cands.push({ g:g, f:{ t:'ending' } });
+          Object.keys(S.sections||{}).forEach(function(k){ var x=S.sections[k]; if(x && x.total!=null && Math.abs(x.total)===g.v) cands.push({ g:g, f:{ t:'section', k:k } }); });
+          Object.keys(S.aggregate||{}).forEach(function(k){ var x=S.aggregate[k]; if(x && x.total!=null && Math.abs(x.total)===g.v) cands.push({ g:g, f:{ t:'aggregate', k:k } }); });
+        });
+        if(!cands.length) return res;
+        // a bounded search (about 0.25 ms per evaluation at 400 rows); more candidates than it allows are
+        // refused, not cut short: a candidate left out could be a second way to reconcile
+        var budget=Math.min(27, Math.floor(8000/Math.max(L.rows.length, 50)));
+        if(cands.length>budget){ res.refused=res.note='Mac OCR alternative readings: '+cands.length+' match the differences, more than '+budget+' can be tested; none taken'; return res; }
+        function sgn(x){ return x<0 ? -1 : 1; }
+        function fkey(f){ return f.t+':'+(f.k!=null ? f.k : f.d!=null ? f.d : ''); }
+        function control(f){ return f.t!=='amount'; }
+        function ikey(g){ return g.pi+'/'+g.li+'/'+g.ii; }
+        // a shallow copy of L with the candidates' fields set to their other readings, finalized
+        function patched(list){
+          var P=Object.assign({}, L), rows=L.rows.slice();
+          P.rows=rows; P.checks=null;
+          if(L.summary){ P.summary=Object.assign({}, L.summary);
+            if(L.summary.sections) P.summary.sections=Object.assign({}, L.summary.sections);
+            if(L.summary.aggregate) P.summary.aggregate=Object.assign({}, L.summary.aggregate); }
+          if(L.daily) P.daily=Object.assign({}, L.daily);
+          list.forEach(function(c){ var f=c.f, nv=c.g.nv, x;
+            if(f.t==='amount'){ x=rows[f.k]; rows[f.k]=Object.assign({}, x, { cents:sgn(x.cents)*nv, signed:sgn(x.signed)*nv }); }
+            else if(f.t==='balance'){ x=rows[f.k]; rows[f.k]=Object.assign({}, x, { balance:sgn(x.balance)*nv }); }
+            else if(f.t==='daily') P.daily[f.d]=Object.assign({}, L.daily[f.d], { cents:sgn(L.daily[f.d].cents)*nv });
+            else if(f.t==='beginning') P.summary.beginning=sgn(L.summary.beginning)*nv;
+            else if(f.t==='ending') P.summary.ending=sgn(L.summary.ending)*nv;
+            else if(f.t==='section') P.summary.sections[f.k]=Object.assign({}, L.summary.sections[f.k], { total:sgn(L.summary.sections[f.k].total)*nv });
+            else P.summary.aggregate[f.k]=Object.assign({}, L.summary.aggregate[f.k], { total:sgn(L.summary.aggregate[f.k].total)*nv });
+          });
+          res.tried++;
+          return lgFinalize(P);
+        }
+        var passed={}, base=lgBreakTotal(L);
+        function ck(c){ return c.check+'|'+(c.section||''); }
+        (L.checks||[]).forEach(function(c){ if(c.result==='pass') passed[ck(c)]=1; });
+        // closes part of the breaks: fewer breaks, and no check that passed now breaks
+        function improves(P){ return lgBreakTotal(P)<base && !(P.checks||[]).some(function(c){ return c.result==='break' && passed[ck(c)]; }); }
+        // what to call a field in a note, and where it sorts (page, then row)
+        function label(f){
+          if(f.t==='amount' || f.t==='balance'){ var r=L.rows[f.k]; return 'p'+r.page+' r'+(f.k+1)+' '+f.t; }
+          if(f.t==='daily') return 'daily balance '+f.d+' (p'+D[f.d].page+')';
+          if(f.t==='beginning') return 'beginning balance';
+          if(f.t==='ending') return 'ending balance';
+          var x=(f.t==='section' ? S.sections : S.aggregate)[f.k]||{};
+          return (x.label || (f.t==='aggregate' ? f.k+'s' : f.k))+' total';
+        }
+        function order(c){ var f=c.f, r=f.k!=null && (f.t==='amount' || f.t==='balance') ? L.rows[f.k] : null;
+          return [r ? r.page : f.t==='daily' ? D[f.d].page : c.g.pi+1, r ? f.k : 1e9]; }
+        function byPlace(a, b){ var x=order(a), y=order(b); return (x[0]-y[0]) || (x[1]-y[1]); }
+        function trial(list){ var P=patched(list); return { c:list, P:P, ok:P.status==='verified', up:improves(P) }; }
+        var singles=cands.map(function(c){ return trial([c]); }), wins=singles.filter(function(t){ return t.ok; });
+        // The smallest fix first: two readings together are tried only when no single reading
+        // reconciles, and only among readings that each close part of the breaks on their own: two
+        // different items, two different fields, at most one of them a control figure.
+        if(!wins.length){
+          var up=singles.filter(function(t){ return t.up; }), pairs=[];
+          for(var a=0;a<up.length;a++) for(var b=a+1;b<up.length;b++){ var ca=up[a].c[0], cb=up[b].c[0];
+            if(ikey(ca.g)===ikey(cb.g) || fkey(ca.f)===fkey(cb.f) || (control(ca.f) && control(cb.f))) continue;
+            pairs.push([ca, cb]); }
+          if(pairs.length>budget-res.tried){ res.refused=res.note='Mac OCR alternative readings: '+pairs.length+' pairs match the differences, more than '+Math.max(0, budget-res.tried)+' can be tested; none taken'; return res; }
+          wins=pairs.map(trial).filter(function(t){ return t.ok; });
+        }
+        if(!wins.length) return res;
+        // Ambiguity is decided here: the distinct item substitutions (page, line, item, new value) that
+        // reconcile. One substitution read from several sources, or matched to several fields, is one.
+        var groups=[], seenKey={};
+        wins.forEach(function(t){ var k=t.c.map(function(c){ return ikey(c.g)+'='+c.g.to; }).sort().join('&');
+          if(!seenKey[k]){ seenKey[k]={ list:[] }; groups.push(seenKey[k]); } seenKey[k].list.push(t); });
+        if(groups.length!==1){
+          // (every field a reconciling reading could be, by page then row; when two readings are of one
+          // field, how many readings there are)
+          var named=[], names=[];
+          wins.map(function(t){ return t.c.slice().sort(byPlace); }).sort(function(x, y){ return byPlace(x[0], y[0]); }).forEach(function(cs){
+            var s=cs.map(function(c){ return label(c.f); }).join(' + '); if(named.indexOf(s)<0){ named.push(s); names.push(s); } });
+          if(names.length<groups.length) names.push(groups.length+' readings');
+          res.refused=res.note='Mac OCR alternative readings reconcile this statement more than one way ('+names.join(', ')+'); none taken';
+          return res;
+        }
+        // Confirmed by reading the pages again with that substitution: the same rows, verified, and
+        // exactly the fields of one of its mappings changed, to the same values.
+        var grp=groups[0], subs=grp.list[0].c.map(function(c){ return c.g; }), pages2=pages.slice();
+        function occurrences(s, sub){ var n=0, i=0; s=String(s||''); while(sub && (i=s.indexOf(sub, i))>=0){ n++; i+=sub.length; } return n; }
+        for(var si=0; si<subs.length; si++){ var g=subs[si];
+          var pg=pages2[g.pi]; if(pg===pages[g.pi]) pg=pages2[g.pi]=Object.assign({}, pg, { lines:pg.lines.slice() });
+          var ln=pg.lines[g.li]; if(ln===pages[g.pi].lines[g.li]) ln=pg.lines[g.li]=Object.assign({}, ln, { items:ln.items.slice() });
+          if(occurrences(ln.text, g.from)!==1) return res;          // the line's text cannot be rewritten unambiguously
+          var it=ln.items[g.ii];
+          ln.items[g.ii]=Object.assign({}, it, { s:g.to, alts:(it.alts||[]).filter(function(x){ return x.s!==g.to; }).concat([{ s:g.from, src:'first reading' }]) });
+          ln.text=String(ln.text).replace(g.from, function(){ return g.to; });
+        }
+        var L2=readFn(pages2);
+        if(!L2 || L2.status!=='verified' || !Array.isArray(L2.rows) || L2.rows.length!==L.rows.length) return res;
+        if(!L.rows.every(function(r, k){ var q=L2.rows[k]; return q.date===r.date && q.desc===r.desc && q.kind===r.kind && q.section===r.section && q.page===r.page; })) return res;
+        function changes(A, B){
+          var out={}, SA=A.summary||{}, SB=B.summary||{}, DA=A.daily||{}, DB=B.daily||{};
+          function nn(x){ return x==null ? null : x; }
+          A.rows.forEach(function(r, k){ var q=B.rows[k];
+            if(r.cents!==q.cents || r.signed!==q.signed) out['amount:'+k]=q.cents+'/'+q.signed;
+            if(nn(r.balance)!==nn(q.balance)) out['balance:'+k]=nn(q.balance); });
+          if(nn(SA.beginning)!==nn(SB.beginning)) out['beginning:']=nn(SB.beginning);
+          if(nn(SA.ending)!==nn(SB.ending)) out['ending:']=nn(SB.ending);
+          [['section', SA.sections||{}, SB.sections||{}], ['aggregate', SA.aggregate||{}, SB.aggregate||{}]].forEach(function(x){
+            Object.keys(x[1]).concat(Object.keys(x[2])).forEach(function(k){ var p=x[1][k], q=x[2][k];
+              if(!p || !q || nn(p.count)!==nn(q.count)) out[x[0]+':'+k]='shape';
+              else if(nn(p.total)!==nn(q.total)) out[x[0]+':'+k]=nn(q.total); }); });
+          Object.keys(DA).concat(Object.keys(DB)).forEach(function(d){ var p=DA[d], q=DB[d];
+            if(!p || !q || p.page!==q.page) out['daily:'+d]='shape'; else if(p.cents!==q.cents) out['daily:'+d]=q.cents; });
+          return JSON.stringify(Object.keys(out).sort().map(function(k){ return [k, out[k]]; }));
+        }
+        var got=changes(L, L2), match=grp.list.filter(function(t){ return changes(L, t.P)===got; })[0];
+        if(!match) return res;
+        // A control figure changed is taken only when another check confirms it.
+        var RF=/^beginning \+ credits - debits = ending$/, DAILY=/^daily roll-forward/, CHAIN=/^running-balance chain/;
+        function passes(re, full){ return (L2.checks||[]).some(function(c){ return re.test(c.check) && c.result==='pass' && (!full || c.full); }); }
+        function dirPasses(kd){ return (L2.checks||[]).some(function(c){ return c.dir===kd && c.result==='pass'; }); }
+        function interiorBalance(k){
+          var rows=L2.rows.filter(function(r){ return r.mixed; }), r=L2.rows[k], S2=L2.summary||{};
+          if(rows.indexOf(r)<0) return false;
+          var ch=lgBalanceChain(rows, S2.beginning, lgNewestFirst(rows, false)), seq=/newest/.test(ch.order) ? rows.toReversed() : rows, i=seq.indexOf(r);
+          return (S2.beginning!=null || seq.slice(0, i).some(function(q){ return q.balance!=null; })) && seq.slice(i+1).some(function(q){ return q.balance!=null; });
+        }
+        function interiorDay(d){ var dd=Object.keys(L2.daily||{}).sort(), i=dd.indexOf(d); return i>=0 && ((L2.summary||{}).beginning!=null || i>0) && i<dd.length-1; }
+        function confirmed(f){
+          var rf=passes(RF), daily=passes(DAILY), chain=passes(CHAIN);
+          if(f.t==='amount') return true;
+          if(f.t==='balance') return interiorBalance(f.k) || rf || daily;
+          if(f.t==='daily') return interiorDay(f.d) || rf;
+          if(f.t==='beginning') return [rf, daily, chain].filter(Boolean).length>=2;
+          if(f.t==='ending') return daily || passes(CHAIN, true) || (dirPasses('credit') && dirPasses('debit'));
+          return rf || daily;
+        }
+        var taken=match.c.slice().sort(byPlace);
+        for(var ti=0; ti<taken.length; ti++) if(!confirmed(taken[ti].f)){ res.refused=res.note='Mac OCR alternative reading for the '+label(taken[ti].f)+' not taken: no other check confirms it'; return res; }
+        function shown(f, X){ var S2=X.summary||{};
+          if(f.t==='amount') return lgFmt(X.rows[f.k].cents);
+          if(f.t==='balance') return lgFmt(X.rows[f.k].balance);
+          if(f.t==='daily') return lgFmt(X.daily[f.d].cents);
+          if(f.t==='beginning') return lgFmt(S2.beginning);
+          if(f.t==='ending') return lgFmt(S2.ending);
+          return lgFmt(((f.t==='section' ? S2.sections : S2.aggregate)[f.k]||{}).total); }
+        var text='Mac OCR alternative reading taken: '+taken.map(function(c){
+          return label(c.f)+' '+shown(c.f, L2)+' ('+(c.g.src==='first reading' ? '360 dpi reading ' : 'first reading ')+shown(c.f, L)+', '+(LG_OPTIC_FROM[c.g.src]||'from another reading')+')'; }).join('; ');
+        L2.note=(L2.note ? L2.note+'; ' : '')+text;
+        L2.checks.push({ check:'Mac OCR alternative reading taken', result:'review', detail:text });
+        res.confirmed=1; res.ledger=L2;
+        return res;
+      }catch(e){ return null; }
+    }
     function lgBuild(f){
       var err=null, textUnread=null, ocrUnread=null;
       // Structured sources (re-imported Ledger JSON, JSON transactions, XML statements) arrive
@@ -4193,6 +4457,8 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       // before the fallbacks had rows: a fallback then replaces it only when it reconciles at
       // least partly, never on a tie among readings that break
       var textRead=null, ocrRead=null, hadRows=false;
+      // the page splice's reading, and a note from the optical repair for the reading it ran on
+      var hybridRead=null, opticNote=null, opticBase=null;
       function seen(X){ if(X && X.rows && X.rows.length) hadRows=true; return X; }
       // the page sources a fallback reader tries: the text layer, then Mac OCR's pages; the
       // better reading wins (lgReadingBetter) and a verified one ends the search
@@ -4217,7 +4483,25 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         { name:'hybrid pages', read:function(){
             if(f.type!=='pdf' || !Array.isArray(f.pages) || !Array.isArray(f.ocrPages) || f.pages.length!==f.ocrPages.length || f.pages.length<2) return null;
             var tu=textUnread, e0=err, H=lgHybridPages(f.pages, f.ocrPages, readPages, textRead, ocrRead);
-            textUnread=tu; err=e0; return seen(H); } },
+            textUnread=tu; err=e0; hybridRead=H; return seen(H); } },
+        // still breaking: Mac OCR's other readings of the amounts (lgResolveOpticalBreaks), on the
+        // better of the OCR reading and the splice; a page that also has a text layer offers that
+        // layer's figures as alternatives too
+        { name:'optical alternatives', read:function(){
+            if(!Array.isArray(f.ocrPages) || !f.ocrPages.length) return null;
+            var tp=Array.isArray(f.pages) && f.pages.length===f.ocrPages.length ? f.pages : null, B=null, pp=null;
+            function withText(op, i){ return tp && tp[i] && tp[i].hasText && op ? lgMergeAlts(op, tp[i], 'text layer') : op; }
+            if(ocrRead && ocrRead.status==='breaks'){ B=ocrRead; pp=f.ocrPages.map(withText); }
+            if(tp && hybridRead && hybridRead.status==='breaks' && Array.isArray(hybridRead.hybridPages) && (!B || lgReadingBetter(hybridRead, B))){
+              B=hybridRead; pp=tp.map(function(p, i){ return hybridRead.hybridPages.indexOf(i+1)>=0 ? withText(f.ocrPages[i], i) : p; }); }
+            if(!B) return null;
+            var tu=textUnread, e0=err, R=lgResolveOpticalBreaks(B, pp, readPages);
+            textUnread=tu; err=e0;
+            if(!R) return null;
+            if(R.note){ opticNote=R.note; opticBase=B; }
+            var X=R.ledger;
+            if(X && B.hybridPages){ X.hybridPages=B.hybridPages; X.note='OCR used on p. '+B.hybridPages.join(', ')+(X.note ? '; '+X.note : ''); }
+            return seen(X); } },
         // a DecisionLogic report exported as text: its tables reflowed into paragraphs
         { name:'DecisionLogic text', final:true, read:function(){ if(!mdSrc || f.ocrMarkdown) return null; var d=lgParseDecisionLogicText(mdSrc); return seen(d ? lgFinalize(d) : null); } },
         // OCR output or statement text as markdown tables: replaces the text layer only when it
@@ -4246,6 +4530,8 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
                && (!hadRows || lgReadingRank(gr)>=2)) return gr; }
             return null; } }
       ], function(e){ err=String(e&&e.message||e); });
+      // (a note on why no other reading was taken goes only on the reading it was about, once chosen)
+      if(L && opticNote && L===opticBase) L.note=(L.note ? L.note+'; ' : '')+opticNote;
       if(!L){
         // Nothing read: say what the file is (a statement layout not yet handled, a scan that needs
         // OCR, or another document) so non-statements are not counted as reader failures.
@@ -5961,15 +6247,39 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       if(keep.length && keep.every(Boolean) && lgTextUnreconciled(f)) return keep.map(function(){ return false; });
       return keep;
     }
+    // The pages to read again at a higher dpi (0-based, recognized pages only, at most 4), for a reading
+    // L of `total` pages that still breaks, in this order: its review pages; the pages of its daily
+    // and running-balance breaks; the pages holding rows of a broken section or direction; page 1
+    // (the summary) for a broken roll-forward. A reading with no rows of 4 pages or fewer: all of them.
+    function lgSharpenTargets(L, total, keep){
+      var out=[];
+      function add(p){ var i=(p|0)-1; if(i>=0 && i<total && !(keep && keep[i]) && out.indexOf(i)<0) out.push(i); }
+      if(!L) return out;
+      if(L.status==='unparsed' || !Array.isArray(L.rows) || !L.rows.length){ if(L.status==='unparsed' && total<=4) for(var u=1;u<=total;u++) add(u); return out.slice(0, 4); }
+      if(L.status!=='breaks') return out;
+      var checks=L.checks||[], S=L.summary||{};
+      (L.reviewPages||[]).forEach(add);
+      checks.forEach(function(c){ if(c.result==='break' && Array.isArray(c.breaks)) c.breaks.forEach(function(b){ add(b.page); }); });
+      var chainRows=L.cls==='statement' ? L.rows.filter(function(r){ return r.mixed; }) : L.rows.filter(function(r){ return r.date!=='PENDING'; });
+      if(chainRows.some(function(r){ return r.balance!=null; }))
+        lgBalanceChain(chainRows, L.cls==='statement' ? S.beginning : null, lgNewestFirst(chainRows, L.cls!=='statement')).breaks.forEach(function(b){ add(b.page); });
+      checks.forEach(function(c){ if(c.result!=='break' || !c.section) return;
+        L.rows.forEach(function(r){ if(c.dir ? r.kind===c.dir : r.section===c.section) add(r.page); }); });
+      if(checks.some(function(c){ return c.result==='break' && /^beginning \+ credits - debits = ending$/.test(c.check); })) add(1);
+      return out.slice(0, 4);
+    }
     // Reads a file with Apple Vision through a port, and merges kept and recognized pages in page order.
-    //   port.upload(blob), port.page(id, i), port.image(f): resolve to a response ({ok, json()});
-    //     page JSON is visionToPage input plus pxPerPt and heightPt
+    //   port.upload(blob), port.page(id, i[, { dpi }]), port.image(f): resolve to a response ({ok, json()});
+    //     page JSON is visionToPage input plus pxPerPt and heightPt; the upload's JSON may list the
+    //     dpi range the server draws pages at ({ id, pages, dpi:[150,450] }), and only then is a
+    //     page asked for at a dpi
     //   port.release(id): drops the uploaded PDF (called once, success or failure)
     //   port.fail(response, pageNo, total): resolves to the { ok:false, message, fullDiagnostic } result
     //   hooks.cancelled(): true once the run was cancelled; hooks.progress(text): live preview
     //   hooks.md: buildMarkdown options; hooks.now(): clock in ms; hooks.wait(ms), hooks.log: for ocrRetry
     // Each request is retried on a rate limit or a server error (ocrRetry).
-    // Resolves to { ok:true, text, pages, secs, usage:null, truncated:false, recognized } or a failure.
+    // Resolves to { ok:true, text, pages, secs, usage:null, truncated:false, recognized[, sharpened] } or a
+    // failure; sharpened lists the pages (1-based) read again at 360 dpi.
     // A PDF goes to the server once and the server draws each page itself; only the pages without a
     // readable text layer are asked for, and with none the file is not sent.
     function macOcrRead(f, port, hooks){
@@ -5995,7 +6305,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
             if(!total && up.pages){ total=up.pages; keep=[]; }
             function onePage(i){
               if(hooks.cancelled()) return ocrCancelled();
-              if(i>=total) return finish();
+              if(i>=total) return sharpen();
               if(keep[i]){ add(f.pages[i]); return onePage(i+1); }
               progress(i, total);
               return send(function(){ return port.page(up.id, i); }).then(function(response){
@@ -6003,6 +6313,48 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
                 if(!response.ok) return port.fail(response, i+1, total);
                 return response.json().then(function(v){ recognize(v); return onePage(i+1); });
               });
+            }
+            // A reading that still breaks, from a server that draws pages larger: the pages its failed
+            // checks point at (lgSharpenTargets) are read again at 360 dpi. Each is tried both ways -- the
+            // first reading with the re-read's figures as alternatives, and the re-read with the first
+            // reading's -- and the pages of the better ledger are kept. Nothing here can fail the run: a
+            // re-read that fails or is refused, and any error, leave the 200 dpi pages as they were. A
+            // reading that verifies, or an older server, costs no request. The upload is released
+            // after this, once (done, below), on every path.
+            function sharpen(){
+              var cap=up.dpi; if(!(Array.isArray(cap) && cap[0]<=360 && 360<=cap[1])) return finish();
+              var want=null, merged=pages.slice(), swapped=pages.slice(), redone=[];
+              function withPages(pp){ var g=Object.create(f); g.ocrPages=pp; g.ocrMarkdown=buildMarkdown(pp, hooks.md).trim(); return g; }
+              try{
+                var L0=lgBuild(withPages(pages));
+                if(!L0 || L0.status==='verified') return finish();
+                want=lgSharpenTargets(L0, pages.length, keep);
+              }catch(e){ return finish(); }
+              if(!want.length) return finish();
+              function next(k){
+                if(hooks.cancelled()) return ocrCancelled();
+                if(k>=want.length) return pick();
+                var i=want[k]; hooks.progress(live+'\n\n[Mac OCR: page '+(i+1)+' again at 360 dpi…]');
+                return send(function(){ return port.page(up.id, i, { dpi:360 }); }).then(function(r){
+                  if(r.cancelled || hooks.cancelled()) return ocrCancelled();
+                  if(!r.ok) return next(k+1);                            // this page keeps its 200 dpi reading
+                  return r.json().then(function(v){
+                    try{ var hi=visionToPage(v, v.pxPerPt, v.heightPt);
+                      merged[i]=lgMergeAlts(pages[i], hi, '360 dpi'); swapped[i]=lgMergeAlts(hi, pages[i], 'first reading'); }
+                    catch(e){ return finish(); }
+                    redone.push(i+1); return next(k+1);
+                  }, function(){ return next(k+1); });
+                }, function(){ return finish(); });                    // the server went away: the 200 dpi pages
+              }
+              function pick(){
+                if(redone.length){
+                  try{ var A=lgBuild(withPages(merged)), B=lgBuild(withPages(swapped)), better=lgReadingBetter(B, A) ? swapped : merged; }
+                  catch(e){ return finish(); }
+                  pages=better;
+                }
+                var r=finish(); if(r.ok && redone.length) r.sharpened=redone; return r;
+              }
+              return next(0);
             }
             var done=function(r){ port.release(up.id); return r; };
             return Promise.resolve().then(function(){ return onePage(0); }).then(done, function(e){ done(); throw e; });
@@ -7621,7 +7973,8 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     function macHttpPort(base, signal){
       return {
         upload:function(blob){ return fetch(base+'/pdf', { method:'POST', headers:{ 'Content-Type':'application/pdf' }, signal:signal, body:blob }); },
-        page:function(id, i){ return fetch(base+'/pdf/'+id+'/'+i, { signal:signal }); },
+        // (o.dpi only when the upload's reply listed a dpi range: an older server refuses ?dpi=)
+        page:function(id, i, o){ return fetch(base+'/pdf/'+id+'/'+i+(o && o.dpi ? '?dpi='+(o.dpi|0) : ''), { signal:signal }); },
         release:function(id){ fetch(base+'/pdf/'+id, { method:'DELETE' }).catch(function(){}); },
         // a photo is drawn here (rotation from its EXIF applied) and sent as a JPEG
         image:function(f){
@@ -7654,7 +8007,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         progress:function(text){ showLive(f, text); },
         md:options(), now:function(){ return Date.now(); }, wait:ocrWait, log:function(t){ console.warn(t); }
       }).then(function(r){
-        if(r && r.ok) console.log('[OCR/Mac OCR] complete', f.name, 'in', r.secs+'s,', r.recognized, 'page(s) recognized');
+        if(r && r.ok) console.log('[OCR/Mac OCR] complete', f.name, 'in', r.secs+'s,', r.recognized, 'page(s) recognized'+(r.sharpened ? ', read again at 360 dpi: p. '+r.sharpened.join(', ') : ''));
         return r;
       }).catch(ocrCatch({ label:'OCR/Mac OCR', gen:gen, network:function(msg){
         // A preview pane (the Claude app's file viewer serves this page as data:) blocks every

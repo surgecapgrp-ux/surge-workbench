@@ -212,3 +212,103 @@ print((r10.length===2 && r10[0].cents===263887 && r10[0].desc==='1056' && r10[1]
   var calls=0; lgHybridPages(text, ocr, function(p){ calls++; return lgFinalize(lgParseColumnar(p)); }, t, o);
   print((calls<=2 ? 'PASS ' : 'FAIL ')+'E19f the search stops at the first splice that reconciles  '+calls+' read(s)');
 })();
+// E20: lgResolveOpticalBreaks. A Mac OCR page misread a figure that Vision (or a second reading) also
+// read another way: the other reading is tried against the failed checks and taken only when it alone
+// reconciles the statement, any control figure it changes is confirmed by another check, and the pages
+// read again with it give the same rows.
+(function(){
+  // pages with item `from` (the nth one, or every one) read as `to`, the real figure kept as its alternative
+  function alt(pages, pi, from, to, nth, text){ var n=0; return pages.map(function(pg, i){ return { hasText:true, ocr:true, lines:pg.lines.map(function(l){
+    if(i!==pi || !l.items.some(function(x){ return x.s===from; })) return l;
+    var it=l.items.map(function(x){ if(x.s===from && (nth==null || n++===nth)) return { s:to, x:x.x, w:x.w, alts:[{ s:from, src:'vision' }] }; return x; });
+    return { text:text||it.map(function(x){ return x.s; }).join(' '), y:l.y, items:it }; }) }; }); }
+  // an alternative `to` on item ii of line li of page pi
+  function addAlt(pages, pi, li, ii, to){ return pages.map(function(pg, i){ return { hasText:true, ocr:true, lines:pg.lines.map(function(l, j){ if(i!==pi || j!==li) return l;
+    return { text:l.text, y:l.y, items:l.items.map(function(x, k){ return k===ii ? { s:x.s, x:x.x, w:x.w, alts:(x.alts||[]).concat([{ s:to, src:'vision' }]) } : x; }) }; }) }; }); }
+  function bare(pages){ return pages.map(function(pg){ return { hasText:true, ocr:true, lines:pg.lines.map(function(l){ return { text:l.text, y:l.y, items:l.items.map(function(x){ return { s:x.s, x:x.x, w:x.w }; }) }; }) }; }); }
+  function rd(p){ return lgFinalize(lgParseColumnar(p)); }
+  function solve(p){ var L=rd(p); return { L:L, R:lgResolveOpticalBreaks(L, p, rd) }; }
+  function t(name, cond, info){ print((cond?'PASS ':'FAIL ')+'E20'+name+(info!=null?'  '+info:'')); }
+  function info(x){ return JSON.stringify({ base:x.L.status, tried:x.R&&x.R.tried, note:x.R&&x.R.note, got:x.R&&x.R.ledger&&x.R.ledger.status, taken:x.R&&x.R.ledger&&x.R.ledger.note }); }
+  var M=m1.map(function(p){ return { hasText:true, lines:p.lines }; });
+
+  // one row's alternative closes the summary, section and daily checks; rows and order unchanged
+  var a=solve(alt(chase, 0, '200.00', '206.00')), A2=a.R.ledger;
+  t('a one row\'s alternative reconciles the statement', a.L.status==='breaks' && A2 && A2.status==='verified' && a.R.confirmed===1, info(a));
+  t('b rows, order and pages unchanged', A2 && A2.rows.length===4 && A2.rows.every(function(r, k){ var q=a.L.rows[k]; return r.date===q.date && r.desc===q.desc && r.page===q.page; }) && A2.rows[1].cents===20000);
+  t('c the note cites the row and both readings', A2 && A2.note==='Mac OCR alternative reading taken: p1 r2 amount $200.00 (first reading $206.00, from Vision\'s other candidates)', A2 && A2.note);
+  t('d a review check carries the same text; status unchanged', A2 && A2.checks.filter(function(c){ return c.check==='Mac OCR alternative reading taken' && c.result==='review' && c.detail===A2.note; }).length===1 && A2.status==='verified');
+  t('e the reading it ran on is left as it was', a.L.status==='breaks' && a.L.rows[1].cents===20600 && !a.L.note);
+  // an interior daily balance and an interior running balance clear their paired +/- breaks
+  var d=solve(alt(chase, 1, '1,300.00', '1,306.00'));
+  t('f an interior daily balance is taken', d.R.ledger && d.R.ledger.status==='verified' && /daily balance 2026-01-12 \(p2\) \$1,300\.00/.test(d.R.ledger.note), info(d));
+  var rb=solve(alt(M, 0, '1,075.00', '1,079.00'));
+  t('g an interior running balance is taken', rb.R.ledger && rb.R.ledger.status==='verified' && /p1 r2 balance \$1,075\.00/.test(rb.R.ledger.note), info(rb));
+  // the last running balance, with no ending balance or daily table to confirm it, is refused
+  var noEnd=M.map(function(p){ return { hasText:true, lines:p.lines.filter(function(l){ return !/Ending Balance/.test(l.text); }) }; });
+  var lb=solve(alt(noEnd, 0, '-425.00', '-429.00'));
+  t('h the last running balance alone is refused', !lb.R.ledger && /^Mac OCR alternative reading for the p1 r3 balance not taken: no other check confirms it$/.test(lb.R.note||''), info(lb));
+  // two same-day rows with the same +$10 alternative: two ways to reconcile, none taken
+  var sd=[{ lines:[ L([at('January 01, 2026 through January 31, 2026',300)]), L([at('CHECKING SUMMARY',50)]), L([at('Beginning Balance',50),A('$1,000.00')]),
+    L([at('Deposits and Additions',50),at('3',300),A('310.00')]), L([at('Ending Balance',50),A('$1,310.00')]),
+    L([at('DEPOSITS AND ADDITIONS',50)]), L([at('DATE',50),at('DESCRIPTION',100),A('AMOUNT')]),
+    L([at('01/05',50),at('Deposit',100),A('100.00')]), L([at('01/12',50),at('Mobile Deposit',100),A('100.00')]), L([at('01/12',50),at('Branch Deposit',100),A('100.00')]),
+    L([at('Total Deposits and Additions',50),A('$310.00')]),
+    L([at('DAILY ENDING BALANCE',50)]), L([at('DATE',50),at('AMOUNT',120),at('DATE',250),at('AMOUNT',320)]), L([at('01/05',50),at('1,100.00',120),at('01/12',250),at('1,310.00',320)]) ]}];
+  var amb=solve(addAlt(addAlt(sd, 0, 8, 2, '110.00'), 0, 9, 2, '110.00'));
+  t('i two same-day rows with the same alternative stay breaks', amb.L.status==='breaks' && !amb.R.ledger && amb.R.note==='Mac OCR alternative readings reconcile this statement more than one way (p1 r2 amount, p1 r3 amount); none taken', info(amb));
+  var B=lgBuild({ type:'pdf', ocrPages:addAlt(addAlt(sd, 0, 8, 2, '110.00'), 0, 9, 2, '110.00') });
+  t('j the "none taken" note goes on the reading returned', B.status==='breaks' && /more than one way .*; none taken$/.test(B.note||''), B.status+' '+B.note);
+  // an alternative for the ending balance alone (no daily table, no chain, no direction totals) is refused
+  var nod=chase.map(function(p, i){ return { lines: i===1 ? p.lines.filter(function(l){ return !/DAILY|AMOUNT|1,100|1,250/.test(l.text); }) : p.lines }; });
+  var en=solve(alt(nod, 0, '$1,225.00', '$1,229.00'));
+  t('k the ending balance alone is refused', en.L.status==='breaks' && !en.R.ledger && en.R.note==='Mac OCR alternative reading for the ending balance not taken: no other check confirms it', info(en));
+  // an alternative for a section total is taken when the roll-forward passes
+  var se=solve(alt(chase, 0, '50.00', '56.00', 0));
+  t('l a section total is taken when the roll-forward passes', se.R.ledger && se.R.ledger.status==='verified' && /Checks Paid total \$50\.00 \(first reading \$56\.00/.test(se.R.ledger.note), info(se));
+  // the exact difference with no alternative: breaks, no note, nothing tried
+  var no=solve(bare(alt(chase, 0, '200.00', '206.00')));
+  t('m an exact difference with no alternative stays breaks', no.L.status==='breaks' && !no.R.ledger && no.R.note===null && no.R.tried===0, info(no));
+  // an alternative whose difference matches no break is never tried
+  var miss=solve(addAlt(bare(alt(chase, 0, '200.00', '206.00')), 0, 11, 2, '201.00'));
+  t('n an alternative matching no difference is never tried', !miss.R.ledger && miss.R.tried===0, info(miss));
+  // two independent misreads: the pair is taken (only after no single reading reconciled)
+  var pr=solve(alt(alt(chase, 0, '200.00', '206.00'), 1, '25.00', '27.00', 0));
+  t('o an independent pair is taken', pr.R.ledger && pr.R.ledger.status==='verified' && pr.R.tried===3
+    && pr.R.ledger.note==='Mac OCR alternative reading taken: p1 r2 amount $200.00 (first reading $206.00, from Vision\'s other candidates); p2 r4 amount $25.00 (first reading $27.00, from Vision\'s other candidates)', info(pr));
+  var two=solve(alt(alt(chase, 0, '300.00', '306.00', 0), 0, '50.00', '56.00', 0));
+  t('p a pair of two control figures is refused', two.L.status==='breaks' && !two.R.ledger && two.R.tried===2, info(two));
+  // more candidates than the budget: refused, the count said, nothing tested past the budget
+  var lines=[ L([at('January 01, 2026 through January 31, 2026',300)]), L([at('CHECKING SUMMARY',50)]), L([at('Beginning Balance',50),A('$1,000.00')]),
+    L([at('Deposits and Additions',50),at('30',300),A('3,000.00')]), L([at('Ending Balance',50),A('$4,000.00')]),
+    L([at('DEPOSITS AND ADDITIONS',50)]), L([at('DATE',50),at('DESCRIPTION',100),A('AMOUNT')])];
+  for(var dd=1; dd<=30; dd++) lines.push(L([at('01/'+(dd<10?'0':'')+dd,50),at('Deposit '+dd,100),A(dd===7?'106.00':'100.00')]));
+  lines.push(L([at('Total Deposits and Additions',50),A('$3,000.00')]));
+  var ob=solve([{ hasText:true, ocr:true, lines:lines.map(function(l){ return { text:l.text, y:l.y, items:l.items.map(function(x){
+    return x.s==='100.00' ? { s:x.s, x:x.x, w:x.w, alts:[{ s:'106.00', src:'vision' }] } : x.s==='106.00' ? { s:x.s, x:x.x, w:x.w, alts:[{ s:'100.00', src:'vision' }] } : x; }) }; }) }]);
+  t('q over the budget: refused', !ob.R.ledger && ob.R.tried===0 && /^Mac OCR alternative readings: \d+ match the differences, more than 27 can be tested; none taken$/.test(ob.R.note||''), info(ob));
+  // the line's text holds the misread figure twice: it cannot be rewritten, nothing is taken
+  var tw=solve(alt(chase, 0, '200.00', '206.00', null, '01/12 ACH Credit Stripe Transfer 206.00 (206.00)'));
+  t('r an ambiguous line text is refused', tw.L.status==='breaks' && !tw.R.ledger && tw.R.tried===1, info(tw));
+  // the one candidate reconciles when patched but the pages read again do not: nothing taken
+  var cf=chase.map(function(p, i){ return { hasText:true, lines: i===0 ? p.lines.slice(0,17).concat([L([at('Fees waived this period',50),A('206.00')])]).concat(p.lines.slice(17)) : p.lines }; });
+  cf=bare(alt(cf, 0, '200.00', '206.00', 0));
+  var fails=solve(addAlt(cf, 0, 17, 1, '200.00'));
+  t('s the single candidate fails confirmation: stays breaks, nothing taken', fails.L.status==='breaks' && !fails.R.ledger && fails.R.tried===1 && fails.R.confirmed===0, info(fails));
+  // two reconciling substitutions, one of which would fail confirmation: refused as ambiguous before any re-read
+  var reads=0, both=addAlt(addAlt(cf, 0, 11, 2, '200.00'), 0, 17, 1, '200.00'), LB=rd(both);
+  var RB=lgResolveOpticalBreaks(LB, both, function(p){ reads++; return rd(p); });
+  t('t two reconciling readings, one unconfirmable: ambiguous, no re-read', !RB.ledger && reads===0 && /more than one way \(p1 r2 amount, 2 readings\); none taken$/.test(RB.note||''), JSON.stringify(RB)+' reads '+reads);
+  // anything that throws inside: null, no note, no partial patch
+  t('u an exception inside returns null', lgResolveOpticalBreaks(a.L, alt(chase, 0, '200.00', '206.00'), function(){ throw new Error('boom'); })===null && a.L.rows[1].cents===20600);
+  // end to end through lgBuild: the 'optical alternatives' reading wins
+  var E=lgBuild({ type:'pdf', ocrPages:alt(chase, 0, '200.00', '206.00') });
+  t('v through lgBuild the optical reading wins', E.status==='verified' && /^Mac OCR alternative reading taken: p1 r2 amount \$200\.00/.test(E.note||'') && E.checks.some(function(c){ return c.check==='Mac OCR alternative reading taken'; }), E.status+' '+E.note);
+  // a text PDF that reconciles never reaches it; pages without alternatives cost nothing
+  t('w text pages without alternatives: nothing tried', lgResolveOpticalBreaks(rd(bare(chase)), bare(chase), rd).tried===0);
+  // the text layer's figure is an alternative on the OCR page that misread it (each layer misread one
+  // figure on page 1, so neither reading nor the page splice reconciles); lines placed down the page
+  function placed(pages){ return pages.map(function(p){ return { hasText:true, lines:p.lines.map(function(l, j){ return { text:l.text, y:700-j*12, size:10, items:l.items }; }) }; }); }
+  var tl=lgBuild({ type:'pdf', pages:placed(bare(alt(chase, 0, '100.00', '106.00'))), ocrPages:placed(bare(alt(chase, 0, '200.00', '206.00'))) });
+  t('x a text-layer figure as the alternative', tl.status==='verified' && /p1 r2 amount \$200\.00 \(first reading \$206\.00, from the PDF text layer\)/.test(tl.note||''), tl.status+' '+tl.note);
+})();

@@ -17,12 +17,17 @@ looped. Vision reads a page in ~0.2 s and returns each line's text with its posi
 the extractor can rebuild the page's columns and read it like a text PDF.
 
 API
-  GET    /health          -> {"status":"healthy","engine":"mac-vision","pdf":true}
+  GET    /health          -> {"status":"healthy","engine":"mac-vision","pdf":true[,"dpi":[150,450]]}
+                             "dpi" only when the helper answers "caps" with that range (an older
+                             helper does not, and then ?dpi= is refused)
   POST   /ocr             -> body {"image":"data:image/jpeg;base64,..."} (one page image)
                              reply: the helper's JSON (see mac_ocr.swift)
-  POST   /pdf             -> body: the PDF's bytes. Reply {"id":..., "pages":n}. The server
-                             draws the pages itself (PDFKit), so the browser sends the file once.
+  POST   /pdf             -> body: the PDF's bytes. Reply {"id":..., "pages":n[, "dpi":[150,450]]}.
+                             The server draws the pages itself (PDFKit), so the browser sends the
+                             file once.
   GET    /pdf/<id>/<n>    -> page n (0-based), drawn and recognized; adds pxPerPt / heightPt
+  GET    /pdf/<id>/<n>?dpi=<d>  the same, drawn at d dpi (a whole number from 150 to 450, only
+                             when "dpi" is advertised; anything else is answered 400)
   DELETE /pdf/<id>        -> forget the file (also dropped after 30 minutes)
 """
 import argparse
@@ -58,6 +63,28 @@ _LOCAL_ORIGIN_RE = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)
 # GETs carry no Origin, but its Host header still names attacker.example (security re-review 2026-11-09, finding 1).
 _LOCAL_HOST_RE = re.compile(r"^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$")
 TEMP_PREFIX = "macocr_"
+DPI_RANGE = (150, 450)
+
+
+def page_dpi(query):
+    """None without a query; else exactly one dpi=<3 digits> within DPI_RANGE, or ValueError.
+
+    The value is never URL-decoded: "%09360" or "360%0A" are refused, not cleaned up."""
+    if not query:
+        return None
+    key, sep, val = query.partition("=")
+    if key != "dpi" or not sep or "&" in val or not re.fullmatch(r"[0-9]{3}", val):
+        raise ValueError(query)
+    d = int(val)
+    if not DPI_RANGE[0] <= d <= DPI_RANGE[1]:
+        raise ValueError(query)
+    return d
+
+
+def helper_dpi(worker):
+    """The dpi range to advertise: DPI_RANGE when the helper says it takes it, else None."""
+    caps = worker.caps() if hasattr(worker, "caps") else None
+    return list(DPI_RANGE) if isinstance(caps, dict) and caps.get("dpi") == list(DPI_RANGE) else None
 
 
 def build_helper():
@@ -77,6 +104,7 @@ class Worker:
     def __init__(self):
         self.lock = threading.Lock()
         self.proc = None
+        self._caps = None   # the helper's answer to "caps", asked once
 
     def _start(self):
         self.proc = subprocess.Popen([HELPER], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -84,6 +112,25 @@ class Worker:
 
     def recognize(self, path):
         return self.ask(path)
+
+    def caps(self):
+        """What the helper accepts, asked once (lazily, under the lock). An older helper reads
+        "caps" as an image path and answers an error: that is kept as {}, and is not retried."""
+        with self.lock:
+            if self._caps is None:
+                self._caps = {}
+                try:
+                    if self.proc is None or self.proc.poll() is not None:
+                        self._start()
+                    self.proc.stdin.write("caps\n")
+                    self.proc.stdin.flush()
+                    line = self.proc.stdout.readline()
+                    got = json.loads(line) if line else {}
+                    if isinstance(got, dict) and "error" not in got:
+                        self._caps = got
+                except (BrokenPipeError, ValueError, OSError):
+                    self.proc = None
+            return self._caps
 
     def ask(self, request):
         with self.lock:
@@ -231,26 +278,43 @@ def make_handler(worker, store):
         def do_GET(self):
             if self._refused():
                 return
-            path = self.path.split("?", 1)[0].rstrip("/")
+            route, _, query = self.path.partition("?")
+            path = route.rstrip("/")
             if path == "/exparsed.html":
                 self._page()
                 return
             if path in ("/health", ""):
-                self._json(200, {"status": "healthy", "engine": "mac-vision", "pdf": True})
+                health = {"status": "healthy", "engine": "mac-vision", "pdf": True}
+                dpis = helper_dpi(worker)
+                if dpis:
+                    health["dpi"] = dpis
+                self._json(200, health)
                 return
             m = re.match(r"^/pdf/([0-9a-f]{32})/(\d+)$", path)
             if not m:
                 self._json(404, {"error": {"message": "not found"}})
                 return
+            # only this route reads the query, and only as ?dpi=<150..450>; checked before the worker
+            # is asked anything about the page
+            try:
+                dpi = page_dpi(query)
+            except ValueError:
+                self._json(400, {"error": {"message": "dpi must be a whole number from 150 to 450"}})
+                return
+            if dpi is not None and not helper_dpi(worker):
+                self._json(400, {"error": {"message": "this Mac OCR helper draws pages at one size only; restart the server to update it"}})
+                return
             pdf = store.get(m.group(1))
             if not pdf:
                 self._json(404, {"error": {"message": "that PDF is no longer on the server; send it again"}})
                 return
-            result = worker.ask("pdf\t" + pdf + "\t" + m.group(2))
+            # built from the int, never from the raw query
+            result = worker.ask("pdf\t" + pdf + "\t" + m.group(2) + ("" if dpi is None else "\t%d" % dpi))
             if "error" in result:
                 self._json(500, {"error": {"message": result["error"]}})
                 return
-            print(f"[ocr]  pdf page {int(m.group(2)) + 1} read in {result.get('secs', 0):.2f}s · {len(result.get('lines', []))} lines", flush=True)
+            at = "" if dpi is None else f" @ {dpi} dpi"
+            print(f"[ocr]  pdf page {int(m.group(2)) + 1}{at} read in {result.get('secs', 0):.2f}s · {len(result.get('lines', []))} lines", flush=True)
             self._json(200, result)
 
         def do_DELETE(self):
@@ -281,7 +345,11 @@ def make_handler(worker, store):
                     store.drop(key)
                 self._json(400, {"error": {"message": "PDFKit could not open this PDF"}})
                 return
-            self._json(200, {"id": key, "pages": pages})
+            reply = {"id": key, "pages": pages}
+            dpis = helper_dpi(worker)
+            if dpis:
+                reply["dpi"] = dpis
+            self._json(200, reply)
 
         def do_POST(self):
             if self._refused():
