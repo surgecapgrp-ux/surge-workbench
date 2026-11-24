@@ -517,3 +517,66 @@ test.describe('on a touch screen', () => {
     expect(Math.min(...sizes)).toBeGreaterThanOrEqual(16);
   });
 });
+
+// PR #15 4b: "Ready to apply" shows only for a row Apply would write. Text or failure-mode evidence without a rating,
+// a model answer copied and then set back to "Keep model answer", and blank core-operation text are not ready.
+test('4b: a character read without a rating, or a model answer kept, is not ready to apply', async ({workbench, page}) => {
+  await modelRun(workbench, page);
+  const x = workbench.exparsed, before = await judgments(workbench, page);
+  const ch = characterRow(workbench), applyBtn = x.getByRole('button', {name:'Apply answers'}), state = ch.locator('.uwqstate');
+  const risk = ch.getByRole('combobox', {name:'character risk'}), mode = ch.getByRole('combobox', {name:'failure-mode evidence'});
+  const read = ch.getByRole('textbox', {name:/^Strongest fact/});
+  const notReady = async (row: Locator) => {
+    await expect(row).not.toHaveClass(/\bready\b/);
+    await expect(row.locator('.uwqstate')).not.toHaveText('Ready to apply');
+    await expect(applyBtn).toBeDisabled();
+    await expect(x.locator('#uwProgress')).not.toContainText('ready to apply');
+  };
+
+  // 4b-4. Text only, then failure-mode evidence only: not ready, and the typed draft stays.
+  await read.fill('Debits cleared, one return.');
+  await notReady(ch);
+  await expect(read).toHaveValue('Debits cleared, one return.');
+  await read.fill('');
+  await mode.selectOption({index:1});
+  await notReady(ch);
+  await expect(mode).not.toHaveValue('');
+  await mode.selectOption('');
+
+  // 4b-5. "Use model answer" is ready; setting the rating back to "Keep model answer" writes nothing, so it is not.
+  await ch.getByRole('button', {name:'Use model answer'}).click();
+  await expect(state).toHaveText('Ready to apply');
+  await expect(applyBtn).toBeEnabled();
+  await risk.selectOption('');
+  await expect(risk.locator('option:checked')).toHaveText('Keep model answer');
+  await notReady(ch);
+  await expect(ch.locator('.uwbadge')).toHaveText('MODEL JUDGMENT');
+  await expect(read).toHaveValue(CHARACTER_TEXT);
+
+  // Whitespace in the core-operation answer is not an answer.
+  await mode.selectOption(''); await read.fill('');
+  const core = coreRow(workbench);
+  await core.locator('textarea').fill('   ');
+  await notReady(core);
+  await expect(core.locator('.uwbadge')).toHaveText('MODEL JUDGMENT');
+  expect([...(await judgments(workbench, page)).entries()]).toEqual([...before.entries()]);
+});
+
+// PR #15 4b-7: "Unsure: let the engine decide" is a reviewer answer; it needs no failure mode or read.
+test('4b: "Unsure" on a model character read is ready and applies as the reviewer\'s', async ({workbench, page}) => {
+  await modelRun(workbench, page);
+  const x = workbench.exparsed, ch = characterRow(workbench);
+  const id = await ch.getAttribute('data-question-id');
+  const risk = ch.getByRole('combobox', {name:'character risk'}), mode = ch.getByRole('combobox', {name:'failure-mode evidence'});
+  const read = ch.getByRole('textbox', {name:/^Strongest fact/});
+  await risk.selectOption('unsure');
+  await expect(risk.locator('option:checked')).toHaveText('Unsure: let the engine decide');
+  await expect(ch.locator('.uwqstate')).toHaveText('Ready to apply');
+  await expect(x.getByRole('button', {name:'Apply answers'})).toBeEnabled();
+  expect(await mode.evaluate((s: HTMLSelectElement) => s.required)).toBe(false);
+  expect(await read.evaluate((t: HTMLTextAreaElement) => t.required)).toBe(false);
+  await apply(workbench);
+  expect((await judgments(workbench, page)).get(id!)).toMatchObject({answered_by:'reviewer', tag:'unsure', failure_mode:'', reason:'underwriter'});
+  await expect(characterRow(workbench).locator('.uwbadge')).toHaveText('REVIEWER DECISION');
+  await expect(x.locator('.uwq.rejected')).toHaveCount(0);
+});
