@@ -287,3 +287,26 @@ cloud('cancel during the request', { name:'i.pdf', type:'pdf', size:1000 }, clou
   t('O5 a verified or untestable reading: no pages', lgSharpenTargets({ status:'verified', rows:rows, checks:[] }, 6, []).length===0 && lgSharpenTargets({ status:'untestable', rows:rows, checks:[] }, 6, []).length===0);
   t('O5 an unparsed reading of 4 pages or fewer: every recognized page', JSON.stringify(lgSharpenTargets({ status:'unparsed', rows:[] }, 3, [false, true, false]))==='[0,2]' && lgSharpenTargets({ status:'unparsed', rows:[] }, 5, []).length===0);
 })();
+
+// ---- O6: a text layer whose only problem was a layout the columnar reader's words do not cover (column
+// titles it does not recognise) now reconciles by position: Mac OCR is not offered. A statement whose
+// columns two ways reconcile is still offered it.
+(function(){
+  // (analytics.js redefines R: figures right-aligned here)
+  function rt(x){ return function(s){ return { s:s, x:x-s.length*5, w:s.length*5 }; }; }
+  var DB=rt(420), CR=rt(480), BL=rt(560);
+  function page(rows, sum){ var ls=[L([at('Statement Period April 1, 2026 through April 30, 2026',300)])].concat(sum.map(function(s){ return L([at(s[0],50),BL(s[1])]); }),
+      [L([at('Post',50),at('Narrative',100),DB('Outflows'),CR('Inflows'),BL('Ending Bal')])],
+      rows.map(function(r){ var it=[at(r[0],50),at(r[1],100)]; if(r[2]) it.push(DB(r[2])); if(r[3]) it.push(CR(r[3])); if(r[4]) it.push(BL(r[4])); return L(it); }));
+    return { hasText:true, lines:ls.map(function(l, j){ return { text:l.text, y:740-j*14, size:9, items:l.items }; }) }; }
+  var known=page([['04/02','Mobile Deposit',null,'500.00','1,500.00'], ['04/09','Card Purchase Office Depot','100.00',null,'1,400.00'], ['04/12','#1045','250.00',null,'1,150.00'], ['04/20','Branch Deposit',null,'75.00','1,225.00']],
+    [['Beginning Balance','$1,000.00'], ['Ending Balance','$1,225.00']]);
+  var sym=page([['04/02','Mobile Deposit',null,'100.00'], ['04/03','Branch Deposit',null,'200.00'], ['04/09','Card Purchase','150.00'], ['04/12','ACH Debit','150.00']],
+    [['Beginning Balance','$1,000.00'], ['Deposits and Additions','300.00'], ['Checks and Withdrawals','300.00'], ['Ending Balance','$1,000.00']]);
+  var f={ name:'g.pdf', status:'done', type:'pdf', scanned:0, pages:[known] }, n=fileOcrNeed(f);
+  t('O6 unrecognised column titles reconciled by position: readable, no Try OCR', lgTextUnreconciled(f)===false && n.state==='readable' && n.button===null && n.fallbackOcr===false && lgFileLedger(f).status==='verified',
+    JSON.stringify([n.state, n.button, lgFileLedger(f).status]));
+  var g={ name:'s.pdf', status:'done', type:'pdf', scanned:0, pages:[sym] }, m=fileOcrNeed(g);
+  t('O6 two column readings reconcile: not read, still offered OCR', lgTextUnreconciled(g)===true && m.state==='unreconciled' && m.button==='Try OCR' && lgFileLedger(g).status!=='verified',
+    JSON.stringify([m.state, m.button, lgFileLedger(g).status]));
+})();
