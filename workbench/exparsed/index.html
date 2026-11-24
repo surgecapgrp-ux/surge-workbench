@@ -2745,7 +2745,10 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var a=attempt(seq0), d=attempt(seq0.toReversed()), best=d.ok>a.ok?d:a;
       best.set.forEach(function(p){ p[0].kind=p[1]; p[0].section=p[1]==='credit'?'dep':'wd'; p[0].signSource='balance'; });
     }
-    function lgParseColumnar(pages){
+    // opts (optional, for lgGeometryRead): { trace:[] } receives a record of every line read (its cleaned
+    // items, whether a rule took it and why not, the section it is in, the rows it gave); { period } dates
+    // the rows when the statement prints no period lgFindPeriod or the summary's dated balances give.
+    function lgParseColumnar(pages, opts){
       var acct=null, prevAsOf=null, begAsOf=null, curAsOf=null, begOn=null, endOn=null, carry=null, mainAcct=null, otherAcct=null, pendBal=null, aboveDesc=null, share=null, shareName=null, shareStart=0, droppedShare=null;
       var rows=[], summary={ sections:{} }, daily={}, dailyOrder=[], pageMarks=[], unclaimed=[], sumParentX=null, pendDated=null, hdrAt=null;
       function pageText(pg){ return (pg.lines||[]).map(function(l){ return l.text; }).join('\n'); }
@@ -2772,7 +2775,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         secRowsOnPage=0;
         var lastRow=null, lastRowY=null, rowsOnPage=0; aboveDesc=null;
         (pg.lines||[]).forEach(function(ln0, li){
-          var cl=lgCleanLine(ln0), text=cl.text, items=cl.items, why=null;
+          var cl=lgCleanLine(ln0), text=cl.text, items=cl.items, why=null, n0=rows.length;
           function push(r){ r.page=pi+1; rows.push(r); rowsOnPage++; secRowsOnPage++; lastRow=r; lastRowY=ln0.y; }
           var done=(function(){
             // A balance summary printed as a small table: the labels on the lines above, the figures
@@ -3218,6 +3221,8 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
             }
             return false;
           })();
+          if(opts && opts.trace) opts.trace.push({ pi:pi, li:li, items:items, text:text, y:ln0.y, size:ln0.size, ocr:!!pg.ocr, done:!!done, why:why,
+            sec:sec?sec.key:null, kind:sec?sec.kind:null, colsKnown:!!(cols && (cols.amt||cols.deb||cols.cred)), rows:rows.slice(n0), other:otherAcct, share:share });
           if(!done && lgLooksLikeRow(text)) unclaimed.push({ page:pi+1, text:lgNorm(text).slice(0,160), why:why||'not matched by any row rule' });
         });
         carry=(sec && lastRow)?{ key:sec.key, row:lastRow }:null;
@@ -3225,6 +3230,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       if(!period && prevAsOf && curAsOf){ var ps=lgUSDate(prevAsOf), pe=lgUSDate(curAsOf); if(ps&&pe) period={ start:lgAddDays(ps,1), end:pe }; }
       if(!period && begAsOf && curAsOf){ var bs0=lgUSDate(begAsOf), pe0=lgUSDate(curAsOf); if(bs0&&pe0) period={ start:bs0, end:pe0 }; }
       if(!period && begOn && endOn){ var bs=lgUSDate(begOn), be=lgUSDate(endOn); if(bs&&be) period={ start:bs, end:be }; }
+      if(!period && opts && opts.period) period=opts.period;
       if(!period) period=periodLate;
       var rc=lgDropRecapChecks(rows, summary), note=rc.note; rows=rc.rows;
       if(!period && rows.length && rows.every(function(r){ return r.iso; })){
@@ -3375,6 +3381,368 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
           if(!md){ all=false; break; } n++; if(!seenDC[md+'|'+Math.abs(lgCents(m[5]))]){ all=false; break; } }
         return !(all && n>0);
       });
+    }
+
+    /* ---------- (1b) a statement whose words the columnar reader does not know: read by position ---------- */
+    // Two readers for a statement the columnar reader leaves unreconciled, run only then (lgGeometryRead,
+    // from lgBuild's readPages). Both read the lines lgParseColumnar traced (opts.trace) and invent
+    // nothing: every figure is one printed on the page, and a reading is taken only when the bank's own
+    // figures reconcile it (verified or partial), never when it is untestable.
+    //  - lgSummary2D pairs the account summary's labels with its figures by position: a label beside its
+    //    figure, over it ("Beginning" / "Statement Balance" / "$1,000.00", a tile of four), or with the
+    //    figure on the next line after its date ("on April 1, 2026 $12,608.88").
+    //  - lgInferColumns places a table's figures in columns by their right edges when its column titles are
+    //    not recognised ("Post | Narrative | Outflows | Inflows | Ending Bal") and tries each way the
+    //    columns can be read; it takes one only when it alone reconciles the statement.
+    // Labels the summary prints that are not period totals (averages, available and minimum balances,
+    // year-to-date figures, fees per item, rates, limits). Such a label still claims the figure beside it.
+    var LG_2D_SKIP=/\b(?:AVERAGE|AVG|COLLECTED|AVAILABLE|MINIMUM|LOW(?:EST)?|HIGH(?:EST)?|YTD|YEAR[- ]TO[- ]DATE|PER ITEM|OVERDRAFT|NSF|RETURNED ITEMS?|APY|ANNUAL PERCENTAGE|INTEREST (?:RATE|PAID|EARNED)|RATE|CREDIT LIMIT|LIMIT|PENDING|HOLDS?|DAYS IN|PRIOR YEAR)\b/;
+    var LG_2D_BEG=/^(?:YOUR )?(?:BEGINNING|OPENING|STARTING|PREVIOUS|PRIOR)(?: STATEMENT| LEDGER| ACCOUNT)? BALANCE\b|^BALANCE (?:FORWARD|LAST STATEMENT)\b/;
+    var LG_2D_END=/^(?:YOUR )?(?:ENDING|CLOSING|NEW|CURRENT)(?: STATEMENT| LEDGER| ACCOUNT)? BALANCE\b|^BALANCE THIS STATEMENT\b/;
+    var LG_2D_AGG_C=/^TOTAL (?:CREDITS|DEPOSITS(?: (?:AND|&) (?:OTHER )?CREDITS)?|ADDITIONS)$/;
+    var LG_2D_AGG_D=/^TOTAL (?:DEBITS|WITHDRAWALS(?: (?:AND|&) (?:OTHER )?DEBITS)?|SUBTRACTIONS|CHECKS (?:AND|&) (?:OTHER )?(?:DEBITS|WITHDRAWALS))$/;
+    var LG_2D_SC=/^(?:TOTAL )?(?:MONTHLY |CYCLE )?SERVICE CHARGES?$/;
+    var LG_2D_DATE_S='(\\d{1,2}\\/\\d{1,2}\\/\\d{2,4}|'+LG_MON+' \\d{1,2},? ?\\d{4})';
+    var LG_2D_DATE_RE=new RegExp('(?:\\b(?:AS OF|ON|THRU|THROUGH)\\s+)?'+LG_2D_DATE_S,'i');
+    var LG_2D_DATES_RE=new RegExp(LG_2D_DATE_RE.source,'gi');
+    var LG_2D_DATECELL_RE=new RegExp('^(?:(?:AS OF|ON|THRU|THROUGH)\\s+)?'+LG_2D_DATE_S+'$','i');
+    // A summary label -> { key, label }: 'beg', 'end', 'sc' (service charge), 'agg:credit' / 'agg:debit'
+    // (a total by direction), 'sec:<section key>', 'sink' (a figure that is not a period total), or null
+    // (no key yet: the label may continue on the line below).
+    function lg2DKey(text){
+      var t=lgNorm(String(text||'').replace(LG_2D_DATES_RE,' ').replace(/\(\s*\d+\s*\)/g,' ').replace(/[:=]/g,' '));
+      t=t.replace(/^[\s+\-−–*]+|[\s+\-−–*]+$/g,'');
+      var u=t.toUpperCase().replace(/\s*&\s*/g,' & ').replace(/\s*\([+\-−–]\)$/,'');
+      if(!/[A-Z]{2}/.test(u)) return { key:null, label:t };
+      if(LG_2D_SKIP.test(u)) return { key:'sink', label:t };
+      if(LG_2D_BEG.test(u)) return { key:'beg', label:t };
+      if(LG_2D_END.test(u)) return { key:'end', label:t };
+      if(LG_2D_AGG_C.test(u)) return { key:'agg:credit', label:t };
+      if(LG_2D_AGG_D.test(u)) return { key:'agg:debit', label:t };
+      if(LG_2D_SC.test(u)) return { key:'sc', label:t };
+      var k=lgSummaryKey(t);
+      if(k==='beg' || k==='end') return { key:k, label:t };
+      return { key:k ? 'sec:'+k : null, label:t };
+    }
+    // The account summary on pages 1-2, read by position from lgParseColumnar's trace -> null, or
+    // { beginning, ending, serviceCharge, sections, aggregate, period, paired:[{ field, label, page, how,
+    // value }], lines:{ 'pi/li':1 } }. Each figure goes to one label at most, and only to the label that
+    // is also nearest to it (mutual best); a label with two figures equally near takes neither. A field
+    // read twice with different figures is dropped.
+    function lgSummary2D(trace){
+      if(!Array.isArray(trace)) return null;
+      // the region: before the first row, transaction table, second account or second share
+      function rowish(t){ return lgLooksLikeRow(t.text) && !lgBalanceRow(lgNorm(t.text).replace(/^\S+\s+/,'')); }
+      var reg=[], share0=null;
+      for(var i=0;i<trace.length;i++){ var t=trace[i];
+        if(t.pi>1 || t.other || (t.rows && t.rows.length)) break;
+        if(t.sec==='chk' || /^(credit|debit|mixed|daily|images)$/.test(t.kind||'')) break;
+        if(t.share!=null){ if(share0==null) share0=t.share; else if(t.share!==share0) break; }
+        if(rowish(t) && trace[i+1] && trace[i+1].pi===t.pi && rowish(trace[i+1])) break;
+        reg.push(t);
+      }
+      if(!reg.length) return null;
+      // cells: figures, dates, counts and labels (a line that opens with a date is no label, unless a balance line)
+      var lines=reg.map(function(t, k){
+        var it=(t.items||[]).filter(function(x){ return x.s.trim() && x.s.trim()!=='$'; }), d0=it[0] && lgDateTok(it[0].s);
+        var noLab=d0 && !lgBalanceRow(lgNorm(it.slice(1).filter(function(x){ return !lgIsMoney(x.s); }).map(function(x){ return x.s; }).join(' ')));
+        var cells=[];
+        it.forEach(function(x){ var s=lgNorm(x.s), c={ s:s, x:x.x, r:lgItemRight(x), k:k, t:'other' };
+          if(lgIsMoney(s)) c.t='fig';
+          else if(LG_2D_DATECELL_RE.test(s) || lgDateTok(s)) c.t='date';
+          else if(/^\(?\d{1,5}\)?$/.test(s)) c.t='count';
+          else if(/[A-Za-z]{2}/.test(s) && !noLab) c.t='lab';
+          var p=cells[cells.length-1];
+          // the words of one label printed as runs of their own
+          if(c.t==='lab' && p && p.t==='lab' && c.x-p.r<=Math.max(8, 2*(x.w||0)/Math.max(1, x.s.length))){ p.s=p.s+' '+s; p.r=c.r; return; }
+          cells.push(c); });
+        return { t:t, k:k, pi:t.pi, cells:cells };
+      });
+      function yGapOk(a, b){ var ya=a.t.y, yb=b.t.y; return typeof ya!=='number' || typeof yb!=='number' || ya===yb || Math.abs(ya-yb)<=2.5*(b.t.size||a.t.size||10); }
+      function dateOf(s){ var m=String(s||'').match(LG_2D_DATE_RE), d=m && lgDateTok(m[1]); return d && d.iso ? d.iso : null; }
+      // label boxes: a label and up to two lines under it, while it has no key yet or ends in "&" / "and"
+      var boxes=[], CONN_END=/(?:&|\bAND|\bOF|\bOTHER|[-\/])$/i, CONN_START=/^(?:&|AND|OR|OF)\b|^[a-z]/;
+      function boxText(b){ return b.cells.map(function(c){ return c.s; }).join(' '); }
+      lines.forEach(function(L0){ L0.cells.forEach(function(c){
+        if(c.t!=='lab' || c.box) return;
+        var b={ cells:[c], first:L0.k, last:L0.k, x:c.x, r:c.r, pi:L0.pi, date:null, how:null }; c.box=b; boxes.push(b);
+        var kk=lg2DKey(c.s);
+        for(var n=1; n<3 && kk.key!=='sink'; n++){
+          var nx=lines[b.last+1]; if(!nx || nx.pi!==b.pi || !yGapOk(lines[b.last], nx)) break;
+          var conn=CONN_END.test(boxText(b));
+          if(kk.key!=null && !conn) break;
+          var lc=nx.cells.filter(function(d){ return d.t==='lab' && !d.box && (Math.abs(d.x-b.x)<=6 || Math.abs((d.x+d.r)/2-(b.x+b.r)/2)<=12); });
+          if(lc.length!==1) break;
+          var lk=lg2DKey(lc[0].s);
+          if(!(conn || CONN_START.test(lc[0].s) || (kk.key==null && lk.key==null))) break;
+          lc[0].box=b; b.cells.push(lc[0]); b.last=nx.k; b.x=Math.min(b.x, lc[0].x); b.r=Math.max(b.r, lc[0].r);
+          kk=lg2DKey(boxText(b));
+        }
+        b.text=boxText(b); var K=lg2DKey(b.text); b.key=K.key; b.label=K.label; b.date=dateOf(b.text);
+      }); });
+      var edges=[];
+      function edge(b, f, cost, how, count, date){ edges.push({ b:b, f:f, cost:cost, how:how, count:count, date:date }); }
+      function labBetween(L0, a, z){ return L0.cells.some(function(c){ return c.t==='lab' && c.x>=a-0.5 && c.x<z; }); }
+      boxes.forEach(function(b){
+        // beside it: a figure right of a line of the label, before the next label on that line
+        b.cells.forEach(function(c){ var L0=lines[c.k];
+          L0.cells.forEach(function(f){ if(f.t!=='fig' || f.x<c.r-1 || labBetween(L0, c.r, f.x)) return;
+            var mid=L0.cells.filter(function(d){ return d.x>=c.r-0.5 && d.x<f.x; }), cn=mid.filter(function(d){ return d.t==='count'; }), dt=mid.filter(function(d){ return d.t==='date'; });
+            edge(b, f, (f.x-c.r)/1000, 'row', cn.length===1 ? +cn[0].s.replace(/[()]/g,'') : null, dt.length ? dateOf(dt[0].s) : null); }); });
+        // on the next line after its date, at the label's left edge ("Beginning balance" / "on April 1, 2026 $12,608.88")
+        var nx=lines[b.last+1];
+        if(nx && nx.pi===b.pi){ var dc=nx.cells.filter(function(d){ return d.t==='date' && Math.abs(d.x-b.x)<=6; })[0];
+          if(dc){ if(!b.date) b.date=dateOf(dc.s);
+            nx.cells.forEach(function(f){ if(f.t==='fig' && f.x>=dc.r-1 && !labBetween(nx, dc.r, f.x)) edge(b, f, 0.5, 'next line', null, dateOf(dc.s)); }); } }
+        // under it: a figure one to three lines down in the label's column, no other label between
+        for(var d=1; d<=3; d++){ var L1=lines[b.last+d]; if(!L1 || L1.pi!==b.pi) break;
+          L1.cells.forEach(function(f){ if(f.t!=='fig') return;
+            var cb=(b.x+b.r)/2, cf=(f.x+f.r)/2, ov=Math.min(f.r, b.r)-Math.max(f.x, b.x)>0;
+            var mis=Math.min(Math.abs(f.x-b.x), Math.abs(f.r-b.r), Math.abs(cf-cb));
+            if(!(ov || Math.abs(f.x-b.x)<=6 || Math.abs(f.r-b.r)<=6 || Math.abs(cf-cb)<=Math.max(12, (b.r-b.x)/4))) return;
+            for(var q=b.last+1; q<b.last+d; q++) if(lines[q].cells.some(function(c){ return c.t==='lab' && Math.min(c.r, f.r)-Math.max(c.x, f.x)>0; })) return;
+            edge(b, f, d+mis/100, 'stacked', null, null); }); }
+      });
+      // one edge per (label, figure), the cheapest
+      var ek=new Map(); edges.forEach(function(e){ var m=ek.get(e.b)||new Map(), o=m.get(e.f); if(!o || e.cost<o.cost) m.set(e.f, e); ek.set(e.b, m); });
+      edges=[]; ek.forEach(function(m){ m.forEach(function(e){ edges.push(e); }); });
+      // mutual best, repeated: a label and a figure pair when each is the other's nearest (ties pair neither)
+      var mB=new Map(), mF=new Map(), changed=true, EPS=0.01;
+      while(changed){ changed=false;
+        var bB=new Map(), bF=new Map();
+        function upd(M, key, e){ var v=M.get(key); if(!v) M.set(key, { e:e, c2:Infinity }); else if(e.cost<v.e.cost){ v.c2=v.e.cost; v.e=e; } else if(e.cost<v.c2) v.c2=e.cost; }
+        edges.forEach(function(e){ if(mB.has(e.b) || mF.has(e.f)) return; upd(bB, e.b, e); upd(bF, e.f, e); });
+        bB.forEach(function(v, b){ var e=v.e, w=bF.get(e.f);
+          if(v.c2-e.cost<=EPS || !w || w.e!==e || w.c2-e.cost<=EPS) return;
+          mB.set(b, e); mF.set(e.f, e); changed=true; });
+      }
+      // fields: one figure per field (a scalar, or one label of a section), the same figure when read twice
+      var pairs=[]; mB.forEach(function(e, b){ if(b.key && b.key!=='sink') pairs.push({ key:b.key, b:b, e:e, v:lgCents(e.f.s) }); });
+      var groups={}; pairs.forEach(function(p){ var g=p.key.indexOf('sec:')===0 ? p.key+'|'+p.b.label.toUpperCase() : p.key; (groups[g]=groups[g]||[]).push(p); });
+      var keep=[]; Object.keys(groups).forEach(function(g){ var ps=groups[g]; if(ps.every(function(p){ return p.v===ps[0].v; })) keep.push(ps[0]); });
+      if(!keep.length) return null;
+      keep.sort(function(a, z){ return (a.b.pi-z.b.pi) || (a.b.first-z.b.first) || (a.b.x-z.b.x); });
+      var out={ beginning:null, ending:null, serviceCharge:null, sections:{}, aggregate:null, period:null, paired:[], lines:{} }, begB=null, endB=null;
+      keep.forEach(function(p){ var k=p.key, v=p.v, field;
+        if(k==='beg'){ out.beginning=v; begB=p; field='beginning'; }
+        else if(k==='end'){ out.ending=v; endB=p; field='ending'; }
+        else if(k==='sc'){ out.serviceCharge=Math.abs(v); field='serviceCharge'; }
+        else if(k.indexOf('agg:')===0){ out.aggregate=out.aggregate||{}; out.aggregate[k.slice(4)]={ count:p.e.count==null?null:p.e.count, total:Math.abs(v) }; field='aggregate.'+k.slice(4); }
+        else { lgSetSummarySection(out, k.slice(4), p.b.label, p.e.count, Math.abs(v)); field='sections.'+k.slice(4); }
+        p.field=field; });
+      // a direction's total is kept from its section lines when the summary prints both
+      if(out.aggregate) ['credit','debit'].forEach(function(dir){
+        if(out.aggregate[dir] && Object.keys(out.sections).some(function(k){ return (LG_CREDIT_KEYS.indexOf(k)>=0)===(dir==='credit'); })){ delete out.aggregate[dir]; keep=keep.filter(function(p){ return p.field!=='aggregate.'+dir; }); } });
+      if(out.aggregate && !Object.keys(out.aggregate).length) out.aggregate=null;
+      keep.forEach(function(p){
+        out.paired.push({ field:p.field, label:p.b.label, page:p.b.pi+1, how:p.e.how, value:p.v });
+        p.b.cells.forEach(function(c){ out.lines[lines[c.k].t.pi+'/'+lines[c.k].t.li]=1; });
+        out.lines[lines[p.e.f.k].t.pi+'/'+lines[p.e.f.k].t.li]=1; });
+      // the period from the balances' own dates: "Previous balance as of 03/31" is the day before it
+      var bd=begB && (begB.b.date || begB.e.date), ed=endB && (endB.b.date || endB.e.date);
+      if(bd && ed){ var start=/^(?:YOUR )?(?:PREVIOUS|PRIOR)\b|LAST STATEMENT/i.test(begB.b.label) ? lgAddDays(bd, 1) : bd;
+        if(start<=ed && (new Date(ed)-new Date(start))/864e5<=400) out.period={ start:start, end:ed }; }
+      return out;
+    }
+    // P1 (lgParseColumnar's reading) with the summary figures A read by position that P1 lacks ->
+    // a new reading (not finalized), or null. Any figure A reads that P1 read differently means A
+    // misread the layout: nothing of A is used. A direction P1 has a total for keeps it.
+    function lgMergeSummary2D(P1, A, periodFromA){
+      if(!P1 || !A) return null;
+      var S=P1.summary||{ sections:{} }, sec=S.sections||{}, agg=S.aggregate||{};
+      function differs(a, b){ return a!=null && b!=null && a!==b; }
+      if(differs(S.beginning, A.beginning) || differs(S.ending, A.ending) || differs(S.serviceCharge, A.serviceCharge)) return null;
+      if(Object.keys(A.sections||{}).some(function(k){ return sec[k] && sec[k].total!==A.sections[k].total; })) return null;
+      if(A.aggregate && Object.keys(A.aggregate).some(function(d){ return agg[d] && agg[d].total!==A.aggregate[d].total; })) return null;
+      var N=Object.assign({}, S, { sections:Object.assign({}, sec) }), taken={};
+      if(S.aggregate) N.aggregate=Object.assign({}, S.aggregate);
+      function take(field){ taken[field]=1; }
+      if(N.beginning==null && A.beginning!=null){ N.beginning=A.beginning; take('beginning'); }
+      if(N.ending==null && A.ending!=null){ N.ending=A.ending; take('ending'); }
+      if(N.serviceCharge==null && A.serviceCharge!=null){ N.serviceCharge=A.serviceCharge; take('serviceCharge'); }
+      ['credit','debit'].forEach(function(dir){
+        function isD(k){ return (LG_CREDIT_KEYS.indexOf(k)>=0)===(dir==='credit'); }
+        if(Object.keys(sec).some(isD) || agg[dir]) return;
+        var ks=Object.keys(A.sections||{}).filter(isD);
+        if(ks.length) ks.forEach(function(k){ N.sections[k]=A.sections[k]; take('sections.'+k); });
+        else if(A.aggregate && A.aggregate[dir]){ N.aggregate=N.aggregate||{}; N.aggregate[dir]=A.aggregate[dir]; take('aggregate.'+dir); }
+      });
+      var used=A.paired.filter(function(p){ return taken[p.field]; });
+      if(periodFromA && P1.period) used.push({ field:'period', label:'the balances\' as-of dates', page:1, how:'label', value:null, text:P1.period.start+' to '+P1.period.end });
+      if(!used.length) return null;
+      N.paired=used;
+      return Object.assign({}, P1, { summary:N });
+    }
+    // A table read by the right edges of its figures, for the lines lgParseColumnar could not place:
+    // dated lines outside any section it recognised, and the lines of a combined table whose column
+    // titles it did not recognise. trace: lgParseColumnar's trace; base: the reading those lines came
+    // from (its other rows are kept); skip: lines the summary pairing used. -> { ledger, refused, bases,
+    // tried }: ledger is the one reading (finalized) whose column roles alone reconcile, or null;
+    // refused says why none was taken; bases are readings that break, for Mac OCR's other readings.
+    var LG_ROLE_NAME={ deb:'debits', cred:'credits', bal:'balance', amt:'amounts' };
+    function lgInferColumns(trace, base, skip){
+      var res={ ledger:null, refused:null, bases:[], tried:0 };
+      if(!Array.isArray(trace) || !base) return res;
+      skip=skip||{};
+      function cand(t){ return !skip[t.pi+'/'+t.li] && ((!t.done && t.why==='outside any recognised transaction section') || (t.kind==='mixed' && !t.colsKnown)); }
+      function money(x){ return lgIsMoney(x.s); }
+      var recs=[], bals=[], candLines=[], last=null, lastTi=-2;
+      for(var ti=0; ti<trace.length; ti++){ var t=trace[ti];
+        if(t.other) break;
+        if(!cand(t)){ last=null; continue; }
+        candLines.push(t);
+        var it=(t.items||[]).filter(function(x){ return x.s.trim() && x.s.trim()!=='$'; }), d0=it[0] && lgDateTok(it[0].s) ? it[0] : null;
+        if(!d0){
+          // a wrapped description, or the figures of the dated line above printed on a line of their own
+          var mons=it.filter(money);
+          if(last && last.pi===t.pi && lastTi===ti-1){
+            if(!mons.length && it.length){ last.wraps.push(t); lastTi=ti; continue; }
+            if(mons.length && !last.figs.length && mons.length===it.length){ last.figs=mons; last.lines.push(t); lastTi=ti; continue; }
+          }
+          last=null; continue;
+        }
+        var d1=it[1] && lgDateTok(it[1].s) ? it[1] : null, rest=it.slice(d1?2:1);
+        // (several dates across the line: a grid of check images or daily balances, not a row)
+        if(rest.filter(function(x){ return lgDateTok(x.s); }).length>=2){ last=null; continue; }
+        var figs=rest.filter(money), f0=figs[0], words=rest.filter(function(x){ return !money(x) && (!f0 || x.x<f0.x); });
+        // a row has a description (words, or a check number "#1045") left of its figures; a date and a
+        // figure alone is a daily balance
+        if(!words.length){ last=null; continue; }
+        var br=lgBalanceRow(lgNorm(words.map(function(x){ return x.s; }).join(' ')));
+        // "01/01 Beginning Balance 1,000.00": the opening or closing figure, never a row or a column
+        if(br){ if(figs.length) bals.push({ k:br, cents:lgCents(figs[figs.length-1].s), t:t }); last=null; continue; }
+        last={ t:t, pi:t.pi, li:t.li, d0:d0, d1:d1, rest:rest, figs:figs, words:words, wraps:[], lines:[t] }; recs.push(last); lastTi=ti;
+      }
+      var R=recs.filter(function(r){ return r.figs.length; });
+      if(R.length<2) return res;
+      // the lines as a whole read as a table of transactions: at least half carry words
+      if(R.filter(function(r){ return /[A-Za-z]{3}/.test(r.words.map(function(x){ return x.s; }).join(' ')); }).length*2<R.length) return res;
+      // the figure columns: right edges within a tolerance, each column on enough lines (a figure alone
+      // at its edge is part of a description)
+      var pts=[]; R.forEach(function(r){ r.figs.forEach(function(f){ pts.push({ r:r, f:f, e:lgItemRight(f) }); }); });
+      pts.sort(function(a, z){ return a.e-z.e; });
+      var cws=pts.map(function(p){ return lgCharW(p.f); }).sort(function(a, z){ return a-z; }), tol=Math.max(15, 3*(cws[cws.length>>1]||0));
+      var cl=[], cur=null;
+      pts.forEach(function(p){ if(!cur || p.e-cur.hi>tol){ cur={ pts:[], hi:p.e }; cl.push(cur); } cur.pts.push(p); cur.hi=p.e; });
+      var need=Math.max(2, Math.ceil(0.1*R.length));
+      cl.forEach(function(c){ c.n=new Set(c.pts.map(function(p){ return p.r; })).size; c.center=c.pts[c.pts.length>>1].e; });
+      var cols=cl.filter(function(c){ return c.n>=need; });
+      if(!cols.length) return res;
+      if(cols.length>3){ res.refused='column roles not decided: '+cols.length+' figure columns; none taken'; return res; }
+      if(cols.some(function(c){ return c.pts.length!==c.n; })){ res.refused='column roles not decided: two figures in one column on a line; none taken'; return res; }
+      R.forEach(function(r){ r.has=cols.map(function(){ return null; }); });
+      cols.forEach(function(c, ci){ c.pts.forEach(function(p){ p.r.has[ci]=p.f; }); });
+      var n=cols.length, both=R.some(function(r){ return r.has[0] && r.has[1]; }), roleSets;
+      function signedFig(s){ return lgCents(s)<0 || /CR\s*$/i.test(s) || /^\s*\+/.test(s); }
+      if(n===1){
+        if(!R.every(function(r){ return !r.has[0] || signedFig(r.has[0].s); })){ res.refused='column roles not decided: one figure column printed without signs; none taken'; return res; }
+        roleSets=[['amt']];
+      } else if(n===2) roleSets=both ? [['amt','bal']] : [['deb','cred'], ['cred','deb']];
+      else { if(both){ res.refused='column roles not decided: figures in both of the first two of three columns on one line; none taken'; return res; } roleSets=[['deb','cred','bal'], ['cred','deb','bal']]; }
+      // descriptions: the words and any figure outside the columns, then the lines wrapped under the row
+      // (indented to the description, inside the table, close below)
+      var limit=cols[n===1 || (n===2 && both) ? 0 : 1].center+20;
+      R.forEach(function(r){
+        var inCol=r.has.filter(Boolean), parts=r.rest.filter(function(x){ return inCol.indexOf(x)<0; }).map(function(x){ return x.s; });
+        var descX=r.words[0].x, prevY=r.lines[0].y, ws=[];
+        for(var w=0; w<r.wraps.length; w++){ var wl=r.wraps[w], wi=(wl.items||[]).filter(function(x){ return x.s.trim(); });
+          var near=typeof prevY!=='number' || typeof wl.y!=='number' || prevY-wl.y<=Math.max(28, (wl.size||10)*3);
+          if(!wi.length || wi[0].x<descX-4 || lgItemRight(wi[wi.length-1])>limit || !near) break;
+          ws.push(wl.text); prevY=wl.y; r.lines.push(wl); }
+        r.desc=lgNorm(parts.concat(ws).join(' '));
+      });
+      var S0=Object.assign({}, base.summary||{ sections:{} }, { sections:Object.assign({}, (base.summary||{}).sections||{}) });
+      if(S0.aggregate) S0.aggregate=Object.assign({}, S0.aggregate);
+      bals.forEach(function(b){ if(b.k==='beg' && S0.beginning==null) S0.beginning=b.cents; if(b.k==='end' && S0.ending==null) S0.ending=b.cents; });
+      // pass 1's rows on the lines read here are replaced; the rest are kept, in page and line order
+      var pos=new Map(), replaced=new Set();
+      trace.forEach(function(t){ (t.rows||[]).forEach(function(r, k){ pos.set(r, [t.pi, t.li, k]); }); });
+      candLines.forEach(function(t){ (t.rows||[]).forEach(function(r){ replaced.add(r); }); });
+      var kept=(base.rows||[]).filter(function(r){ return !replaced.has(r); });
+      function key(t){ return (t.pi+1)+'|'+lgNorm(t.text).slice(0,160); }
+      function rowsFor(roles){
+        var out=[];
+        R.forEach(function(r){ var amt=null, bal=null, kind=null, src=null;
+          roles.forEach(function(role, c){ var f=r.has[c]; if(!f) return;
+            if(role==='bal') bal=f; else { amt=f; if(role==='deb'){ kind='debit'; src='position'; } else if(role==='cred'){ kind='credit'; src='position'; } } });
+          if(!amt) return;
+          var c=lgCents(amt.s);
+          // (a figure printed with a minus is a withdrawal wherever it sits)
+          if(kind==='credit' && c<0){ kind='debit'; src='printed'; }
+          if(!kind){ kind=c<0?'debit':'credit'; src=signedFig(amt.s)?'printed':'assumed'; }
+          var md=lgDateTok(r.d0.s);
+          out.push({ r:r, row:{ mmdd:md.mmdd, iso:md.iso, section:kind==='credit'?'dep':'wd', kind:kind, cents:Math.abs(c), desc:r.desc, balance:bal?lgCents(bal.s):null, signSource:src, mixed:true, page:r.pi+1 } });
+        });
+        return out;
+      }
+      var cands=[];
+      roleSets.forEach(function(roles){
+        var made=rowsFor(roles), fresh=new Set(made.map(function(m){ return m.row; }));
+        var all=kept.map(function(r){ return { o:pos.get(r)||[r.page-1, 1e9, 0], r:Object.assign({}, r) }; })
+          .concat(made.map(function(m){ return { o:[m.r.pi, m.r.li, 0], r:m.row }; }));
+        all.sort(function(a, z){ return (a.o[0]-z.o[0]) || (a.o[1]-z.o[1]) || (a.o[2]-z.o[2]); });
+        var S2=Object.assign({}, S0, { sections:Object.assign({}, S0.sections) }), period=base.period||null;
+        var rc=lgDropRecapChecks(all.map(function(a){ return a.r; }), S2), rows=rc.rows;
+        rows.forEach(function(r){ if(fresh.has(r)){ r.date=r.iso||lgIsoFromMMDD(r.mmdd, period); delete r.iso; } });
+        lgSettleSigns(rows, S2.beginning);
+        rows.forEach(function(r){ r.signed=(r.kind==='credit'?1:-1)*r.cents;
+          if(fresh.has(r) && period && r.date && (r.date<period.start || r.date>period.end)){ r.itemDate=r.date; r.date=r.date<period.start?period.start:period.end; r.desc=lgNorm(r.desc+' [item dated '+r.itemDate+']'); } });
+        var usedK={}; made.forEach(function(m){ m.r.lines.forEach(function(t){ usedK[key(t)]=1; }); }); bals.forEach(function(b){ usedK[key(b.t)]=1; });
+        var un=(base.unclaimed||[]).filter(function(u){ return !usedK[u.page+'|'+u.text]; });
+        // a line pass 1 read as a row that no column reading here places stays in sight
+        candLines.forEach(function(t){ if((t.rows||[]).length && !usedK[key(t)] && lgLooksLikeRow(t.text)) un.push({ page:t.pi+1, text:lgNorm(t.text).slice(0,160), why:'not placed in a figure column' }); });
+        un=lgDropCaptionLines(un, rows);
+        var names=roles.map(function(k){ return LG_ROLE_NAME[k]; }).join(' | ');
+        var at=roles.map(function(k, i){ return LG_ROLE_NAME[k]+' x≈'+Math.round(cols[i].center); }).join(', ');
+        var pages=R.map(function(r){ return r.pi+1; }), p0=Math.min.apply(null, pages), p1=Math.max.apply(null, pages);
+        var X={ cls:'statement', layout:'columnar', period:period, account:base.account==null?null:base.account, rows:rows, summary:S2, daily:base.daily||{}, pageMarks:base.pageMarks||[], unclaimed:un };
+        var notes=[base.note, rc.note].filter(function(s, i, a){ return s && a.indexOf(s)===i; });
+        notes.push('column titles not recognised; columns read by position ('+at+'; p'+p0+(p1>p0?'–'+p1:'')+')');
+        X.note=notes.join('; ');
+        lgFinalize(X); res.tried++;
+        cands.push({ X:X, name:names, v:rows.map(function(r){ return r.page+'|'+r.date+'|'+r.signed; }).join(';') });
+      });
+      // taken only when every assignment that reconciles gives the same rows
+      var good=cands.filter(function(c){ return lgReadingRank(c.X)>=2; }), vs=[];
+      good.forEach(function(c){ if(vs.indexOf(c.v)<0) vs.push(c.v); });
+      if(!vs.length){
+        res.bases=cands.filter(function(c){ return c.X.status==='breaks' && c.X.rows.length; }).map(function(c){ return c.X; }).slice(0, 4);
+        res.refused='columns read by position do not reconcile ('+cands.map(function(c){ return c.name; }).join('; ')+'); none taken';
+        return res;
+      }
+      if(vs.length>1){ res.refused='column roles not decided: '+good.length+' assignments reconcile ('+good.map(function(c){ return c.name; }).join('; ')+'); none taken'; return res; }
+      var win=good.reduce(function(a, c){ return lgReadingBetter(c.X, a.X) ? c : a; });
+      if(cands.length>1) win.X.note+='; only this assignment ('+win.name+') reconciles';
+      res.ledger=win.X;
+      return res;
+    }
+    // lgBuild's readPages, when the columnar reading of pages tp does not reconcile: the pages read again
+    // with a trace, the summary paired by position (lgSummary2D) and the table's columns inferred
+    // (lgInferColumns). -> { ledger, bases, refused } (ledger: a reading that reconciles at least partly
+    // and is better than base, or null), or null when anything throws.
+    function lgGeometryRead(tp, base){
+      try{
+        var tr=[], P1=lgParseColumnar(tp, { trace:tr }), A=lgSummary2D(tr), fromA=false;
+        // the period from the summary's dated balances dates the rows
+        if(A && A.period && !P1.period){ tr=[]; P1=lgParseColumnar(tp, { trace:tr, period:A.period }); fromA=true; }
+        var E=A ? lgMergeSummary2D(P1, A, fromA) : null, out={ ledger:null, bases:[], refused:null }, took=[];
+        function better(X){ return X && lgReadingRank(X)>=2 && (!base || lgReadingBetter(X, base)); }
+        if(E){
+          var EF=null;
+          if(E.rows && E.rows.length) EF=lgFinalize(Object.assign({}, E));
+          // no rows: only a period with no activity, its balances equal and nothing left unread
+          else if(E.period && E.summary.beginning!=null && E.summary.beginning===E.summary.ending && !(E.unclaimed||[]).length
+                  && !Object.keys(E.summary.sections||{}).some(function(k){ return E.summary.sections[k].total; })) EF=lgFinalize(Object.assign({}, E, { note:(E.note?E.note+'; ':'')+'no transactions in this period' }));
+          if(EF && EF.status==='verified' && better(EF)){ out.ledger=EF; return out; }
+          if(EF && EF.status==='breaks' && EF.rows.length) out.bases.push(EF);
+          if(better(EF)) took.push(EF);
+        }
+        var B=lgInferColumns(tr, E||P1, A ? A.lines : null);
+        out.refused=B.refused; out.bases=out.bases.concat(B.bases).slice(0, 4);
+        if(better(B.ledger)) took.push(B.ledger);
+        took.forEach(function(X){ if(lgReadingBetter(X, out.ledger)) out.ledger=X; });
+        return out;
+      }catch(e){ return null; }
     }
 
     /* ---------- (2) online activity printout ---------- */
@@ -4097,6 +4465,12 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       if(L.unclaimed && L.unclaimed.length) L.checks.push({ check:'lines with a date and an amount not read as rows', result:'review',
         detail:L.unclaimed.length+' line(s): '+L.unclaimed.slice(0,3).map(function(u){ return 'p'+u.page+' "'+u.text.slice(0,60)+'" ('+u.why+')'; }).join('; ')+(L.unclaimed.length>3?'; …':''), page:L.unclaimed[0].page });
       var conv=(L.rows||[]).filter(function(r){ return r.signSource==='convention'; });
+      // rows placed by column position (lgInferColumns): the table's column titles were not recognised
+      var posn=(L.rows||[]).filter(function(r){ return r.signSource==='position'; });
+      if(posn.length) L.checks.push({ check:'row direction', result:'review', detail:posn.length+' row(s) placed as deposits or withdrawals by column position (column titles not recognised); taken only when no other assignment of the columns reconciles' });
+      // summary figures paired with their labels by position (lgSummary2D)
+      var pd=L.summary && L.summary.paired;
+      if(Array.isArray(pd) && pd.length) L.checks.push({ check:'summary figures paired by position', result:'info', detail:pd.map(function(p){ return p.field+' p'+p.page+' "'+p.label+'"'+(p.value!=null ? ' '+lgFmt(p.value) : '')+(p.text ? ' '+p.text : '')+' ('+p.how+')'; }).join('; ') });
       if(conv.length) L.checks.push({ check:'row direction', result:'review', detail:conv.length+' row(s) printed without a sign, read as '+(conv[0].kind==='credit'?'deposits':'withdrawals')+' because the list marks only its '+(conv[0].kind==='credit'?'withdrawals with "-"':'deposits with "+"') });
       var bad=L.checks.filter(function(c){ return c.result==='break'; }).length;
       var tested=L.checks.filter(function(c){ return c.result==='pass'||c.result==='break'; }).length;
@@ -4422,6 +4796,10 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       // can drop columns and signs) is used only when the text layer is absent or fails.
       // Mac OCR pages carry text positions like a text layer, so they are read the same way, and
       // replace the text layer's reading only when they check out better.
+      // the last reading by position readPages ran (its pages, the readings that break, why none was
+      // taken), and what this file is: never read by position when it is another kind of document
+      var lastGeo=null, geoKind;
+      function geoAllowed(){ if(geoKind===undefined){ geoKind=null; if(f.type==='pdf'){ try{ geoKind=lgDocKind(f); }catch(e){} } } return !(geoKind && geoKind.status==='not-statement' && !geoKind.soft); }
       function readPages(tp){
         var textL=null;
         try{
@@ -4449,6 +4827,13 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
           else { var na=lgNoActivity(tp, textL); if(na) textL=lgFinalize(na); else { textUnread=textL.unclaimed||textUnread; textL=null; } }
         }
         }catch(e){ err=String(e&&e.message||e); textL=null; }
+        // not reconciled: the pages read again by position (lgGeometryRead) -- a summary whose figures
+        // are not on their labels' lines, a table whose column titles are not recognised
+        // (a file that also reads as an online printout gives way only to a statement that reconciles in full)
+        if(!(textL && textL.status==='verified') && Array.isArray(tp) && tp.some(function(p){ return p && p.hasText; }) && geoAllowed()){
+          var G=lgGeometryRead(tp, textL); lastGeo={ pages:tp, bases:G ? G.bases : [], refused:G ? G.refused : null };
+          if(G && G.ledger && (G.ledger.status==='verified' || !(isPrintout || (textL && textL.cls!=='statement')))) textL=G.ledger;
+        }
         return textL;
       }
       // Every reading of the file, in order of trust; lgChooseReading keeps the best (see there).
@@ -4459,6 +4844,9 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var textRead=null, ocrRead=null, hadRows=false;
       // the page splice's reading, and a note from the optical repair for the reading it ran on
       var hybridRead=null, opticNote=null, opticBase=null;
+      // the readings by position of the text layer and of Mac OCR's pages (lastGeo, kept as each was
+      // read), and why none was taken, for a file nothing reads
+      var textGeo=null, ocrGeo=null, geoNote=null;
       function seen(X){ if(X && X.rows && X.rows.length) hadRows=true; return X; }
       // the page sources a fallback reader tries: the text layer, then Mac OCR's pages; the
       // better reading wins (lgReadingBetter) and a verified one ends the search
@@ -4468,6 +4856,19 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         if(!srcs.length && f.pages) srcs.push(f.pages);
         return srcs;
       }
+      // Mac OCR's other readings, tried on the readings by position of the OCR pages that break, when no
+      // other reading that breaks was there to try them on (at most 60 patched readings in all). One is
+      // taken only when every reading confirmed gives the same rows.
+      function geoOptical(withText){
+        var G=ocrGeo; if(!G || !G.bases || !G.bases.length) return null;
+        var pp=f.ocrPages.map(withText), got=[], tried=0, tu=textUnread, e0=err, lg0=lastGeo;
+        for(var i=0; i<G.bases.length && tried+27<=60; i++){ var R=lgResolveOpticalBreaks(G.bases[i], pp, readPages);
+          if(!R) continue; tried+=R.tried; if(R.ledger) got.push(R.ledger); else if(R.note && !geoNote) geoNote=R.note; }
+        textUnread=tu; err=e0; lastGeo=lg0;
+        var vs=[]; got.forEach(function(X){ var v=X.rows.map(function(r){ return r.page+'|'+r.date+'|'+r.signed; }).join(';'); if(vs.indexOf(v)<0) vs.push(v); });
+        if(vs.length>1){ geoNote='Mac OCR alternative readings reconcile the columns read by position more than one way ('+vs.length+' readings); none taken'; return null; }
+        return got[0]||null;
+      }
       function bestOfSources(read){
         var srcs=pageSources(), best=null;
         for(var i=0;i<srcs.length;i++){ var X=read(srcs[i]); if(X && lgReadingBetter(X, best)) best=X; if(best && best.status==='verified') break; }
@@ -4475,10 +4876,10 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       }
       var L=lgChooseReading([
         // the text layer: when it reconciles, it is proven and always wins
-        { name:'text layer', read:function(){ if(f.type!=='pdf') return null; var X=readPages(f.pages);
+        { name:'text layer', read:function(){ if(f.type!=='pdf') return null; lastGeo=null; var X=readPages(f.pages); textGeo=lastGeo;
             if(X && X.status==='verified' && f.ocrMarkdown) X.note='text layer reconciled; OCR output not used for the ledger'; textRead=X; return seen(X); } },
         // Mac OCR pages carry text positions like a text layer, so they are read the same way
-        { name:'OCR pages', read:function(){ ocrRead=f.ocrPages ? readPages(f.ocrPages) : null; return seen(ocrRead); } },
+        { name:'OCR pages', read:function(){ lastGeo=null; ocrRead=f.ocrPages ? readPages(f.ocrPages) : null; ocrGeo=lastGeo && lastGeo.pages===f.ocrPages ? lastGeo : null; return seen(ocrRead); } },
         // neither reconciled: pages spliced from the two readings (lgHybridPages)
         { name:'hybrid pages', read:function(){
             if(f.type!=='pdf' || !Array.isArray(f.pages) || !Array.isArray(f.ocrPages) || f.pages.length!==f.ocrPages.length || f.pages.length<2) return null;
@@ -4494,7 +4895,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
             if(ocrRead && ocrRead.status==='breaks'){ B=ocrRead; pp=f.ocrPages.map(withText); }
             if(tp && hybridRead && hybridRead.status==='breaks' && Array.isArray(hybridRead.hybridPages) && (!B || lgReadingBetter(hybridRead, B))){
               B=hybridRead; pp=tp.map(function(p, i){ return hybridRead.hybridPages.indexOf(i+1)>=0 ? withText(f.ocrPages[i], i) : p; }); }
-            if(!B) return null;
+            if(!B) return seen(geoOptical(withText));
             var tu=textUnread, e0=err, R=lgResolveOpticalBreaks(B, pp, readPages);
             textUnread=tu; err=e0;
             if(!R) return null;
@@ -4539,6 +4940,9 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         if(f.type==='pdf' && !err){ try{ var D=lgDocKind(f); if(D){ U.status=D.status; if(D.kind) U.docKind=D.kind; U.note=(D.status==='not-statement'?'not a bank statement ('+D.kind+'): ':D.status==='needs-ocr'?'needs OCR: ':'statement layout not read: ')+D.why; } }catch(e){} }
         // a picture, or a PDF pdf.js could not open, has no text until OCR reads it
         if(!f.ocrPages && !f.ocrMarkdown && (f.pdfOpenFailed || f.type==='image')){ U.status='needs-ocr'; U.note='needs OCR: '+(f.pdfOpenFailed?'pdf.js cannot open this PDF ('+f.pdfOpenFailed+'); Mac OCR reads it with PDFKit':(f.misnamed||'an image')+', with no text layer'); }
+        // (why a reading by position was not taken)
+        var gn=geoNote || (ocrGeo && ocrGeo.refused) || (textGeo && textGeo.refused);
+        if(gn) U.note=(U.note ? U.note+'; ' : '')+gn;
         return U;
       }
       return L;

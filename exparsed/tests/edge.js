@@ -312,3 +312,163 @@ print((r10.length===2 && r10[0].cents===263887 && r10[0].desc==='1056' && r10[1]
   var tl=lgBuild({ type:'pdf', pages:placed(bare(alt(chase, 0, '100.00', '106.00'))), ocrPages:placed(bare(alt(chase, 0, '200.00', '206.00'))) });
   t('x a text-layer figure as the alternative', tl.status==='verified' && /p1 r2 amount \$200\.00 \(first reading \$206\.00, from the PDF text layer\)/.test(tl.note||''), tl.status+' '+tl.note);
 })();
+// E21: a statement whose words the columnar reader does not know, read by position (lgGeometryRead):
+// the account summary paired with its figures by where they sit (lgSummary2D), and a table whose column
+// titles are not recognised read by its figures' right edges (lgInferColumns). A reading is taken only
+// when the bank's own figures reconcile it, and a column assignment only when no other one does.
+(function(){
+  function t(name, cond, info){ print((cond?'PASS ':'FAIL ')+'E21'+name+(info!=null?'  '+info:'')); }
+  // a page with its lines placed down the page, 14 pt apart
+  function pg(lines, o){ var p={ hasText:true, lines:lines.map(function(l, j){ return { text:l.text, y:740-j*14, size:9, items:l.items }; }) }; for(var k in (o||{})) p[k]=o[k]; return p; }
+  var DB=R(420), CR=R(480), BL=R(560);
+  function brief(X){ return JSON.stringify({ status:X && X.status, rows:X && X.rows && X.rows.length, un:X && (X.unclaimed||[]).length, note:X && X.note }); }
+  function pos(X){ return (X.rows||[]).filter(function(r){ return r.signSource==='position'; }).length; }
+  function check(X, name){ return (X.checks||[]).filter(function(c){ return c.check===name; }); }
+  function vec(X){ return (X.rows||[]).map(function(r){ return r.date+' '+r.signed; }).join(','); }
+  var PERIOD=L([at('Statement Period April 1, 2026 through April 30, 2026',300)]);
+  // a table under the titles "Post | Narrative | Outflows | Inflows | Ending Bal"; flip: the two figure columns swapped
+  function table(rows, flip, hdr){ var o=flip?CR:DB, i=flip?DB:CR, out=[L(hdr||[at('Post',50),at('Narrative',100),o('Outflows'),i('Inflows'),BL('Ending Bal')])];
+    rows.forEach(function(r){ var it=[at(r[0],50),at(r[1],100)]; if(r[2]) it.push(o(r[2])); if(r[3]) it.push(i(r[3])); if(r[4]) it.push(BL(r[4])); out.push(L(it)); }); return out; }
+  var ROWS=[['04/02','Mobile Deposit',null,'500.00','1,500.00'], ['04/03','ACH Credit Stripe',null,'250.00','1,750.00'], ['04/09','Card Purchase Office Depot','100.00',null,'1,650.00'],
+    ['04/12','#1045','250.00',null,'1,400.00'], ['04/15','ACH Debit Utility Co','50.00',null,'1,350.00'], ['04/28','Wire Transfer Out','25.00',null,'1,325.00']];
+  var SUMV=[PERIOD, L([at('Beginning Balance',50),BL('$1,000.00')]), L([at('Ending Balance',50),BL('$1,325.00')])];
+  var FOOT=L([at('Thank you for banking with us.',50)]);
+  var hdrless=[pg(SUMV.concat(table(ROWS), [FOOT]))], flipped=[pg(SUMV.concat(table(ROWS, true), [FOOT]))];
+
+  // e/f: the titles are not recognised; the running balance decides which column is which
+  var p0=lgFinalize(lgParseColumnar(hdrless));
+  t('e0 the columnar reader alone reads no rows', !p0.rows.length && p0.unclaimed.length===6, brief(p0));
+  var E=lgBuild({ type:'pdf', pages:hdrless }), F=lgBuild({ type:'pdf', pages:flipped });
+  t('e unrecognised column titles: verified by position', E.status==='verified' && E.rows.length===6 && !E.unclaimed.length && pos(E)===6, brief(E));
+  t('e1 a row-direction review check says how the rows were placed', check(E, 'row direction').some(function(c){ return c.result==='review' && /by column position/.test(c.detail); }));
+  t('e2 the note names the columns and that no other assignment reconciles', /columns read by position \(debits x≈420, credits x≈480, balance x≈560; p1\); only this assignment \(debits \| credits \| balance\) reconciles/.test(E.note||''), E.note);
+  t('e3 the check row "#1045" (no letters) is kept and reconciled', E.rows.some(function(r){ return r.desc==='#1045' && r.signed===-25000 && r.date==='2026-04-12'; }));
+  t('f the columns swapped: verified with the other assignment, the same rows', F.status==='verified' && vec(F)===vec(E) && /credits \| debits \| balance\) reconciles/.test(F.note||''), brief(F));
+  var cites=E.rows.map(function(r, k){ return 'p'+r.page+' r'+(k+1); }).join(' ');
+  t('e4 rows keep their page; citations p1 r1..r6', cites==='p1 r1 p1 r2 p1 r3 p1 r4 p1 r5 p1 r6', cites);
+
+  // a: a summary printed as tiles, each label over two lines, its figure under it
+  var tiles=[L([at('Opening',50),at('Deposits &',160),at('Checks &',270),at('Closing',380)]),
+    L([at('Statement Balance',50),at('Additions',160),at('Withdrawals',270),at('Statement Balance',380)]),
+    L([at('$1,000.00',50),at('$750.00',160),at('$425.00',270),at('$1,325.00',380)])];
+  var sections=[L([at('DEPOSITS AND ADDITIONS',50)]), L([at('DATE',50),at('DESCRIPTION',100),A('AMOUNT')]), L([at('04/02',50),at('Deposit',100),A('500.00')]), L([at('04/03',50),at('Deposit',100),A('250.00')]),
+    L([at('Total Deposits and Additions',50),A('$750.00')]), L([at('ELECTRONIC WITHDRAWALS',50)]), L([at('DATE',50),at('DESCRIPTION',100),A('AMOUNT')]),
+    L([at('04/09',50),at('ACH Debit Acme',100),A('100.00')]), L([at('04/15',50),at('ACH Debit Utility',100),A('325.00')]), L([at('Total Electronic Withdrawals',50),A('$425.00')])];
+  var tileP=[pg([PERIOD].concat(tiles, sections))];
+  var a0=lgFinalize(lgParseColumnar(tileP)), a=lgBuild({ type:'pdf', pages:tileP }), apd=(a.summary||{}).paired||[];
+  t('a0 the columnar reader alone has rows but no summary', a0.status==='untestable' && a0.rows.length===4 && a0.summary.beginning==null, brief(a0));
+  t('a tile summary paired by position: verified', a.status==='verified' && a.rows.length===4 && a.summary.beginning===100000 && a.summary.ending===132500 && a.summary.sections.dep.total===75000 && a.summary.sections.wd.total===42500, brief(a));
+  t('a1 four figures paired, each with its stacked label', apd.map(function(p){ return p.field+'='+p.value+'/'+p.how; }).join()==='beginning=100000/stacked,sections.dep=75000/stacked,sections.wd=42500/stacked,ending=132500/stacked'
+    && apd[0].label==='Opening Statement Balance' && apd[1].label==='Deposits & Additions', JSON.stringify(apd));
+  t('a2 an info check lists the pairs; no review', check(a, 'summary figures paired by position').some(function(c){ return c.result==='info' && /beginning p1 "Opening Statement Balance" \$1,000\.00 \(stacked\)/.test(c.detail); }) && !a.checks.some(function(c){ return c.result==='review'; }));
+
+  // b: two summary columns side by side, the balances dated: the period comes from their dates
+  var side=[L([at('Previous Balance as of 03/31/2026',50),R(300)('$1,000.00'),at('Deposits & Credits',320),BL('$750.00')]),
+    L([at('Withdrawals & Debits',50),R(300)('$425.00'),at('Ending Balance as of 04/30/2026',320),BL('$1,325.00')])];
+  var sideP=[pg(side.concat(sections))], b=lgBuild({ type:'pdf', pages:sideP }), b0=lgParseColumnar(sideP);
+  t('b0 the columnar reader alone finds no period and no beginning balance', !b0.period && b0.summary.beginning==null && b0.summary.ending==null, JSON.stringify(b0.summary));
+  t('b side-by-side summary: verified; "previous ... as of 03/31" starts the period on 04/01', b.status==='verified' && b.period && b.period.start==='2026-04-01' && b.period.end==='2026-04-30' && b.rows[0].date==='2026-04-02', brief(b)+' '+JSON.stringify(b.period));
+  t('b1 each label takes the figure beside it, not the other column\'s', (b.summary.paired||[]).filter(function(p){ return p.how==='row'; }).map(function(p){ return p.field+'='+p.value; }).sort().join()==='beginning=100000,ending=132500,sections.dep=75000'
+    && b.summary.sections.wd.total===42500, JSON.stringify(b.summary.paired));
+  var tr=[]; lgParseColumnar(sideP, { trace:tr }); var bA=lgSummary2D(tr);
+  t('b2 "Beginning Balance as of 04/01" is the first day; "Previous" the day after', lgSummary2D([{ pi:0, li:0, text:'x', items:[at('Beginning Balance as of 04/01/2026',50),R(300)('$1.00')] }, { pi:0, li:1, text:'y', items:[at('Ending Balance as of 04/30/2026',50),R(300)('$1.00')] }]).period.start==='2026-04-01' && bA.period.start==='2026-04-01');
+
+  // c: labels that are not period totals claim their figures and never reach the summary
+  var tilesC=[L([at('Beginning',50),at('Deposits &',150),at('Checks &',250),at('Ending',350),at('Average Daily',450)]),
+    L([at('Statement Balance',50),at('Additions',150),at('Withdrawals',250),at('Statement Balance',350),at('Balance',450)]),
+    L([at('$1,000.00',50),at('$750.00',150),at('$425.00',250),at('$1,325.00',350),at('$1,200.00',450)]),
+    L([at('Available Balance',50),at('$1,325.00',140),at('Overdraft Fee',220),at('$35.00',300),at('YTD Fees',380),at('$70.00',450)])];
+  var cP=[pg([PERIOD].concat(tilesC, table(ROWS), [FOOT]))], c=lgBuild({ type:'pdf', pages:cP }), cs=c.summary||{};
+  t('c averages, available balance, overdraft and YTD fees are not summary figures', c.status==='verified' && cs.beginning===100000 && cs.ending===132500 && cs.serviceCharge==null && !cs.aggregate
+    && Object.keys(cs.sections).sort().join()==='dep,wd' && cs.sections.dep.total===75000 && cs.sections.wd.total===42500 && !(cs.paired||[]).some(function(p){ return [3500, 7000, 120000].indexOf(p.value)>=0; }), brief(c)+' '+JSON.stringify(cs));
+  t('c1 the summary figures pass 1 read agree; only the two it lacked are added', (cs.paired||[]).map(function(p){ return p.field; }).join()==='sections.dep,sections.wd', JSON.stringify(cs.paired));
+  var trc=[]; lgParseColumnar(cP, { trace:trc }); var cA=lgSummary2D(trc);
+  t('c2 the summary pairing on its own never pairs a figure with an excluded label', cA && cA.serviceCharge==null && cA.paired.length===4 && !cA.paired.some(function(p){ return [3500, 7000, 120000].indexOf(p.value)>=0; }), JSON.stringify(cA && cA.paired));
+
+  // d: a figure read differently by the columnar reader: nothing of the pairing is used
+  t('d a disagreeing figure discards the pairing', lgMergeSummary2D({ summary:{ beginning:100000, sections:{} }, rows:[] }, { beginning:110000, ending:132500, sections:{}, aggregate:null, paired:[{ field:'ending', value:132500 }] })===null
+    && lgMergeSummary2D({ summary:{ beginning:100000, sections:{ dep:{ total:75000 } } }, rows:[] }, { beginning:null, ending:132500, sections:{ dep:{ total:76000 } }, paired:[] })===null);
+  // (the opening balance read by the columnar reader from a box the pairing leaves alone: "Balance 04/01/26" over its figure)
+  var dP=[pg([PERIOD, L([at('Balance 04/01/26',50)]), L([at('$1,000.00',50)])].concat(tiles.map(function(l){ return L(l.items.map(function(x){ return at(x.s==='$1,000.00'?'$1,100.00':x.s, x.x); })); }), sections))];
+  var trd=[], dP1=lgParseColumnar(dP, { trace:trd }), dA=lgSummary2D(trd), d=lgBuild({ type:'pdf', pages:dP });
+  t('d1 the tile\'s $1,100.00 against the $1,000.00 already read: not merged, not verified', dP1.summary.beginning===100000 && dA && dA.beginning===110000 && lgMergeSummary2D(dP1, dA)===null && d.status!=='verified' && !(d.summary||{}).paired, brief(d));
+
+  // g: balances printed only at day end, 13 rows on one day (more than the sign search settles), under a heading
+  var gRows=[]; for(var gi=0; gi<13; gi++) gRows.push(['04/10', gi<7?'Card Purchase '+gi:'Mobile Deposit '+gi, gi<7?'10.00':null, gi<7?null:'20.00', gi===12?'1,050.00':null]);
+  gRows.push(['04/20','ACH Debit Rent','100.00',null,'950.00']);
+  var gP=[pg([PERIOD, L([at('Beginning Balance',50),BL('$1,000.00')]), L([at('Ending Balance',50),BL('$950.00')]), L([at('TRANSACTIONS',50)])].concat(table(gRows)))];
+  var g0=lgFinalize(lgParseColumnar(gP)), g=lgBuild({ type:'pdf', pages:gP });
+  t('g0 under a heading the columnar reader reads the rows but cannot settle their signs', g0.status==='breaks' && g0.rows.length===14 && g0.rows.some(function(r){ return r.signSource==='assumed'; }), brief(g0));
+  t('g balances at day end only: verified by position', g.status==='verified' && g.rows.length===14 && pos(g)===14 && g.rows.filter(function(r){ return r.kind==='credit'; }).length===6, brief(g));
+
+  // h: two figure columns and no balance, settled by the summary's totals by direction
+  var hP=[pg([PERIOD, L([at('Beginning Balance',50),BL('$1,000.00')]), L([at('Deposits and Additions',50),BL('750.00')]), L([at('Checks and Withdrawals',50),BL('375.00')]),
+    L([at('Ending Balance',50),BL('$1,375.00')]), L([at('TRANSACTIONS',50)])].concat(table([['04/02','Mobile Deposit',null,'500.00'], ['04/03','ACH Credit Stripe',null,'250.00'],
+    ['04/09','Card Purchase','100.00'], ['04/12','Check 1046','250.00'], ['04/28','Wire Out','25.00']], false, [at('Post',50),at('Narrative',100),DB('Outflows'),CR('Inflows')])))];
+  var h=lgBuild({ type:'pdf', pages:hP });
+  t('h two columns, no balance: the totals by direction decide; the assumed reading is replaced', h.status==='verified' && h.rows.length===5 && pos(h)===5 && !h.rows.some(function(r){ return r.signSource==='assumed'; }), brief(h));
+
+  // i: symmetric: deposits and withdrawals both total $300.00, beginning = ending; either assignment reconciles
+  var iRows=[['04/02','Mobile Deposit',null,'100.00'], ['04/03','Branch Deposit',null,'200.00'], ['04/09','Card Purchase','150.00'], ['04/12','ACH Debit','150.00']];
+  var iHdr=[at('Post',50),at('Narrative',100),DB('Outflows'),CR('Inflows')];
+  var iSum=[PERIOD, L([at('Beginning Balance',50),BL('$1,000.00')]), L([at('Deposits and Additions',50),BL('300.00')]), L([at('Checks and Withdrawals',50),BL('300.00')]), L([at('Ending Balance',50),BL('$1,000.00')])];
+  var iP=[pg(iSum.concat(table(iRows, false, iHdr)))], iG=lgGeometryRead(iP, null), I=lgBuild({ type:'pdf', pages:iP });
+  t('i net-zero symmetry: refused, both assignments named', iG && !iG.ledger && iG.refused==='column roles not decided: 2 assignments reconcile (debits | credits; credits | debits); none taken', JSON.stringify(iG && iG.refused));
+  t('i1 nothing is read by position; the note says why', I.status!=='verified' && !pos(I) && /column roles not decided: 2 assignments reconcile/.test(I.note||''), brief(I));
+  // j: two columns and nothing printed to test them against
+  var jG=lgGeometryRead([pg([PERIOD].concat(table(iRows, false, iHdr)))], null);
+  t('j two columns with no control figures: refused', jG && !jG.ledger && /none taken$/.test(jG.refused||''), JSON.stringify(jG && jG.refused));
+  // k: a funding contract's payment schedule chains like a running balance; it is not a statement
+  var kP=[pg([L([at('MERCHANT CASH ADVANCE AGREEMENT',50)]), L([at('Purchase and sale of future receivables between the parties named below.',50)]), L([at('Payment schedule',50)])]
+    .concat([['04/01','10,000.00'], ['04/02','9,500.00'], ['04/03','9,000.00'], ['04/06','8,500.00'], ['04/07','8,000.00']].map(function(r){ return L([at(r[0],50),at('Daily Payment',100),DB('500.00'),BL(r[1])]); })))];
+  var kG=lgGeometryRead(kP, null), K=lgBuild({ type:'pdf', pages:kP });
+  t('k a payment schedule would chain, but a contract is never read by position', kG && kG.ledger && kG.ledger.status==='verified' && K.status==='not-statement' && !(K.rows||[]).length, (kG && kG.ledger && kG.ledger.status)+' '+brief(K));
+
+  // l: Mac OCR pages with the unrecognised titles and one misread figure that Vision also read correctly
+  function ocrOf(pages, from, to){ return pages.map(function(p){ return { hasText:true, ocr:true, lines:p.lines.map(function(l){
+    if(!l.items.some(function(x){ return x.s===from; })) return l;
+    var it=l.items.map(function(x){ return x.s===from ? { s:to, x:x.x, w:x.w, alts:[{ s:from, src:'vision' }] } : x; });
+    return { text:it.map(function(x){ return x.s; }).join(' '), y:l.y, size:l.size, items:it }; }) }; }); }
+  var lo=ocrOf(hdrless, '100.00', '180.00'), reads=0, lP=lgBuild({ type:'pdf', ocrPages:lo });
+  t('l the OCR reading by position breaks; Vision\'s other reading confirmed by reading again', lP.status==='verified' && lP.rows.length===6 && pos(lP)===6
+    && /Mac OCR alternative reading taken: p1 r3 amount \$100\.00 \(first reading \$180\.00, from Vision's other candidates\)/.test(lP.note||''), brief(lP));
+  var lsym=lgBuild({ type:'pdf', ocrPages:ocrOf(iP, '150.00', '156.00') });
+  t('l1 the symmetric statement misread: no reading taken', lsym.status!=='verified' && !pos(lsym), brief(lsym));
+
+  // m: a verified text layer is read once; nothing by position
+  var calls=0, orig=lgParseColumnar;
+  lgParseColumnar=function(p, o){ calls++; return orig(p, o); };
+  try{ var mv=lgBuild({ type:'pdf', pages:chase.map(function(p){ return { hasText:true, lines:p.lines }; }) }); var mc=calls; calls=0; lgBuild({ type:'pdf', pages:hdrless }); var mh=calls; }
+  finally{ lgParseColumnar=orig; }
+  t('m a verified reading costs one columnar read; an unrecognised one three at most', mv.status==='verified' && mc===1 && mh>=2 && mh<=3, mc+' '+mh);
+  // n: with a trace, or a period it does not need, the columnar reader reads the same
+  var same=[chase, m1, hdrless, tileP, sideP, cP, gP, hP, iP].every(function(p){ return JSON.stringify(lgParseColumnar(p))===JSON.stringify(lgParseColumnar(p, { trace:[] })); })
+    && JSON.stringify(lgParseColumnar(chase))===JSON.stringify(lgParseColumnar(chase, { period:{ start:'2026-03-01', end:'2026-03-31' } }));
+  t('n the trace changes nothing the columnar reader returns', same);
+
+  // o: rows read by position sit with the rows of the sections the columnar reader knows, in page order
+  var oP=[pg([PERIOD, L([at('Beginning Balance',50),BL('$1,000.00')]), L([at('Deposits and Additions',50),BL('500.00')]), L([at('Checks and Withdrawals',50),BL('150.00')]), L([at('Ending Balance',50),BL('$1,350.00')]),
+      L([at('Post',50),at('Narrative',100),DB('Value'),BL('Running')]), L([at('04/05',50),at('Card Purchase Staples',100),DB('100.00'),BL('900.00')]), L([at('04/08',50),at('ACH Debit Gas Co',100),DB('50.00'),BL('850.00')])]),
+    pg([L([at('DEPOSITS AND ADDITIONS',50)]), L([at('DATE',50),at('DESCRIPTION',100),A('AMOUNT')]), L([at('04/20',50),at('Mobile Deposit',100),A('300.00')]), L([at('04/25',50),at('Branch Deposit',100),A('200.00')]),
+      L([at('Total Deposits and Additions',50),A('$500.00')])])];
+  var O=lgBuild({ type:'pdf', pages:oP });
+  t('o kept section rows and rows read by position in page and line order', O.status==='verified' && O.rows.map(function(r){ return r.page+':'+r.date+':'+r.signed; }).join()==='1:2026-04-05:-10000,1:2026-04-08:-5000,2:2026-04-20:30000,2:2026-04-25:20000'
+    && O.rows[0].signSource==='balance', brief(O));
+
+  // A4: the balance lines in their own column are the opening and closing figures, not a second column
+  var a4P=[pg([PERIOD, L([at('Post',50),at('Narrative',100),CR('Value')]), L([at('04/01',50),at('Beginning Balance',100),BL('1,000.00')]),
+    L([at('04/02',50),at('Mobile Deposit',100),CR('+500.00')]), L([at('04/09',50),at('Card Purchase',100),CR('-100.00')]), L([at('04/15',50),at('ACH Debit',100),CR('-50.00')]),
+    L([at('04/20',50),at('Branch Deposit',100),CR('+250.00')]), L([at('04/30',50),at('Ending Balance',100),BL('1,600.00')])])];
+  var a4=lgBuild({ type:'pdf', pages:a4P });
+  t('A4 one signed column with balance lines beside it: one column, the balances opening and closing', a4.status==='verified' && a4.rows.length===4 && !pos(a4) && a4.rows.every(function(r){ return r.signSource==='printed'; })
+    && a4.summary.beginning===100000 && a4.summary.ending===160000, brief(a4));
+
+  // p: 400 rows over 10 pages, by position
+  var big=[], bal=100000;
+  for(var pi=0; pi<10; pi++){ var ls=pi ? [] : [PERIOD, L([at('Beginning Balance',50),BL('$1,000.00')])];
+    var rr=[]; for(var ri=0; ri<40; ri++){ var cr=(pi*40+ri)%3===0, amt=(ri%9+1)*1000; bal+=cr?amt:-amt;
+      rr.push(['04/'+(10+Math.floor(ri/4)), (cr?'Mobile Deposit ':'Card Purchase ')+(pi*40+ri), cr?null:lgFmt(amt).slice(1), cr?lgFmt(amt).slice(1):null, lgFmt(bal).replace('$','')]); }
+    ls=ls.concat(table(rr)); if(pi===9) ls.push(L([at('Ending Balance',50),BL(lgFmt(bal))])); big.push(pg(ls)); }
+  var t0=Date.now(), BIG=lgBuild({ type:'pdf', pages:big }), ms=Date.now()-t0;
+  t('p 400 rows on 10 pages by position: verified', BIG.status==='verified' && BIG.rows.length===400, ms+' ms '+brief(BIG).slice(0, 80));
+})();
