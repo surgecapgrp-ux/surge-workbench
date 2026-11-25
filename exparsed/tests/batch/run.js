@@ -147,21 +147,28 @@ const walk = (d, skip = []) =>
     );
 
 // Serves the hooked page at http://127.0.0.1:<port>/exparsed.html (ephemeral port, loopback only).
+// Every response says Connection: close, and close() also drops any socket still open, so an idle
+// keep-alive socket left by Chromium never holds server.close() (and the process) open after a run.
 function servePage(file) {
   const http = require("http");
   const server = http.createServer((req, res) => {
     if (req.method === "GET" && new URL(req.url, "http://127.0.0.1").pathname === "/exparsed.html") {
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", Connection: "close" });
       res.end(fs.readFileSync(file));
     } else {
-      res.writeHead(404);
+      res.writeHead(404, { Connection: "close" });
       res.end();
     }
   });
+  const close = () =>
+    new Promise((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections?.();
+    });
   return new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () =>
-      resolve({ server, url: "http://127.0.0.1:" + server.address().port + "/exparsed.html" }),
+      resolve({ server, close, url: "http://127.0.0.1:" + server.address().port + "/exparsed.html" }),
     );
   });
 }
@@ -282,7 +289,7 @@ async function run(dir, outFile, opts) {
     );
   } finally {
     if (browser) await browser.close().catch(() => {});
-    if (served) await new Promise((r) => served.server.close(() => r()));
+    if (served) await served.close();
     fs.rmSync(page, { force: true });
   }
 }
@@ -394,7 +401,7 @@ const fail = (e) => {
   console.error(e);
   process.exit(1);
 };
-if (require.main !== module) module.exports = { compare, summarize };
+if (require.main !== module) module.exports = { compare, summarize, servePage };
 else if (a[0] === "compare") process.exit(compare(a[1], a[2]));
 else if (a[0] === "counts" && a[1])
   counts(a[1], { ocr: false, workers: +(opt("--workers") || 4) }).then((c) => process.exit(c), fail);
