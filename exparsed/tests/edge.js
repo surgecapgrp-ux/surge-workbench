@@ -472,3 +472,95 @@ print((r10.length===2 && r10[0].cents===263887 && r10[0].desc==='1056' && r10[1]
   var t0=Date.now(), BIG=lgBuild({ type:'pdf', pages:big }), ms=Date.now()-t0;
   t('p 400 rows on 10 pages by position: verified', BIG.status==='verified' && BIG.rows.length===400, ms+' ms '+brief(BIG).slice(0, 80));
 })();
+// E22: two structural fixes in the columnar reader. (1) A combined table whose Amount title ends 41-60pt
+// off its figures: the rightmost figure within 60pt of Amount, nearer it than Balance and with no words
+// after it, is the amount (lgPickMixed), as single-direction sections already allow; Debit and Credit
+// columns stay at 40pt. (2) A checks list that repeats activity debits under the dates the checks were
+// written is left out when the bank's own figures reconcile the activity without it
+// (lgDropRecapChecksByBalance), in both the columnar reader and the reading by position.
+(function(){
+  function t(name, cond, info){ print((cond?'PASS ':'FAIL ')+'E22'+name+(info!=null?'  '+info:'')); }
+  var AM=R(446), BL=R(559);
+  function brief(X){ return JSON.stringify({ status:X && X.status, rows:X && X.rows && X.rows.length, un:X && (X.unclaimed||[]).map(function(u){ return u.text+' -- '+u.why; }), note:X && X.note }); }
+  function rowsOf(X){ return JSON.stringify((X.rows||[]).map(function(r){ return [r.date, r.signed, r.signSource, r.section, r.desc]; })); }
+  var PERIOD=L([at('Statement Period 04/01/2026 to 04/30/2026',300)]);
+  // an "Account Activity" table titled Date | Description | Amount | Balance; sum: the summary lines (Beginning, Ending, ...)
+  function stmt(rows, sum, hdr){ return [{ lines:[PERIOD].concat(sum.map(function(s){ return L(s); }), [L([at('Account Activity',50)]), L(hdr||[at('Date',50),at('Description',110),AM('Amount'),BL('Balance')])], rows) }]; }
+  function BE(b, e){ return [[at('Beginning Balance',50),BL(b)]].concat(e ? [[at('Ending Balance',50),BL(e)]] : []); }
+  function row(d, desc, amt, bal){ var it=[at(d,50),at(desc,110)]; if(amt) it.push(amt); if(bal) it.push(BL(bal)); return L(it); }
+  var DEP=row('04/02','Mobile Deposit',AM('500.00'),'1,500.00');
+  function rd(p){ return fin(lgParseColumnar(p)); }
+  function sel(X, c){ return (X.rows||[]).filter(function(r){ return r.cents===c; }); }
+
+  // a: a withdrawal printed 44pt and 55pt left of the Amount title (Balance 157pt away): placed and reconciled
+  var a=rd(stmt([DEP, row('04/09','Card Purchase',R(402)('-50.00'),'1,450.00')], BE('$1,000.00','$1,450.00')));
+  t('a a figure 44pt off the Amount title is the amount', a.status==='verified' && a.rows.length===2 && !a.unclaimed.length && sel(a, 5000)[0].signed===-5000 && sel(a, 5000)[0].desc==='Card Purchase', brief(a)+' '+rowsOf(a));
+  var a1=rd(stmt([DEP, row('04/09','Card Purchase',R(391)('-50.00'),'1,450.00')], BE('$1,000.00','$1,450.00')));
+  t('a1 55pt off: the same', a1.status==='verified' && a1.rows.length===2 && !a1.unclaimed.length, brief(a1));
+  // (unsigned: the running balance says which way it went, not where it sits)
+  var a2=rd(stmt([DEP, row('04/09','Card Purchase',R(400)('50.00'),'1,450.00')], BE('$1,000.00','$1,450.00')));
+  t('a2 an unsigned figure taken this way is settled by the running balance', a2.status==='verified' && sel(a2, 5000)[0].signed===-5000 && sel(a2, 5000)[0].signSource==='balance', brief(a2)+' '+rowsOf(a2));
+  // (a "$" printed apart before the balance figure is not words after the amount)
+  var a3=rd(stmt([L([at('04/09',50),at('Card Purchase',110),R(402)('-50.00'),at('$',512),BL('950.00')])], BE('$1,000.00','$950.00')));
+  t('a3 a "$" set apart in the Balance column does not stop it', a3.status==='verified' && a3.rows.length===1 && a3.rows[0].signed===-5000 && !a3.unclaimed.length, brief(a3)+' '+rowsOf(a3));
+
+  // b: guards. A figure inside a description on a line whose balance did not move is a $0.00 item's text
+  var b=rd(stmt([DEP, L([at('04/05',50),at('AUTO DEBIT REF',110),R(400)('36.00'),at('PAID',405),BL('1,500.00')])], BE('$1,000.00','$1,500.00')));
+  t('b a description figure with words after it: a $0.00 item', b.status==='verified' && b.rows.length===2 && sel(b, 0).length===1 && sel(b, 0)[0].signSource==='balance' && /36\.00 PAID/.test(sel(b, 0)[0].desc), brief(b)+' '+rowsOf(b));
+  var b1=rd(stmt([DEP, L([at('04/05',50),at('AUTO DEBIT REF',110),R(400)('36.00'),BL('1,500.00')])], BE('$1,000.00','$1,500.00')));
+  t('b1 no words after it, the balance unchanged: still a $0.00 item', b1.status==='verified' && b1.rows.length===2 && sel(b1, 0).length===1 && sel(b1, 0)[0].desc==='AUTO DEBIT REF 36.00', brief(b1)+' '+rowsOf(b1));
+  // (on the platform that titles its Balance column "Balance-", the balance token stays out of the description)
+  var bd=rd(stmt([row('04/02','Card Purchase',AM('50.00-'),'950.00-'), L([at('04/05',50),at('AUTO DEBIT REF',110),R(400)('36.00'),BL('950.00-')])], BE('$1,000.00-','$950.00-'),
+    [at('Date',50),at('Description',110),AM('Amount'),BL('Balance-')]));
+  t('b1d the same under a "Balance-" title: the balance figure is not in the description', bd.status==='verified' && sel(bd, 0).length===1 && sel(bd, 0)[0].desc==='AUTO DEBIT REF 36.00' && sel(bd, 0)[0].balance===95000, brief(bd)+' '+rowsOf(bd));
+  var b2=rd(stmt([DEP, row('04/09','Card Purchase',R(381)('-50.00'),'1,450.00')], BE('$1,000.00','$1,450.00')));
+  t('b2 65pt off: not taken', b2.status!=='verified' && b2.rows.length===1 && b2.unclaimed.some(function(u){ return u.why==='only a balance figure on this line'; }), brief(b2));
+  // (Debit and Credit columns: the column is the direction, so 40pt still)
+  var b3=rd(stmt([row('04/02','Mobile Deposit',R(480)('500.00'),'1,500.00'), row('04/09','Card Purchase',R(375)('50.00'),'1,450.00')], BE('$1,000.00','$1,450.00'),
+    [at('Date',50),at('Description',110),R(420)('Debits'),R(480)('Credits'),BL('Balance')]));
+  t('b3 a figure 45pt off a Debits title is not placed', b3.status!=='verified' && b3.rows.length===1 && b3.unclaimed.some(function(u){ return /Card Purchase/.test(u.text); }), brief(b3));
+  // c: a "Checks Cleared" list after the activity, each check under the date it was written (1-20 days
+  // before it posted): every entry is an activity debit by amount and the activity reconciles without it
+  function CL(list){ return [L([at('Checks Cleared',50)])].concat(list.map(function(c){ return L([at(c[0],80),at(c[1],140),R(260)(c[2])]); })); }
+  var ACT=[DEP, row('04/10','CHECK 1001',AM('-300.00'),'1,200.00'), row('04/15','CHECK 1002',AM('-100.00'),'1,100.00')];
+  var LIST=[['1001','03/28/2026','$300.00'], ['1002','04/05/2026','$100.00']];
+  var RE=/^2 check-list entries repeat debits of the account activity by amount \(\$400\.00, dates differ\) and the activity reconciles without them; not counted twice$/;
+  var c=rd(stmt(ACT.concat(CL(LIST)), BE('$1,000.00','$1,100.00')));
+  t('c a list dated when the checks were written: not counted again, verified', c.status==='verified' && c.rows.length===3 && !c.rows.some(function(r){ return r.section==='chk' && !r.mixed; }) && RE.test(c.note||''), brief(c));
+  var c1=rd(stmt(ACT.concat(CL(LIST)), [[at('Beginning Balance',50),BL('$1,000.00')], [at('2',100),at('Debit(s) This Period',140),BL('$400.00')]]));
+  t('c1 no ending balance: the summary\'s debit count and total decide', c1.status==='verified' && c1.rows.length===3 && RE.test(c1.note||''), brief(c1));
+  t('c2 a list with the activity\'s own dates keeps the existing rule and note', /items already in the account activity; not counted twice/.test(FN.note||'') && !/dates differ/.test(FN.note||''), FN.note);
+
+  // d: lists that stay
+  var d1=rd(stmt(ACT.concat(CL([['1001','03/28/2026','$300.00'], ['1002','04/05/2026','$100.00'], ['1003','04/06/2026','$100.00']])), BE('$1,000.00','$1,100.00')));
+  t('d1 two $100.00 entries against one $100.00 debit: kept', d1.status==='breaks' && d1.rows.length===6 && !/dates differ/.test(d1.note||''), brief(d1));
+  var d2=rd(stmt([DEP, row('04/10','ACH Debit Acme',AM('-300.00'),'1,200.00'), row('04/15','ACH Debit Gas',AM('-100.00'),'1,100.00')].concat(CL(LIST)), BE('$1,000.00','$700.00')));
+  t('d2 checks the ending balance counts: kept', d2.status==='verified' && d2.rows.length===5 && !/dates differ/.test(d2.note||''), brief(d2));
+  var d3=rd(stmt([DEP, row('04/10','CHECK 1001',AM('-300.00'),'1,250.00'), row('04/15','CHECK 1002',AM('-100.00'),'1,100.00')].concat(CL(LIST)), BE('$1,000.00','$1,100.00')));
+  t('d3 the activity\'s running balance breaks: kept', d3.status==='breaks' && d3.rows.length===5 && !/dates differ/.test(d3.note||''), brief(d3));
+  var d4=rd(stmt(ACT.slice(0, 2).concat([L([at('04/12',50),at('SERVICE NOTICE',110),BL('1,200.00')])], ACT.slice(2), CL(LIST.concat([['1003','04/06/2026','$0.00']]))), BE('$1,000.00','$1,100.00')));
+  t('d4 a $0.00 entry: kept', d4.rows.filter(function(r){ return r.section==='chk' && !r.mixed; }).length===3 && sel(d4, 0).length===2 && !/dates differ/.test(d4.note||''), brief(d4)+' '+rowsOf(d4));
+  // (thirteen unsigned figures before one balance: more than the sign search settles, so read as credits)
+  var many=[]; for(var mi=0; mi<13; mi++) many.push(row('04/03','Mobile Deposit '+mi,AM('20.00'),mi===12?'1,260.00':null));
+  var d5=rd(stmt(many.concat([row('04/10','CHECK 1001',AM('-300.00'),'960.00')], CL([['1001','03/28/2026','$300.00']])), BE('$1,000.00','$960.00')));
+  t('d5 an activity row whose direction is not settled: kept', d5.rows.some(function(r){ return r.signSource==='assumed'; }) && d5.rows.some(function(r){ return r.section==='chk' && !r.mixed; }) && !/dates differ/.test(d5.note||''), brief(d5));
+  // (activity rows "CHECK nnnn" that lgDropRecapChecks files under the summary's Checks line are not a list)
+  var d6=rd(stmt(ACT, [[at('Beginning Balance',50),BL('$1,000.00')], [at('Checks Paid',50),at('2',300),BL('400.00')], [at('Ending Balance',50),BL('$1,100.00')]]));
+  t('d6 activity rows filed under Checks are not a list', d6.status==='verified' && d6.rows.length===3 && d6.rows.filter(function(r){ return r.section==='chk' && r.mixed; }).length===2 && !/dates differ/.test(d6.note||''), brief(d6)+' '+rowsOf(d6));
+
+  // e: both fixes on one statement
+  var e=rd(stmt([DEP, row('04/09','Card Purchase',R(401)('-50.00'),'1,450.00'), row('04/10','CHECK 1001',AM('-300.00'),'1,150.00')].concat(CL([['1001','04/03/2026','$300.00']])), BE('$1,000.00','$1,150.00')));
+  t('e a figure off its title and a list under other dates: verified', e.status==='verified' && e.rows.length===3 && sel(e, 5000)[0].signed===-5000
+    && /^1 check-list entry repeats a debit of the account activity by amount \(\$300\.00, dates differ\) and the activity reconciles without it; not counted twice$/.test(e.note||''), brief(e));
+
+  // f: the reading by position (lgInferColumns) does the same: column titles it does not know and a list after them
+  function pg(lines){ return { hasText:true, lines:lines.map(function(l, j){ return { text:l.text, y:740-j*14, size:9, items:l.items }; }) }; }
+  var DB=R(420), CR=R(480), EB=R(560);
+  var fR=[['04/02','Mobile Deposit',null,'500.00','1,500.00'], ['04/03','ACH Credit Stripe',null,'250.00','1,750.00'], ['04/09','Card Purchase Office Depot','100.00',null,'1,650.00'],
+    ['04/12','#1045','250.00',null,'1,400.00'], ['04/15','ACH Debit Utility Co','50.00',null,'1,350.00'], ['04/28','Wire Transfer Out','25.00',null,'1,325.00']];
+  var fL=[PERIOD, L([at('Beginning Balance',50),EB('$1,000.00')]), L([at('Ending Balance',50),EB('$1,325.00')]), L([at('Post',50),at('Narrative',100),DB('Outflows'),CR('Inflows'),EB('Ending Bal')])]
+    .concat(fR.map(function(r){ var it=[at(r[0],50),at(r[1],100)]; if(r[2]) it.push(DB(r[2])); if(r[3]) it.push(CR(r[3])); it.push(EB(r[4])); return L(it); }), CL([['1045','04/05/2026','$250.00']]));
+  var f=lgBuild({ type:'pdf', pages:[pg(fL)] });
+  t('f read by position with a list under other dates: verified, both notes', f.status==='verified' && f.rows.length===6 && f.rows.every(function(r){ return r.signSource==='position'; })
+    && /columns read by position/.test(f.note||'') && /1 check-list entry repeats a debit of the account activity by amount \(\$250\.00, dates differ\)/.test(f.note||''), brief(f));
+})();

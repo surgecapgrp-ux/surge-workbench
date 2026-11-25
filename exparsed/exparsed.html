@@ -6877,11 +6877,21 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // One combined table (debits and credits together, usually with a running balance): place the
     // figures, then decide the direction from the column (Debit / Credit), the printed sign, or --
     // for an unsigned single Amount column -- leave it to the running balance (lgSettleSigns).
-    function lgPickMixed(mons, cols){
-      var deb=null, cred=null, amt=null, bal=null;
+    function lgPickMixed(mons, cols, items){
+      var deb=null, cred=null, amt=null, bal=null, wide=false;
       if(cols && (cols.amt||cols.deb||cols.cred||cols.bal)){
         mons.forEach(function(it){ var k=lgColOfMoney(it, cols); if(k==='deb') deb=deb||it; else if(k==='cred') cred=cred||it; else if(k==='amt') amt=amt||it; else if(k==='bal') bal=it; });
         if(!deb && !cred && !amt){ var rest=mons.filter(function(it){ return it!==bal && lgColOfMoney(it, cols)!==null; }); if(rest.length) amt=rest[rest.length-1]; }
+        // A header set in another font or size can end well off the figures under it (41-60pt): with
+        // nothing within 40pt of a column, the rightmost figure within 60pt of AMOUNT that is nearer it
+        // than BALANCE -- the widening single-direction sections use. Not a figure with words after it
+        // (inside a description); a "$" set apart before the balance is not a word.
+        if(!deb && !cred && !amt && cols.amt){
+          for(var w=mons.length-1; w>=0; w--){ var it=mons[w], r=lgItemRight(it), da=Math.abs(r-cols.amt.right);
+            if(it===bal || da>60 || (cols.bal && !(da<Math.abs(r-cols.bal.right)))) continue;
+            if(items && items.some(function(o){ return o.x>it.x && o!==bal && o.s.trim()!=='$' && !lgIsMoney(o.s); })) continue;
+            amt=it; wide=true; break; }
+        }
       } else if(mons.length>=2){ bal=mons[mons.length-1]; amt=mons[mons.length-2]; }
       else amt=mons[0];
       if(deb && cred) return null;
@@ -6896,7 +6906,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       if(cred) return { amt:cred, bal:bal, kind:'credit', src:'column', used:used };
       if(!amt) return { amt:null, bal:bal, used:used };
       var c=lgCents(amt.s), printed=c<0 || /CR\s*$/i.test(amt.s) || /^\s*\+/.test(amt.s);
-      return { amt:amt, bal:bal, kind:c<0?'debit':'credit', src:printed?'printed':'assumed', used:used };
+      return { amt:amt, bal:bal, kind:c<0?'debit':'credit', src:printed?'printed':'assumed', used:used, wide:wide };
     }
     // Rows whose direction the layout could not tell (an unsigned figure in a single Amount column)
     // take it from the bank's own running balance: between two printed balances the signed amounts
@@ -7287,8 +7297,11 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
               if(!d0 && mons.length && pendDated && pendDated.page===pi && pendDated.line===li-1){ wrapDated=pendDated; d0=wrapDated.d0; }
               pendDated=null;
               if(d0 && mons.length){
-                var pick=lgPickMixed(mons, cols);
+                var pick=lgPickMixed(mons, cols, items);
                 if(!pick){ why='figures in both the debit and the credit column'; return false; }
+                // a figure taken only by the wide Amount fallback, on a line whose balance did not move,
+                // is part of a $0.00 item's description (a printed 0.00 stays the amount)
+                if(pick.wide && lgCents(pick.amt.s)!==0 && pick.bal && lastRow && lastRow.balance!=null && lgCents(pick.bal.s)===lastRow.balance) pick={ amt:null, bal:pick.bal, used:pick.used.slice(1) };
                 var dsc=lgNorm(items.filter(function(it){ return it!==d0 && pick.used.indexOf(it)<0; }).map(function(it){ return it.s; }).join(' '));
                 if(wrapDated) dsc=lgNorm(wrapDated.text+' '+dsc);
                 var brm=lgBalanceRow(dsc);
@@ -7439,6 +7452,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         if(period && r.date && (r.date<period.start || r.date>period.end)){ r.itemDate=r.date; r.date=r.date<period.start?period.start:period.end; r.desc=lgNorm(r.desc+' [item dated '+r.itemDate+']'); } });
       var dailyIso={}; dailyOrder.forEach(function(d){ var e=daily[d]; dailyIso[e.tok.iso||lgIsoFromMMDD(e.tok.mmdd,period)]={ cents:e.cents, page:e.page }; });
       unclaimed=lgDropCaptionLines(unclaimed, rows);
+      var rb=lgDropRecapChecksByBalance(rows, summary); if(rb.note){ rows=rb.rows; note=(note?note+'; ':'')+rb.note; }
       var L={ cls:'statement', layout:'columnar', period:period, account:acct, rows:rows, summary:summary, daily:dailyIso, pageMarks:pageMarks, unclaimed:unclaimed };
       if(otherAcct) note=(note?note+'; ':'')+'a second account in this file (...'+otherAcct.slice(-4)+') was not read';
       if(droppedShare) note=(note?note+'; ':'')+'the savings share ('+droppedShare+') printed before the checking share was not read';
@@ -7545,6 +7559,36 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         });
       }
       return { rows:rows, note:note };
+    }
+    // A checks list whose entries are all, by amount, debits of a combined activity table that
+    // reconciles without them (the register prints the date each check was written, the activity the
+    // date it posted): proven a recap by the bank's own figures and not counted again -> { rows, note }.
+    // Runs after lgSettleSigns, on signed rows. Summaries that give only section totals are left out:
+    // a "Total Checks" line under the register itself is one of them.
+    function lgDropRecapChecksByBalance(rows, summary){
+      var none={ rows:rows, note:null };
+      // (an activity row lgDropRecapChecks re-keyed to 'chk' is activity, not the list)
+      var chk=rows.filter(function(r){ return r.section==='chk' && !r.mixed; }), act=rows.filter(function(r){ return r.mixed; });
+      if(!chk.length || !act.some(function(r){ return r.balance!=null; })) return none;
+      if(chk.some(function(r){ return !(r.cents>0); }) || act.some(function(r){ return r.signSource==='assumed'; })) return none;
+      // every entry takes a debit of its own: two $100.00 checks need two $100.00 debits
+      var n={}; act.forEach(function(r){ if(r.kind==='debit') n[r.cents]=(n[r.cents]||0)+1; });
+      if(!chk.every(function(r){ return n[r.cents]-- > 0; })) return none;
+      // the activity's running balance holds on every row ...
+      var ch=lgBalanceChain(act, summary.beginning, lgNewestFirst(act, false));
+      if(!(ch.tested>0 && !ch.breaks.length && ch.untested<=1)) return none;
+      // ... and every summary control printed closes to the cent without the list, and one fails with it
+      var gone=new Set(chk), rest=rows.filter(function(r){ return !gone.has(r); });
+      function ctl(rs){ var out=[], net=0, dT=0, dN=0;
+        rs.forEach(function(r){ net+=r.signed; if(r.kind==='debit'){ dT+=r.cents; dN++; } });
+        if(summary.beginning!=null && summary.ending!=null) out.push(summary.beginning+net===summary.ending);
+        var ag=summary.aggregate && summary.aggregate.debit;
+        if(ag) out.push(dT===ag.total && (ag.count==null || dN===ag.count));
+        return out; }
+      var wo=ctl(rest), wi=ctl(rows);
+      if(!wo.length || !wo.every(Boolean) || wi.every(Boolean)) return none;
+      var tot=chk.reduce(function(s,r){ return s+r.cents; },0);
+      return { rows:rest, note:chk.length+' check-list entr'+(chk.length===1?'y repeats a debit':'ies repeat debits')+' of the account activity by amount ('+lgFmt(tot)+', dates differ) and the activity reconciles without '+(chk.length===1?'it':'them')+'; not counted twice' };
     }
     // Unread lines that only repeat rows already read, dropped from the unread list.
     function lgDropCaptionLines(unclaimed, rows){
@@ -7873,6 +7917,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         // a line pass 1 read as a row that no column reading here places stays in sight
         candLines.forEach(function(t){ if((t.rows||[]).length && !usedK[key(t)] && lgLooksLikeRow(t.text)) un.push({ page:t.pi+1, text:lgNorm(t.text).slice(0,160), why:'not placed in a figure column' }); });
         un=lgDropCaptionLines(un, rows);
+        var rb=lgDropRecapChecksByBalance(rows, S2); if(rb.note){ rows=rb.rows; rc={ rows:rows, note:[rc.note, rb.note].filter(Boolean).join('; ') }; }
         var names=roles.map(function(k){ return LG_ROLE_NAME[k]; }).join(' | ');
         var at=roles.map(function(k, i){ return LG_ROLE_NAME[k]+' x≈'+Math.round(cols[i].center); }).join(', ');
         var pages=R.map(function(r){ return r.pi+1; }), p0=Math.min.apply(null, pages), p1=Math.max.apply(null, pages);
