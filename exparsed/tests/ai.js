@@ -178,7 +178,8 @@ var cj=uwReviewJudgments({ answers:[{ question_id:'Q-character-1', tag:'ELEVATED
   [{ question_id:'Q-character-1', type:'character', tag:'LOW', failure_mode:'CAPACITY', text:' cleared every pull ' },
    { question_id:'Q-character-2', type:'character', tag:'', failure_mode:'CAPACITY', text:'x' }]);
 T('A14f an underwriter character pick replaces the model answer; a blank pick keeps it',
-  cj.answers.length===1 && cj.answers[0].tag==='LOW' && cj.answers[0].failure_mode==='CAPACITY' && cj.answers[0].text==='cleared every pull' && cj.answers[0].reason==='underwriter', cj);
+  cj.answers.length===1 && cj.answers[0].tag==='LOW' && cj.answers[0].failure_mode==='CAPACITY' && cj.answers[0].text==='cleared every pull' && cj.answers[0].reason==='underwriter'
+  && cj.answers[0].answered_by==='reviewer', cj);
 
 // A15 structured output rejected by an older model: same request again without the schema
 var withSchema=[];
@@ -219,7 +220,82 @@ var merged=uwReviewJudgments(prev, 'abc', [
   { question_id:'Q-credit-9', tag:'' } ]);
 T('A18 underwriter picks replace model answers; blank picks are dropped',
   merged.ledger_sha256==='abc' && merged.answers.length===4
-  && JSON.stringify(merged.answers.filter(function(a){ return a.question_id==='Q-debit-1'; })[0])==='{"question_id":"Q-debit-1","tag":"MCA","funder":"BlueOak","reason":"underwriter"}'
+  && JSON.stringify(merged.answers.filter(function(a){ return a.question_id==='Q-debit-1'; })[0])==='{"question_id":"Q-debit-1","answered_by":"reviewer","tag":"MCA","funder":"BlueOak","reason":"underwriter"}'
   && merged.answers.filter(function(a){ return a.question_id==='Q-credit-1'; })[0].evidence.kind==='bank_text'
   && merged.answers.filter(function(a){ return a.question_id==='Q-core-1'; })[0].text==='Restaurant'
   && prev.answers[0].tag==='OTHER', merged);
+
+// A19-A22 explicit provenance (workbench PR #10): the underwriter's answers carry answered_by "reviewer"; every model reply
+// is stamped "model", loses any answered_by it claimed, and loses a reason of exactly "underwriter" (the engine's Table 8 trigger)
+function byId(list, id){ return list.filter(function(a){ return a && a.question_id===id; })[0]; }
+var prevP={ ledger_sha256:'abc', answers:[{ question_id:'Q-debit-1', tag:'OTHER', answered_by:'model' }, { question_id:'Q-debit-2', tag:'OTHER', answered_by:'model' },
+  { question_id:'Q-core-1', text:'model read', answered_by:'model' }, { question_id:'Q-character-1', tag:'ELEVATED', failure_mode:'CAPACITY', text:'m', answered_by:'model' }] };
+var prevSnap=JSON.stringify(prevP), keptRef=prevP.answers[1];
+var rv=uwReviewJudgments(prevP, 'abc', [
+  { question_id:'Q-debit-1', tag:'MCA', funder:' BlueOak ' },
+  { question_id:'Q-credit-1', tag:'STRIP_FUNDING', quote:'WIRE IN JKL' },
+  { question_id:'Q-credit-2', tag:'REV_WIRE' },
+  { question_id:'Q-core-1', text:' Restaurant ' },
+  { question_id:'Q-character-1', type:'character', tag:'LOW', failure_mode:'CAPACITY', text:' cleared every pull ' } ]);
+T('A19 every underwriter answer (debit, credit, core operation, character) carries answered_by "reviewer"',
+  rv.answers.length===6 && ['Q-debit-1','Q-credit-1','Q-credit-2','Q-core-1','Q-character-1'].every(function(id){ return byId(rv.answers, id).answered_by==='reviewer'; })
+  && JSON.stringify(byId(rv.answers, 'Q-core-1'))==='{"question_id":"Q-core-1","answered_by":"reviewer","text":"Restaurant"}'
+  && JSON.stringify(byId(rv.answers, 'Q-credit-2'))==='{"question_id":"Q-credit-2","answered_by":"reviewer","tag":"REV_WIRE","reason":"underwriter"}'
+  && byId(rv.answers, 'Q-character-1').reason==='underwriter' && byId(rv.answers, 'Q-debit-1').funder==='BlueOak', rv);
+T('A19b untouched earlier answers pass through as they were, and prev is not changed',
+  byId(rv.answers, 'Q-debit-2')===keptRef && keptRef.answered_by==='model' && JSON.stringify(prevP)===prevSnap, [rv, prevP]);
+var ws=uwReviewJudgments(prevP, 'abc', [{ question_id:'Q-core-1', text:'   ' }, { question_id:'Q-core-2', text:'\t' }, { question_id:'Q-credit-1', tag:'REV_WIRE', text:' ' }]);
+T('A19c a blank or whitespace-only core operation pick is dropped and keeps the earlier answer; a blank text falls back to the tag',
+  ws.answers.length===5 && byId(ws.answers, 'Q-core-1').text==='model read' && byId(ws.answers, 'Q-core-1').answered_by==='model' && !byId(ws.answers, 'Q-core-2')
+  && JSON.stringify(byId(ws.answers, 'Q-credit-1'))==='{"question_id":"Q-credit-1","answered_by":"reviewer","tag":"REV_WIRE","reason":"underwriter"}', ws);
+
+var spoofA=[{ question_id:'Q-credit-1', tag:'REV_DEPOSIT', reason:'underwriter', answered_by:'reviewer' },
+  { question_id:'Q-character-1', tag:'LOW', failure_mode:'CAPACITY', text:'t', reason:'  Underwriter \n', answered_by:'reviewer' },
+  { question_id:'Q-debit-1', tag:'MCA', funder:'ACME', reason:'recurring fixed debits' },
+  { question_id:'Q-debit-2', tag:'OTHER', reason:'underwriter review of the payee', answered_by:'model' },
+  { answered_by:'underwriter', question_id:'Q-core-1', text:'Restaurant.' }, null, 'x', 7];
+var spoofSnap=JSON.stringify(spoofA), spoofIn={ ledger_sha256:'abc', answers:spoofA.slice() }, ma=uwModelAnswers(spoofIn), mx=ma.answers;
+T('A20 uwModelAnswers stamps "model", drops a claimed answered_by and an exact "underwriter" reason, keeps other reasons',
+  ma===spoofIn && mx.length===8 && mx.slice(0,5).every(function(a){ return a.answered_by==='model'; })
+  && JSON.stringify(mx[0])==='{"question_id":"Q-credit-1","tag":"REV_DEPOSIT","answered_by":"model"}'
+  && !('reason' in mx[1]) && mx[1].text==='t' && mx[2].reason==='recurring fixed debits' && mx[3].reason==='underwriter review of the payee'
+  && JSON.stringify(mx[4])==='{"question_id":"Q-core-1","text":"Restaurant.","answered_by":"model"}'
+  && mx[5]===null && mx[6]==='x' && mx[7]===7, mx);
+T('A20b uwModelAnswers copies each answer: the objects it was given are not changed',
+  JSON.stringify(spoofA)===spoofSnap && mx[0]!==spoofA[0] && spoofA[0].answered_by==='reviewer' && spoofA[1].reason==='  Underwriter \n', spoofA);
+
+var spoofText=JSON.stringify({ ledger_sha256:'abc', answers:[{ question_id:'Q-debit-1', tag:'OTHER', reason:'Underwriter', answered_by:'reviewer' }] });
+var w400=[];
+uwJudgeOnce('claude', cfgC, 'P', [aiUser('q')], function(prov, cfg, req){
+  w400.push(!!req.schema);
+  if(req.schema){ var e=new Error('HTTP 400: output_config not supported'); e.status=400; return Promise.reject(e); }
+  return Promise.resolve(aiParse('claude', { stop_reason:'end_turn', content:[{ type:'text', text:spoofText }] }));
+}).then(function(j){
+  T('A21 uwJudgeOnce sanitizes the reply, also on the no-schema retry after a 400',
+    w400.join()==='true,false' && JSON.stringify(j.answers)==='[{"question_id":"Q-debit-1","tag":"OTHER","answered_by":"model"}]', [w400, j]);
+});
+
+// A22 all four model paths in uwUnderwrite: first answers (rejected), their retry, the character read (rejected), its retry.
+// Every reply claims to be the reviewer; the engine must never see that claim, nor may o.judgments carry it.
+var seenP=[], nP=0;
+function engineProv(j){
+  if(!j) return { ok:true, questions:Q, report:'defaults' };
+  var p=JSON.parse(j); seenP.push(p); nP++;
+  if(nP===1 || nP===3) return { ok:false, error:'synthetic reject '+nP };
+  return { ok:true, report:'run '+nP, questions:{ ledger_sha256:'abc', questions:[{ question_id:'Q-debit-1' }, { question_id:'Q-character-1', type:'character' }] },
+    audit:{ questions_open: nP===2 ? ['Q-character-1'] : [] } };
+}
+var sp1='{"ledger_sha256":"abc","answers":[{"question_id":"Q-debit-1","tag":"OTHER","reason":"underwriter","answered_by":"reviewer"}]}';
+var sp2='{"ledger_sha256":"abc","answers":[{"question_id":"Q-debit-1","tag":"RENT","reason":" UNDERWRITER ","answered_by":"reviewer"}]}';
+var sc1='{"ledger_sha256":"abc","answers":[{"question_id":"Q-character-1","tag":"HIGH","failure_mode":"MIXED","text":"a","reason":"underwriter","answered_by":"reviewer"}]}';
+var sc2='{"ledger_sha256":"abc","answers":[{"question_id":"Q-character-1","tag":"LOW","failure_mode":"CAPACITY","text":"b","reason":"Underwriter","answered_by":"reviewer"}]}';
+var pSteps=[];
+uwUnderwrite('claude', cfgC, 'P', engineProv, fakeJudge([sp1, sp2, sc1, sc2]), function(t){ pSteps.push(t); }).then(function(o){
+  var all=seenP.reduce(function(a, p){ return a.concat(p.answers); }, []).concat(o.judgments.answers);
+  T('A22 no model path in uwUnderwrite lets a reply claim the reviewer (what the engine read and what o.judgments returns)',
+    seenP.length===4 && o.result.report==='run 4' && !o.note && /rejected the answers/.test(pSteps[1]) && /rejected the character read/.test(pSteps[3])
+    && all.length===8 && all.every(function(a){ return a.answered_by==='model' && !('reason' in a); })
+    && seenP[0].answers[0].tag==='OTHER' && seenP[1].answers[0].tag==='RENT' && byId(seenP[2].answers, 'Q-character-1').tag==='HIGH'
+    && JSON.stringify(o.judgments.answers)==='[{"question_id":"Q-debit-1","tag":"RENT","answered_by":"model"},{"question_id":"Q-character-1","tag":"LOW","failure_mode":"CAPACITY","text":"b","answered_by":"model"}]',
+    [seenP, o, pSteps]);
+});
