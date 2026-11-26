@@ -50,7 +50,7 @@ For standalone exparsed browser scripts, set `NODE_PATH` to the absolute path of
 | Workbench guide policy | 6 passed |
 | Workbench Chromium | 129 passed (also 129 passed with port 8091 refused by a loopback proxy) |
 | Standalone Desk Node tests | 25 passed |
-| Standalone exparsed parser | 409 passed |
+| Standalone exparsed parser | 429 passed |
 | Standalone exparsed underwriting | 132 run: 131 passed, 1 skipped (no jsonschema) |
 | Standalone exparsed sample ledgers | 0 worse, 0 changed against `samples-baseline.jsonl` |
 | Standalone exparsed browser scripts | 9 of 9 pass, including `pinned-downloads.js` |
