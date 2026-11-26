@@ -564,3 +564,115 @@ print((r10.length===2 && r10[0].cents===263887 && r10[0].desc==='1056' && r10[1]
   t('f read by position with a list under other dates: verified, both notes', f.status==='verified' && f.rows.length===6 && f.rows.every(function(r){ return r.signSource==='position'; })
     && /columns read by position/.test(f.note||'') && /1 check-list entry repeats a debit of the account activity by amount \(\$250\.00, dates differ\)/.test(f.note||''), brief(f));
 })();
+// E23: check registers read as one run, and deposit slips in a recap list. (1) A register line whose
+// text layer or Vision line holds two or three checks single-spaced is split into its cells before the
+// checks are read (lgChkCells); a run with words in it stays a description. (2) A checks list that
+// repeats the activity under the dates the checks were written may list deposit slips on their own
+// date: each slip ("#0000" or no number) may take a credit of that date and amount, each numbered
+// check a debit by amount; the printed credit totals are a control too (lgDropRecapChecksByBalance).
+(function(){
+  function t(name, cond, info){ print((cond?'PASS ':'FAIL ')+'E23'+name+(info!=null?'  '+info:'')); }
+  function cl(s){ return lgCleanLine(L([at(s,80)])).items; }
+  function ck(rs){ return JSON.stringify(rs.map(function(r){ return [r.mmdd, r.cents, r.desc]; })); }
+  function rowsOf(X){ return JSON.stringify((X.rows||[]).map(function(r){ return [r.date, r.signed, r.section, r.desc]; })); }
+  function brief(X){ return JSON.stringify({ status:X && X.status, rows:X && X.rows && X.rows.length, un:X && (X.unclaimed||[]).map(function(u){ return u.text+' -- '+u.why; }), note:X && X.note }); }
+
+  // a: one run, three checks across, in each order banks print them
+  var a=lgChkLineRows(cl('04/02 10001* 123.45 04/05 10002 1,234.56 04/09 10003 567.89'), true);
+  t('a date, number, amount three across in one run: three checks', ck(a)==='[["04/02",12345,"10001*"],["04/05",123456,"10002"],["04/09",56789,"10003"]]', ck(a));
+  var a1=lgChkLineRows(cl('10001 04/02 $123.45 10002 04/05 $456.78'), true);
+  t('a1 number, date, amount: two checks', ck(a1)==='[["04/02",12345,"10001"],["04/05",45678,"10002"]]', ck(a1));
+  var a2=lgChkLineRows(cl('1665 $2,000.00 08-19 1668 $2,000.00 08-20'), true);
+  t('a2 number, amount, date: two checks', ck(a2)==='[["08/19",200000,"1665"],["08/20",200000,"1668"]]', ck(a2));
+  var a3=lgChkLineRows(cl('08/03 351.43 3277 08/17 354.79 3309'), true);
+  t('a3 the number after its amount: each number with its own check', ck(a3)==='[["08/03",35143,"3277"],["08/17",35479,"3309"]]', ck(a3));
+  var a4=lgChkLineRows(cl('07-16 73 500.00 665240159275 07-20 74 25.00 665240159276'), true);
+  t('a4 a long reference number after the amount stays with its check', ck(a4)==='[["07/16",50000,"73 665240159275"],["07/20",2500,"74 665240159276"]]', ck(a4));
+  var a5=lgChkLineRows(cl('Aug 03 1045 500.00 Aug 05 1046 300.00 Sep 14, 2026 1047 25.00'), true);
+  t('a5 month-name dates inside the run, with and without a year', ck(a5)==='[["08/03",50000,"1045"],["08/05",30000,"1046"],["09/14",2500,"1047"]]' && a5[2].iso==='2026-09-14', ck(a5));
+  var a6=lgChkLineRows(cl('04/02 1001 $ 1,234.56 04/05 1002 1,000.00 CR 04/09 #0000 $ 50.00'), true);
+  t('a6 "$ 1,234.56", "1,000.00 CR" and a "#0000" slip tag are one cell each', ck(a6)==='[["04/02",123456,"1001"],["04/05",100000,"1002"],["04/09",5000,"#0000"]]', ck(a6));
+
+  var a7=lgChkLineRows(cl('04/02 *1001 123.45 04/05 1002R 50.00 04/09 1003* 25.00'), true);
+  t('a7 a sequence-break "*" before the number and a substitute check\'s "R" after it', ck(a7)==='[["04/02",12345,"*1001"],["04/05",5000,"1002R"],["04/09",2500,"1003*"]]', ck(a7));
+
+  // b: what stays as it was
+  var b=lgChkLineRows(cl('08/05 CHECK 1045 ACME PLUMBING 500.00'), true);
+  t('b a run with a payee: one check, the words its description', ck(b)==='[["08/05",50000,"CHECK 1045 ACME PLUMBING"]]', ck(b));
+  var b1=lgChkLineRows([at('7/02 9999931124*',68),R(280)('5.00'),at('1405* 08/03/2026',300),R(400)('20.00')], true);
+  t('b1 a date and number, and a number and date, in one cell: the pairs as before', ck(b1)==='[["07/02",500,"9999931124*"],["08/03",2000,"1405*"]]', ck(b1));
+  // (no amount in the cell, so not split: its number is not taken for the number after the check before it)
+  var b1n=lgChkLineRows([at('07/01',50),R(150)('5.00'),at('1405* 08/03/2026',300),R(400)('20.00')], true);
+  t('b1n a number and date in one cell after a check printed with no number: the number is the next check\'s', ck(b1n)==='[["07/01",500,""],["08/03",2000,"1405*"]]', ck(b1n));
+  var b2=lgChkLineRows([at('08/03',50),R(150)('351.43'),at('3277',170),at('08/17',300),R(400)('354.79'),at('3309',420)], true);
+  t('b2 cells printed apart (Huntington): unchanged', ck(b2)==='[["08/03",35143,"3277"],["08/17",35479,"3309"]]', ck(b2));
+  var b3=lgChkLineRows(cl('#0000 06/15/2026 $200.00'), true);
+  t('b3 a slip tag and its date in one cell, the amount after: one entry', ck(b3)==='[["06/15",20000,"#0000"]]', ck(b3));
+  var b4=lgChkLineRows(cl('08/05 CHECK 1045 INV 12.00 ACME 500.00'), true);
+  t('b4 a payee with a figure in it: one check, not two', ck(b4)==='[["08/05",50000,"CHECK 1045 INV 12.00 ACME"]]', ck(b4));
+
+  // c: a statement whose register line is one run, by the text layer and by Mac OCR
+  var PERIOD=L([at('Statement Period 04/01/2026 to 04/30/2026',300)]), A3=R(560);
+  var cP=[{ hasText:true, lines:[PERIOD, L([at('CHECKING SUMMARY',50)]), L([at('Beginning Balance',50),A3('3,000.00')]), L([at('Checks Paid',50),at('3',300),A3('1,925.90')]),
+    L([at('Ending Balance',50),A3('1,074.10')]), L([at('CHECKS PAID',50)]), L([at('Date Check No Amount Date Check No Amount Date Check No Amount',50)]),
+    L([at('04/02 10001* 123.45 04/05 10002 1,234.56 04/09 10003 567.89',50)]), L([at('Total Checks Paid',50),A3('$1,925.90')])].map(function(l, j){ return { text:l.text, y:740-j*14, size:9, items:l.items }; }) }];
+  var c=fin(lgParseColumnar(cP));
+  t('c a register line in one run: three checks, verified', c.status==='verified' && c.rows.length===3 && c.rows.every(function(r){ return r.section==='chk'; }) && !c.unclaimed.length, brief(c)+' '+rowsOf(c));
+  var cO=lgBuild({ type:'pdf', ocrPages:cP.map(function(p){ return { hasText:true, ocr:true, lines:p.lines }; }) });
+  t('c1 the same line as one Vision observation: verified', cO.status==='verified' && cO.rows.length===3, brief(cO));
+
+  // d: a recap list with deposit slips (E22's Account Activity: Date | Description | Amount | Balance)
+  var AM=R(446), BL=R(559);
+  function stmt(rows, sum){ return [{ lines:[PERIOD].concat(sum.map(function(s){ return L(s); }), [L([at('Account Activity',50)]), L([at('Date',50),at('Description',110),AM('Amount'),BL('Balance')])], rows) }]; }
+  function BE(b, e){ return [[at('Beginning Balance',50),BL(b)], [at('Ending Balance',50),BL(e)]]; }
+  function row(d, desc, amt, bal){ return L([at(d,50),at(desc,110),AM(amt),BL(bal)]); }
+  function CL(list){ return [L([at('Checks Cleared',50)])].concat(list.map(function(c){ return L((c[0]?[at(c[0],80)]:[]).concat([at(c[1],140),R(260)(c[2])])); })); }
+  function rd(p){ return fin(lgParseColumnar(p)); }
+  function kept(X){ return X.rows.filter(function(r){ return r.section==='chk' && !r.mixed; }).length; }
+  var ACT=[row('04/02','Mobile Deposit','500.00','1,500.00'), row('04/10','CHECK 1001','-300.00','1,200.00'), row('04/15','CHECK 1002','-100.00','1,100.00')];
+  var LIST=[['1001','03/28/2026','$300.00'], ['1002','04/05/2026','$100.00']];
+  var d=rd(stmt(ACT.concat(CL(LIST.concat([['#0000','04/02/2026','$500.00']]))), BE('$1,000.00','$1,100.00')));
+  t('d checks under the dates written and a "#0000" slip on its deposit date: not counted again', d.status==='verified' && d.rows.length===3 && !kept(d)
+    && /^3 check-list entries repeat items of the account activity \(2 as debits by amount, dates differ; 1 deposit slip as a credit on its date; \$900\.00\) and the activity reconciles without them; not counted twice$/.test(d.note||''), brief(d));
+  var d1=rd(stmt(ACT.concat(CL(LIST.concat([['','04/02/2026','$500.00']]))), BE('$1,000.00','$1,100.00')));
+  t('d1 a slip printed with no number: the same', d1.status==='verified' && d1.rows.length===3 && /1 deposit slip as a credit on its date/.test(d1.note||''), brief(d1));
+  // (a slip and a check of the same amount, the slip listed first: the slip takes the credit, the check the debit)
+  var ACT2=[row('04/02','Mobile Deposit','500.00','1,500.00'), row('04/20','CHECK 1003','-500.00','1,000.00')];
+  var d2=rd(stmt(ACT2.concat(CL([['#0000','04/02/2026','$500.00'], ['1003','04/12/2026','$500.00']])), BE('$1,000.00','$1,000.00')));
+  t('d2 a $500.00 slip listed before a $500.00 check: both matched, not counted again', d2.status==='verified' && d2.rows.length===2 && !kept(d2)
+    && /\(1 as a debit by amount, dates differ; 1 deposit slip as a credit on its date; \$1,000\.00\)/.test(d2.note||''), brief(d2));
+  var d3=rd(stmt(ACT.concat(CL(LIST)), [[at('Beginning Balance',50),BL('$1,000.00')], [at('1',100),at('Credit(s) This Period',140),BL('$500.00')], [at('2',100),at('Debit(s) This Period',140),BL('$400.00')], [at('Ending Balance',50),BL('$1,100.00')]]));
+  t('d3 the printed credit total agrees: E22\'s note, word for word', d3.status==='verified' && d3.rows.length===3
+    && /^2 check-list entries repeat debits of the account activity by amount \(\$400\.00, dates differ\) and the activity reconciles without them; not counted twice$/.test(d3.note||''), brief(d3));
+
+  // (a deposit dated the day before the period, and its slip: both moved onto the period's first day)
+  var ACT3=[row('03/31/2026','Mobile Deposit','500.00','1,500.00')].concat(ACT.slice(1));
+  var d4=rd(stmt(ACT3.concat(CL(LIST.concat([['#0000','03/31/2026','$500.00']]))), BE('$1,000.00','$1,100.00')));
+  t('d4 a slip and its deposit dated before the period: matched by the printed date, not counted again', d4.status==='verified' && d4.rows.length===3 && !kept(d4)
+    && d4.rows[0].itemDate==='2026-03-31' && /1 deposit slip as a credit on its date; \$900\.00\)/.test(d4.note||''), brief(d4)+' '+rowsOf(d4));
+
+  // e: lists that stay
+  var e=rd(stmt(ACT.concat(CL(LIST.concat([['#0000','04/03/2026','$500.00']]))), BE('$1,000.00','$1,100.00')));
+  t('e a slip whose date is not the credit\'s (no debit of its amount): kept', kept(e)===3 && !/check-list entr/.test(e.note||''), brief(e));
+  var e1=rd(stmt(ACT.concat(CL(LIST.concat([['1004','04/02/2026','$500.00']]))), BE('$1,000.00','$1,100.00')));
+  t('e1 a numbered check that only a credit matches: kept', kept(e1)===3 && !/check-list entr/.test(e1.note||''), brief(e1));
+  var e2=rd(stmt(ACT2.concat(CL([['#0000','04/09/2026','$500.00'], ['1003','04/12/2026','$500.00']])), BE('$1,000.00','$1,000.00')));
+  t('e2 a slip off its date and a check of the same amount, one $500.00 debit: kept', kept(e2)===2 && !/check-list entr/.test(e2.note||''), brief(e2));
+  var e3=rd(stmt(ACT.concat(CL(LIST.concat([['#0000','04/02/2026','$500.00'], ['#0000','04/02/2026','$500.00']]))), BE('$1,000.00','$1,100.00')));
+  t('e3 two slips against one credit of their date and amount: kept', kept(e3)===4 && !/check-list entr/.test(e3.note||''), brief(e3));
+  var e4=rd(stmt(ACT.concat(CL(LIST)), [[at('Beginning Balance',50),BL('$1,000.00')], [at('1',100),at('Credit(s) This Period',140),BL('$450.00')], [at('Ending Balance',50),BL('$1,100.00')]]));
+  t('e4 a printed credit total the activity does not make: kept', kept(e4)===2 && !/check-list entr/.test(e4.note||''), brief(e4));
+  var e5=rd(stmt(ACT.concat(CL(LIST)), [[at('Beginning Balance',50),BL('$1,000.00')], [at('2',100),at('Credit(s) This Period',140),BL('$500.00')], [at('Ending Balance',50),BL('$1,100.00')]]));
+  t('e5 a printed credit count the activity does not make: kept', kept(e5)===2 && !/check-list entr/.test(e5.note||''), brief(e5));
+
+  // f: the reading by position, with a slip in the list
+  function pg(lines){ return { hasText:true, lines:lines.map(function(l, j){ return { text:l.text, y:740-j*14, size:9, items:l.items }; }) }; }
+  var DB=R(420), CR=R(480), EB=R(560);
+  var fR=[['04/02','Mobile Deposit',null,'500.00','1,500.00'], ['04/03','ACH Credit Stripe',null,'250.00','1,750.00'], ['04/09','Card Purchase Office Depot','100.00',null,'1,650.00'],
+    ['04/12','#1045','250.00',null,'1,400.00'], ['04/15','ACH Debit Utility Co','50.00',null,'1,350.00'], ['04/28','Wire Transfer Out','25.00',null,'1,325.00']];
+  var fL=[PERIOD, L([at('Beginning Balance',50),EB('$1,000.00')]), L([at('Ending Balance',50),EB('$1,325.00')]), L([at('Post',50),at('Narrative',100),DB('Outflows'),CR('Inflows'),EB('Ending Bal')])]
+    .concat(fR.map(function(r){ var it=[at(r[0],50),at(r[1],100)]; if(r[2]) it.push(DB(r[2])); if(r[3]) it.push(CR(r[3])); it.push(EB(r[4])); return L(it); }), CL([['1045','04/05/2026','$250.00'], ['#0000','04/02/2026','$500.00']]));
+  var f=lgBuild({ type:'pdf', pages:[pg(fL)] });
+  t('f read by position, a check and a slip in the list: verified, both notes', f.status==='verified' && f.rows.length===6 && /columns read by position/.test(f.note||'')
+    && /2 check-list entries repeat items of the account activity \(1 as a debit by amount, dates differ; 1 deposit slip as a credit on its date; \$750\.00\)/.test(f.note||''), brief(f));
+})();
