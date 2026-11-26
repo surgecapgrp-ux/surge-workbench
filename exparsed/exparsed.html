@@ -11116,16 +11116,18 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
                : core ? (q.streams||[]).map(function(s){ return s.stream+' '+s.share; }) : (q.sample_descriptions||[]) };
       });
     }
-    // picks [{ question_id, tag, funder, quote, text }] replace earlier answers for the same question; blank picks are dropped
+    // picks [{ question_id, tag, funder, quote, text }] replace earlier answers for the same question; blank picks are dropped.
+    // Every answer written here carries answered_by "reviewer", the only provenance the Desk trusts. Character
+    // answers also keep reason "underwriter": the engine reads it for "underwriter reading" in Table 8.
     function uwReviewJudgments(prev, sha, picks){
       var mine={}, out=[];
       picks.forEach(function(p){
-        var a={ question_id:p.question_id };
+        var a={ question_id:p.question_id, answered_by:'reviewer' };
         if(p.type==='character'){
           if(!p.tag) return;
           a.tag=p.tag; a.failure_mode=p.failure_mode||''; a.text=String(p.text||'').trim(); a.reason='underwriter';
         }
-        else if(p.text){ a.text=String(p.text).trim(); }
+        else if(p.text && String(p.text).trim()){ a.text=String(p.text).trim(); }
         else if(p.tag){
           a.tag=p.tag;
           if(p.tag==='MCA') a.funder=String(p.funder||'').trim();
@@ -11144,6 +11146,21 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var a=s.indexOf('{'), b=s.lastIndexOf('}');
       if(a>=0 && b>a){ try{ return JSON.parse(s.slice(a,b+1)); }catch(e){} }
       return null;
+    }
+    // Every parsed model reply passes through here (first call, retry, character read). A model cannot claim
+    // to be the reviewer: its answered_by is replaced with "model", and a reason of "underwriter" is dropped,
+    // because the engine labels a character answer with exactly that reason as the underwriter's reading.
+    var UW_REVIEWER_REASON=/^\s*underwriter\s*$/i;
+    function uwModelAnswers(j){
+      j.answers=j.answers.map(function(a){
+        if(!a || typeof a!=='object') return a;
+        var c=Object.assign({}, a);
+        delete c.answered_by;
+        if(typeof c.reason==='string' && UW_REVIEWER_REASON.test(c.reason)) delete c.reason;
+        c.answered_by='model';
+        return c;
+      });
+      return j;
     }
 
     // underwriting/schemas/judgments.schema.json without the keywords structured outputs reject
@@ -11174,7 +11191,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         history.push(r.assistant);
         var j=aiJsonFromText(r.text);
         if(!j || !Array.isArray(j.answers)) throw new Error('the model reply is not judgments JSON'+(r.stop==='max_tokens'||r.stop==='length'?' (cut off at the token limit)':''));
-        return j;
+        return uwModelAnswers(j);
       });
     }
     // run(judgmentsText or '') -> engine result. One retry when the engine rejects the judgments.
