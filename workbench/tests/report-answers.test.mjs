@@ -74,3 +74,22 @@ test('the strip says Total Live Stack counts Y positions only, in the Desk and t
   assert.equal((engineHTML(r).match(/Y positions only/g) || []).length, 1);
   assert.doesNotMatch(engineSummary(r), /Y positions only/);   // no strip without the option
 });
+
+// M-E policy ruling (PR #24): with no monthly ceiling, UNAVAILABLE stays on the primary monthly cell and the derived
+// weekly and daily cells keep the engine's "—". The strip copies each cell; it never fills, blanks or matches them.
+test('M-E: UNAVAILABLE stays on the monthly ceiling; derived weekly and daily keep —', () => {
+  const t8 = T('Table 8 — Conclusion', ['CAN THEY PAY','Max Monthly Payment','Max Weekly Payment','Max Daily Payment','Binding Constraint'],
+    [['INSUFFICIENT DATA', 'UNAVAILABLE', dash, dash, 'Insufficient counted months']]);
+  const r = report({t8});
+  assert.deepEqual(engineAnswers(r).ceilings, [{label:'Max Monthly Payment', value:'UNAVAILABLE'},
+    {label:'Max Weekly Payment', value:dash}, {label:'Max Daily Payment', value:dash}]);
+  const monthly = /<span>Max Monthly Payment<\/span> <span class="num"><span class="badge warning gap gap-review">UNAVAILABLE<\/span><\/span>/;
+  const derived = l => new RegExp(`<span>${l}<\\/span> <span class="num"><span class="gap gap-dash">—<\\/span><\\/span>`);
+  for (const html of [engineSummary(r, {answers:true, provenance:true, typeset:true}), engineHTML(r)]) {
+    assert.match(html, monthly);
+    for (const l of ['Max Weekly Payment', 'Max Daily Payment']) assert.match(html, derived(l));
+  }
+  const strip = engineSummary(r, {answers:true, provenance:true, typeset:true}).match(/<dl class="engine-answers">[\s\S]*?<\/dl>/)[0];
+  assert.equal((strip.match(/UNAVAILABLE/g) || []).length, 1);
+  assert.match(engineSummary(r, {answers:true}), /<span>Max Weekly Payment<\/span> <span class="num">—<\/span>/);
+});

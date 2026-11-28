@@ -7,7 +7,7 @@ import type {Workbench} from './workbench';
 // A Desk underwriting report built from one synthetic statement, shared by the report specs.
 // One January statement with no account number: card settlements, ten daily ACME FUNDING debits that stop on 01/15
 // (Table 4: a WATCH position with a STOPPED event) and one R01 return credit on 01/08 (Table 7).
-export function statement(): string {
+export function statement(shift = 0): string {
   const days: string[] = [];
   for (let d = 2; d <= 30; d++) {
     const w = new Date(Date.UTC(2026, 0, d)).getUTCDay();
@@ -15,7 +15,7 @@ export function statement(): string {
   }
   const rows: [string, string, number][] = [];
   days.forEach((day, i) => {
-    rows.push([day, 'CARD SETTLEMENT SQUARE INC', 1200]);
+    rows.push([day, 'CARD SETTLEMENT SQUARE INC', 1200 + shift]);
     if (i < 10) rows.push([day, 'ACH DEBIT ACME FUNDING LLC', -250]);
     if (i === 4) rows.push([day, 'ACH RETURN R01 ACME FUNDING LLC', 250]);
   });
@@ -27,7 +27,8 @@ export function statement(): string {
   return ['Details,Posting Date,Description,Amount,Type,Balance,Check or Slip #', ...out.reverse(), ''].join('\n');
 }
 
-export async function reportInDesk(workbench: Workbench, page: Page, file: string) {
+export async function reportInDesk(workbench: Workbench, page: Page, file: string | string[]) {
+  const files = Array.isArray(file) ? file : [file];
   const runtime = process.env.PYODIDE_DIR;
   test.skip(!runtime, 'Set PYODIDE_DIR to the local Pyodide 0.27.2 full runtime.');
   await page.route('https://cdn.jsdelivr.net/pyodide/v0.27.2/full/*', async route => {
@@ -35,8 +36,8 @@ export async function reportInDesk(workbench: Workbench, page: Page, file: strin
     await route.fulfill({path:path.join(runtime!,name),headers:{'Access-Control-Allow-Origin':'*',
       'Content-Type':name.endsWith('.wasm')?'application/wasm':name.endsWith('.js')?'text/javascript':'application/octet-stream'}});
   });
-  await writeFile(file, statement());
-  await workbench.loadStatements([file]);
+  for (const [i, f] of files.entries()) await writeFile(f, statement(i * 100));
+  await workbench.loadStatements(files);
   const {exparsed} = workbench;
   await exparsed.getByRole('button',{name:'Underwrite',exact:true}).click();
   await exparsed.getByRole('button',{name:'Run underwriting',exact:true}).click();
