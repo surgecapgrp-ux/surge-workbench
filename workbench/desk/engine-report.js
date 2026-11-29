@@ -100,6 +100,8 @@ const citedColumn = (title, column) => (title.startsWith('Table 4 ') && column =
 export function engineBody(report, opts = {}) {
   checkEngineReport(report);
   const {audit} = report;
+  // Desk only (issue #2): opts.figure(table, row, column, html) may wrap a cell's HTML. The export never passes it.
+  const figure = opts.figure ?? ((table, row, column, html) => html);
   const will = opts.provenance ? provenanceBadge(engineProvenance(report).character)+' ' : '';
   const core = opts.provenance ? provenanceBadge(engineProvenance(report).core)+' ' : '';
   const conclusion = Object.entries(narratives).filter(([k])=>k!=='core')
@@ -108,7 +110,7 @@ export function engineBody(report, opts = {}) {
   const sections = report.tables.map((t,i) => `<section class="report-section"><h3 id="engine-table-${numbers[i]}">${esc(t.title)}</h3>
     <div class="table-scroll" role="region" tabindex="0" aria-label="${esc(t.title)}"><table>
     <caption class="visually-hidden">${esc(t.title)}</caption><thead><tr>${t.columns.map(c => '<th scope="col"'+(opts.typeset && figureColumn(numbers[i], c) ? ' class="num"' : '')+'>'+esc(c)+'</th>').join('')}</tr></thead>
-    <tbody>${t.rows.map(row => '<tr>'+row.map((c,iCol) => '<td'+(opts.typeset && alignRight(numbers[i], t.columns[iCol], c) ? ' class="num"' : '')+' data-label="'+esc(t.columns[iCol])+'">'+(i===0 && t.columns[iCol]?.toLowerCase()==='notes' && c.length>120 ? (opts.export ? '<p>'+esc(c)+'</p>' : '<details><summary>Coverage notes</summary><p>'+esc(c)+'</p></details>') : opts.cite && citedColumn(t.title, t.columns[iCol]) ? opts.cite(c) : opts.typeset ? cellHTML(c) : esc(c))+'</td>').join('')+'</tr>').join('')}</tbody></table></div>${i===1?'<p><strong>Core operation</strong> '+core+esc(audit.narrative.core)+'</p>':i===8?conclusion:''}</section>`).join('');
+    <tbody>${t.rows.map((row, iRow) => '<tr>'+row.map((c,iCol) => '<td'+(opts.typeset && alignRight(numbers[i], t.columns[iCol], c) ? ' class="num"' : '')+' data-label="'+esc(t.columns[iCol])+'">'+figure(numbers[i], iRow, t.columns[iCol], (i===0 && t.columns[iCol]?.toLowerCase()==='notes' && c.length>120 ? (opts.export ? '<p>'+esc(c)+'</p>' : '<details><summary>Coverage notes</summary><p>'+esc(c)+'</p></details>') : opts.cite && citedColumn(t.title, t.columns[iCol]) ? opts.cite(c) : opts.typeset ? cellHTML(c) : esc(c)))+'</td>').join('')+'</tr>').join('')}</tbody></table></div>${i===1?'<p><strong>Core operation</strong> '+core+esc(audit.narrative.core)+'</p>':i===8?conclusion:''}</section>`).join('');
   return sections;
 }
 
@@ -153,7 +155,7 @@ function answersHTML(a, prov, cell = esc, offline = false) {
 // badges, the open questions, the ten tables in the Desk's typography, the answers table, and the statement rows behind
 // each cited engine ID. Engine output is reused verbatim; the embedded report data is the JSON export, unchanged.
 // meta: {reviewName, exportedAt (ISO, the download time), citations (core.engineCitations), sourceNames (Map id→name)}.
-const stamp = iso => { const d = new Date(iso);
+export const stamp = iso => { const d = new Date(iso);
   return typeof iso === 'string' && !Number.isNaN(d.getTime()) ? `<time datetime="${esc(iso)}">${d.toISOString().slice(0, 16).replace('T', ' ')} UTC</time>` : esc(iso); };
 const signed = n => Number.isSafeInteger(n) ? new Intl.NumberFormat('en-US', {style:'currency', currency:'USD', signDisplay:'exceptZero'}).format(n / 100) : money(null);
 const exportTable = (label, columns, rows, numeric = []) => `<div class="table-scroll" role="region" tabindex="0" aria-label="${esc(label)}"><table class="supplement">

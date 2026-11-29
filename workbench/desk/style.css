@@ -657,3 +657,21 @@ main{padding:24px}
 .gap,.nobr{white-space:nowrap}
 .gap-muted{color:var(--muted);font-size:.6875rem;letter-spacing:.06em;font-weight:400}
 .gap-dash{color:var(--muted)}
+
+/* Issue #1 / 5e: under the report heading, whether the report shown is the current snapshot. Quiet and flat: a hairline
+   label in Harbor and Muted, no status hue and no Current teal; the words carry the state. Desk only. */
+.snapshot-stamp{display:inline-flex;flex-wrap:wrap;align-items:baseline;gap:0 .25rem;margin:8px 0 0;padding:2px 8px;border:1px solid var(--line);border-radius:4px;background:var(--white);color:var(--muted);font-size:.75rem;line-height:1.5;font-variant-numeric:tabular-nums}
+.snapshot-state{color:var(--harbor);font-weight:650}
+
+/* Issue #2: a Table 2 month figure that opens its ledger rows. It keeps the cell's figure type and right alignment;
+   the underline marks it as a control, as on source buttons. The chip names the active filter. */
+.report-section td .t2-drill{display:inline-block;min-height:24px;min-inline-size:0;padding:0;border:0;border-radius:0;background:none;color:var(--harbor);font-weight:inherit;text-align:inherit;font-variant-numeric:tabular-nums lining-nums;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+.report-section td .t2-drill:hover{background:none;text-decoration-thickness:2px}
+.drill-chip{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;margin:0 0 12px;padding:4px 4px 4px 12px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:var(--harbor);font-size:.875rem;font-weight:650;overflow-wrap:anywhere}
+.drill-count{color:var(--muted);font-weight:400;font-variant-numeric:tabular-nums}
+.engine-t2-note{margin:8px 0 0;font-size:.75rem;color:var(--muted)}
+@media(forced-colors:active){
+  .snapshot-stamp,.drill-chip{background:Canvas;color:CanvasText;border-color:CanvasText}
+  .snapshot-state,.drill-count{color:CanvasText}
+  .report-section td .t2-drill{color:LinkText}
+}

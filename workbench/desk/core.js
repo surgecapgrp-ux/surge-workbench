@@ -135,3 +135,88 @@ export function locateSourceLine(text,row,limit=150000){
   if(offset+lines[line].length>limit)return {reason:'preview'};
   return {line,lines};
 }
+
+// Issue #1 / 5e: which report state the Desk shows. reportView checks needsUnderwriting first, so it wins here too.
+// A Desk save that discards the report deletes engineReport and sets needsUnderwriting: no stale report stays on
+// screen, and nothing records when it was discarded.
+export function snapshotState(review){
+  if(review?.needsUnderwriting)return {state:'discarded'};
+  const engine=review?.engineReport;
+  if(!engine)return {state:null};
+  const at=engine.ledger?.exportedAt;
+  return {state:'current',exportedAt:typeof at==='string'&&!Number.isNaN(Date.parse(at))?at:null};
+}
+
+// Issue #2: the ledger rows behind each Table 2 month figure. Per calendar month the engine sums all credits (Gross
+// Credits), the credits it tagged STRIP_* (Stripped Inflows) and the rest (True Revenue), over its primary account when
+// it names one (audit.primary_account) and over every account otherwise. Tags are final before revenue(), and
+// audit.transactions carries them. A figure gets its rows only when every engine classification links to exactly one
+// Desk row (an unlinked item could fall in any month), each credit's account is known, and the rows' cents equal the
+// printed figure: exactly when it prints cents ("$24,250.00"), rounded half up when it prints whole dollars ("$24,250").
+// Otherwise: a reason, never a guess.
+export const T2_COLUMNS=['Gross Credits','Stripped Inflows','True Revenue'];
+const T2_FIGURE=/^\$(\d{1,3}(?:,\d{3})*)(?:\.(\d{2}))?(?=$| \()/;
+function printedFigure(text){
+  const m=T2_FIGURE.exec(String(text??''));
+  if(!m)return null;
+  const whole=Number(m[1].replaceAll(',',''));
+  return m[2]===undefined?{dollars:whole}:{cents:whole*100+Number(m[2])};
+}
+const matchesPrinted=(printed,total)=>printed!==null&&(printed.cents!==undefined?printed.cents===total:printed.dollars===Math.floor((total+50)/100));
+const drillIndexes=new WeakMap();
+export function table2Drill(review){
+  const engine=review.engineReport,links=engineLinks(review);
+  if(!links)return {reason:'stale'};
+  const cached=drillIndexes.get(review);
+  if(cached?.engine===engine&&cached.links===links)return cached.drill;
+  const drill=buildTable2Drill(engine,links);
+  drillIndexes.set(review,{engine,links,drill});
+  return drill;
+}
+function buildTable2Drill(engine,links){
+  const t2=Array.isArray(engine.tables)?engine.tables.find(t=>typeof t?.title==='string'&&t.title.startsWith('Table 2 ')):null;
+  const months=engine.audit.months;
+  if(!t2||!Array.isArray(t2.columns)||!Array.isArray(t2.rows)||!Array.isArray(months))return {reason:'shape'};
+  const col=Object.fromEntries(['Month',...T2_COLUMNS].map(c=>[c,t2.columns.indexOf(c)]));
+  if(Object.values(col).some(i=>i<0))return {reason:'shape'};
+  const items=engine.audit.transactions;
+  const unlinked=items.filter(item=>links.get(item?.source_ref)?.item!==item).length;
+  if(unlinked)return {reason:'unlinked',unlinked};
+  // The engine's account per statement file is its adapter's: accountKey, else accountLast4, else "file <name>".
+  const primary=engine.audit.primary_account;
+  let inScope=()=>true;
+  if(primary!==undefined&&primary!==null){
+    const accountOf=new Map();
+    for(const f of Array.isArray(engine.ledger?.files)?engine.ledger.files:[]){
+      const id=String(f?.accountKey||f?.accountLast4||`file ${f?.name}`);
+      if(accountOf.has(f?.name)&&accountOf.get(f.name)!==id)return {reason:'scope'};
+      accountOf.set(f?.name,id);
+    }
+    inScope=row=>accountOf.has(row.exparsedFile)?accountOf.get(row.exparsedFile)===String(primary):null;
+  }
+  const byMonth=new Map();
+  for(const item of items){
+    const row=links.get(item.source_ref).row;
+    if(!(row.amount>0))continue;
+    const scoped=inScope(row);
+    if(scoped===null)return {reason:'scope'};
+    if(!scoped)continue;
+    const k=row.date.slice(0,7);
+    if(!byMonth.has(k))byMonth.set(k,{'Gross Credits':[],'Stripped Inflows':[],'True Revenue':[]});
+    const m=byMonth.get(k);
+    m['Gross Credits'].push(row);
+    m[String(item.tag).startsWith('STRIP_')?'Stripped Inflows':'True Revenue'].push(row);
+  }
+  const cells=new Map();
+  months.forEach((month,i)=>{
+    const cellsRow=t2.rows[i];
+    if(!cellsRow||cellsRow[col.Month]!==month?.month||!/^\d{4}-\d{2}$/.test(String(month.key)))return;
+    for(const column of T2_COLUMNS){
+      const rows=byMonth.get(month.key)?.[column]??[];
+      const total=rows.reduce((s,t)=>s+t.amount,0);
+      if(!matchesPrinted(printedFigure(cellsRow[col[column]]),total))continue;
+      cells.set(i+'|'+column,{row:i,month:month.month,column,ids:rows.map(t=>t.id),text:cellsRow[col[column]]});
+    }
+  });
+  return {cells};
+}
