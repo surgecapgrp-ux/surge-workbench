@@ -228,3 +228,35 @@ test('the Core operation line under Table 2 is labelled model, reviewer, engine 
     assert.equal(coreLine(engineBody(r)), 'c');   // without the option the engine sentence is unchanged
   }
 });
+
+// PR #25 (M-A): the reviewer's own reason and the model answer a decision replaced.
+const overridden = {question_id:'Q-document-1', answered_by:'reviewer', tag:'UNRELATED', reason:'underwriter', reviewer_reason:'Letter is for a <closed> account.',
+  prior_model:{tag:'PAYOFF', funder:'ZED CAP', text:'Model read of the letter.', reason:'payoff letter',
+    terms:{amount:'9,000.00', quote:'Payoff 9,000.00', good_through:'2026-09-30', date_quote:'good through 09/30/2026'}}};
+test('a reviewer reason shows in Evidence and a superseded model answer under the decision, with no model badge', () => {
+  const r = report({answers:[overridden, {question_id:'Q-debit-1', tag:'MCA', funder:'ACME', reason:'fixed debits', answered_by:'model'}]});
+  const [questionCell, answerCell, by, evidence] = judgmentRows(r).find(row => row[0].includes('Q-document-1'));
+  assert.ok(questionCell);
+  assert.match(by, /REVIEWER DECISION/);
+  assert.match(evidence, /<span class="judgment-quote">Reviewer reason: Letter is for a &lt;closed&gt; account\.<\/span>/);
+  assert.doesNotMatch(evidence, /Reason: \s*underwriter\s*</i);
+  assert.ok(answerCell.startsWith('UNRELATED<div class="judgment-superseded"><span class="judgment-superseded-label">Superseded model answer</span>'), answerCell);
+  for (const part of ['PAYOFF · Funder ZED CAP · Amount 9,000.00 · Good through 2026-09-30', '<span class="judgment-text">Model read of the letter.</span>',
+    'Terms “Payoff 9,000.00”', 'Date “good through 09/30/2026”', 'Reason: payoff letter'])
+    assert.ok(answerCell.includes(part), part);
+  assert.doesNotMatch(answerCell, /MODEL JUDGMENT|provenance-model/);
+  // A model answer shows neither: no reviewer reason, no superseded block.
+  const m = judgmentRows(r).find(row => row[0].includes('Q-debit-1'));
+  assert.doesNotMatch(m[1] + m[3], /judgment-superseded|Reviewer reason/);
+});
+
+test('prior_model never counts as a model answer', () => {
+  const r = report({answers:[overridden, {question_id:'Q-credit-1', tag:'REV_DEPOSIT', reason:'underwriter', answered_by:'reviewer', prior_model:{tag:'STRIP_FUNDING'}}]});
+  const p = engineProvenance(r);
+  assert.deepEqual(p.rows.filter(x => x.answer).map(x => x.by), ['reviewer', 'reviewer']);
+  assert.equal(p.classification(r.audit.transactions.find(t => t.txn_id === 't1')), 'reviewer');
+  assert.equal(counts(engineSummary(r, {answers:true, provenance:true})), '<p>2 answers: 2 reviewer · 0 model · 0 source not recorded</p>');
+  const html = engineHTML(r), table = html.slice(html.indexOf('id="engine-judgments"'), html.indexOf('</section>', html.indexOf('id="engine-judgments"')));
+  assert.equal((table.match(/MODEL JUDGMENT/g) || []).length, 0);
+  assert.equal((table.match(/judgment-superseded"/g) || []).length, 2);
+});

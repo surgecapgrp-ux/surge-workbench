@@ -143,3 +143,19 @@ test('the inline stylesheet repeats the Desk tokens and keeps to the design rule
   assert.equal(EXPORT_CSS.match(/overflow-wrap:anywhere/g).length, 1, 'only the 64-character hash may break anywhere');
   assert.doesNotMatch(EXPORT_CSS, /url\(|@import|system-ui/);
 });
+
+// PR #25 (M-A): the export carries the reviewer's reason and the superseded model answer, styled as on the Desk.
+test('the export shows the reviewer reason and the superseded model answer, with their style', () => {
+  const r = report();
+  r.judgments.answers[0] = {question_id:'Q-credit-1', tag:'REV_DEPOSIT', reason:'underwriter', answered_by:'reviewer', reviewer_reason:'Customer deposit, per invoice.',
+    prior_model:{tag:'STRIP_FUNDING', reason:'looks like a funding credit', evidence:{kind:'bank_text', quote:'MOBILE DEPOSIT'}}};
+  r.judgments.answers[1] = {...r.judgments.answers[1], answered_by:'model'};
+  const html = engineHTML(r, meta);
+  assert.match(html, /<td data-label="Evidence"><span class="judgment-quote">Reviewer reason: Customer deposit, per invoice\.<\/span><\/td>/);
+  assert.match(html, /<td data-label="Answer">REV_DEPOSIT<div class="judgment-superseded"><span class="judgment-superseded-label">Superseded model answer<\/span><br>STRIP_FUNDING<br><span class="judgment-quote">Quote “MOBILE DEPOSIT”<\/span><br><span class="judgment-quote">Reason: looks like a funding credit<\/span><\/div><\/td>/);
+  assert.match(html, /\(2 answered · 1 open\)/);
+  assert.equal((markup(html).match(/provenance-model">MODEL JUDGMENT/g) || []).length, 3);   // the Will-pay strip, the read and the one model row
+  assert.match(EXPORT_CSS, /\.judgment-superseded\{[^}]*border-inline-start:\.0625rem solid var\(--line\)[^}]*\}/);
+  const desk = readFileSync(new URL('../desk/style.css', import.meta.url), 'utf8');
+  assert.ok(desk.includes(EXPORT_CSS.match(/\.judgment-superseded\{[^}]*\}/)[0]), 'the Desk and the export style it the same way');
+});

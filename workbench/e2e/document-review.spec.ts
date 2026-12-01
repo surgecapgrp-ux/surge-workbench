@@ -319,8 +319,11 @@ test('"Use model answer" copies the model\'s document terms; only the edited row
   await applied(workbench);
 
   const answers = new Map((await judgments(workbench, page)).map(a => [a.question_id, a]));
+  // PR #25: the model answer the reviewer replaced is kept beside the decision as prior_model.
   expect(answers.get(await idOf(c))).toEqual({question_id:await idOf(c), answered_by:'reviewer', tag:'PAYOFF', funder:'Bluefin',
-    terms:{amount:'9,800.00', quote:PAYOFF_QUOTE, good_through:'2026-01-30', date_quote:DATE_QUOTE}, reason:'underwriter'});
+    terms:{amount:'9,800.00', quote:PAYOFF_QUOTE, good_through:'2026-01-30', date_quote:DATE_QUOTE}, reason:'underwriter',
+    prior_model:{tag:'PAYOFF', funder:'Bluefin Capital', reason:REASON.payoff,
+      terms:{amount:'9,800.00', quote:PAYOFF_QUOTE, good_through:'2026-01-30', date_quote:DATE_QUOTE}}});
   // The untouched model answer stays the model's, its claim to be the reviewer's stripped.
   expect(answers.get(await idOf(p))).toMatchObject({answered_by:'model', tag:'HOLDBACK', funder:'Northwind Advance',
     terms:{amount:'125.00', frequency:'weekly', quote:HOLD_QUOTE}, reason:REASON.holdback});
