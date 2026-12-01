@@ -291,6 +291,20 @@ function subjectOf(q) {
   if (q.type === 'document') return `${q.doc_id ?? ''} · ${q.kind ?? ''}`;
   return '';
 }
+const answerParts = a => [a.tag, a.failure_mode ? `Failure mode ${a.failure_mode}` : '', a.funder ? `Funder ${a.funder}` : '',
+  a.terms ? [a.terms.amount && `Amount ${a.terms.amount}`, a.terms.frequency, a.terms.good_through && `Good through ${a.terms.good_through}`].filter(Boolean).join(' · ') : '']
+  .filter(Boolean).map(esc).join(' · ');
+const quote = (label, ev) => ev?.quote ? `<span class="judgment-quote">${label} “${esc(ev.quote)}”</span>` : '';
+const answerQuotes = a => [quote('Quote', a?.evidence), quote('Terminated', a?.terminated), quote('Terms', a?.terms),
+  quote('Date', a?.terms?.date_quote ? {quote:a.terms.date_quote} : null)];
+const modelReason = a => typeof a?.reason === 'string' && a.reason && !REVIEWER_REASON.test(a.reason) ? `<span class="judgment-quote">Reason: ${esc(a.reason)}</span>` : '';
+const isObject = x => !!x && typeof x === 'object' && !Array.isArray(x);
+// PR #25 (M-A): the model answer a reviewer decision replaced, kept by exparsed as prior_model. Shown under the decision,
+// subordinate to it and with no MODEL JUDGMENT badge: the row has one source, the reviewer (One Meaning Rule).
+function supersededHTML(pm) {
+  const lines = [answerParts(pm), pm.text ? `<span class="judgment-text">${esc(pm.text)}</span>` : '', ...answerQuotes(pm), modelReason(pm)].filter(Boolean);
+  return `<div class="judgment-superseded"><span class="judgment-superseded-label">Superseded model answer</span>${lines.map(l => `<br>${l}`).join('')}</div>`;
+}
 // Rows for the Desk's answers table: Question · Answer · Answered by · Evidence · Status, all escaped.
 export function judgmentRows(report) {
   const prov = engineProvenance(report);
@@ -301,15 +315,14 @@ export function judgmentRows(report) {
     let answerCell;
     if (!a) answerCell = `No answer. Default: ${esc(q?.default ?? '—')}`;
     else {
-      const parts = [a.tag, a.failure_mode ? `Failure mode ${a.failure_mode}` : '', a.funder ? `Funder ${a.funder}` : '',
-        a.terms ? [a.terms.amount && `Amount ${a.terms.amount}`, a.terms.frequency, a.terms.good_through && `Good through ${a.terms.good_through}`].filter(Boolean).join(' · ') : '']
-        .filter(Boolean).map(esc).join(' · ');
+      const parts = answerParts(a);
       answerCell = (parts || '') + (a.text ? `${parts ? '<br>' : ''}<span class="judgment-text">${esc(a.text)}</span>` : '') || '—';
+      if (a.answered_by === 'reviewer' && isObject(a.prior_model)) answerCell += supersededHTML(a.prior_model);
     }
-    const quote = (label, ev) => ev?.quote ? `<span class="judgment-quote">${label} “${esc(ev.quote)}”</span>` : '';
-    const evidence = [quote('Quote', a?.evidence), quote('Terminated', a?.terminated), quote('Terms', a?.terms),
-      quote('Date', a?.terms?.date_quote ? {quote:a.terms.date_quote} : null),
-      typeof a?.reason === 'string' && a.reason && !REVIEWER_REASON.test(a.reason) ? `<span class="judgment-quote">Reason: ${esc(a.reason)}</span>` : ''].filter(Boolean).join('<br>');
+    // The reviewer's own words are labelled apart from a model Reason; the internal "underwriter" marker never shows.
+    const reviewerReason = by === 'reviewer' && typeof a?.reviewer_reason === 'string' && a.reviewer_reason.trim()
+      ? `<span class="judgment-quote">Reviewer reason: ${esc(a.reviewer_reason)}</span>` : '';
+    const evidence = [...answerQuotes(a), modelReason(a), reviewerReason].filter(Boolean).join('<br>');
     return [questionCell, answerCell, provenanceBadge(by), evidence || '—', esc(status)];
   });
 }

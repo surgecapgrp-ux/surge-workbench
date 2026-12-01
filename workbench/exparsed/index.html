@@ -403,10 +403,14 @@
   .uwmodel dd{margin:0; overflow-wrap:anywhere}
   .uwmodel .uwquote{font-family:var(--font-mono)}
   @media (max-width:520px){ .uwmodel dl > div{grid-template-columns:1fr; gap:0} }
+  /* PR #25: the model answer a reviewer decision replaced. Subordinate to the decision: a plain rule, a muted heading, no badge. */
+  .uwmodel.uwsuperseded{border-inline-start:0.0625rem solid var(--uw-line)}
+  .uwsuperseded .uwmodelh{color:var(--uw-muted)}
   @media (pointer:coarse){ .uwpanel select, .uwpanel input, .uwpanel textarea{font-size:1rem} }
   @media (forced-colors:active){
     .uwbadge-model{border:1px dashed CanvasText}
     .uwmodel{border-inline-start:1px dashed CanvasText}
+    .uwmodel.uwsuperseded{border-inline-start:0.0625rem solid CanvasText}
     .uwbadge-reviewer{border:2px solid CanvasText; padding:2px 5px}
   }
   /* Verdict: a flat white panel with the Current marker edge, as the Desk's decision summary. */
@@ -7084,8 +7088,20 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // picks [{ question_id, tag, funder, quote, text }] replace earlier answers for the same question; blank picks are dropped.
     // Every answer written here carries answered_by "reviewer", the only provenance the Desk trusts. Character
     // answers also keep reason "underwriter": the engine reads it for "underwriter reading" in Table 8.
+    // PR #25 (M-A): the reviewer may say why, in up to 300 characters on one line. Not an engine input.
+    function uwReviewerReason(s){ return String(s==null?'':s).replace(/\s+/g,' ').trim().slice(0,300).trim(); }
+    // The model answer a reviewer replaced, kept beside the decision as prior_model. Only the fields a model answer
+    // carries are copied: never answered_by, reviewer_reason or a nested prior_model.
+    var UW_PRIOR_MODEL_KEYS=['tag','failure_mode','funder','text','reason','evidence','terminated','terms'];
+    function uwPriorModel(a){
+      if(!a || typeof a!=='object') return null;
+      var pm={}, any=false;
+      UW_PRIOR_MODEL_KEYS.forEach(function(k){ if(a[k]!==undefined && a[k]!==null){ pm[k]=(typeof a[k]==='object') ? JSON.parse(JSON.stringify(a[k])) : a[k]; any=true; } });
+      return any ? pm : null;
+    }
     function uwReviewJudgments(prev, sha, picks){
-      var mine={}, out=[];
+      var mine={}, out=[], before={};
+      ((prev && prev.answers) || []).forEach(function(a){ if(a && a.question_id) before[a.question_id]=a; });
       picks.forEach(function(p){
         var a={ question_id:p.question_id, answered_by:'reviewer' };
         if(p.type==='character'){
@@ -7114,6 +7130,11 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
           if(UW_NEEDS_QUOTE.test(p.tag)) a.evidence={ kind:'bank_text', quote:String(p.quote||'') };
           a.reason='underwriter';
         } else return;
+        // reason "underwriter" above stays as it is (the engine reads it); the reviewer's own words go in reviewer_reason.
+        var rr=uwReviewerReason(p.reviewer_reason); if(rr) a.reviewer_reason=rr;
+        // A model answer replaced here is kept as prior_model; a reviewer answer changed again keeps the one it had.
+        var pa=before[p.question_id], pm=!pa ? null : pa.answered_by==='model' ? uwPriorModel(pa) : pa.prior_model ? uwPriorModel(pa.prior_model) : null;
+        if(pm) a.prior_model=pm;
         mine[p.question_id]=a;
       });
       ((prev && prev.answers) || []).forEach(function(a){ if(!mine[a.question_id]) out.push(a); });
@@ -7128,14 +7149,15 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       return null;
     }
     // Every parsed model reply passes through here (first call, retry, character read). A model cannot claim
-    // to be the reviewer: its answered_by is replaced with "model", and a reason of "underwriter" is dropped,
-    // because the engine labels a character answer with exactly that reason as the underwriter's reading.
+    // to be the reviewer: its answered_by is replaced with "model", a reason of "underwriter" is dropped,
+    // because the engine labels a character answer with exactly that reason as the underwriter's reading,
+    // and a reviewer_reason or prior_model it sends is dropped too.
     var UW_REVIEWER_REASON=/^\s*underwriter\s*$/i;
     function uwModelAnswers(j){
       j.answers=j.answers.map(function(a){
         if(!a || typeof a!=='object') return a;
         var c=Object.assign({}, a);
-        delete c.answered_by;
+        delete c.answered_by; delete c.reviewer_reason; delete c.prior_model;   // only the review queue writes these
         if(typeof c.reason==='string' && UW_REVIEWER_REASON.test(c.reason)) delete c.reason;
         c.answered_by='model';
         return c;
@@ -9113,31 +9135,35 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         }
         if(it.type==='document') d.appendChild(uwDocumentText(it));
         var m=it.model, useModel=null;
-        if(m){
-          var mb=document.createElement('div'); mb.className='uwmodel';
-          var mh=document.createElement('p'); mh.className='uwmodelh'; mh.textContent='Model answer'; mb.appendChild(mh);
+        // PR #25: an applied answer that replaced a model answer keeps it as prior_model. It is shown as superseded, under
+        // the REVIEWER DECISION badge and with no badge of its own, and "Use model answer" still copies it into the controls.
+        var src=m || (it.applied && it.applied.prior_model && typeof it.applied.prior_model==='object' ? it.applied.prior_model : null);
+        function modelBlock(src, heading){
+          var mb=document.createElement('div'); mb.className='uwmodel'+(src===m ? '' : ' uwsuperseded');
+          var mh=document.createElement('p'); mh.className='uwmodelh'; mh.textContent=heading; mb.appendChild(mh);
           var dl=document.createElement('dl'); mb.appendChild(dl);
           var said=function(label, value, mono){ if(!value) return; var w=document.createElement('div'), dt=document.createElement('dt'), dd=document.createElement('dd');
             dt.textContent=label; dd.textContent=value; if(mono) dd.className='uwquote'; w.appendChild(dt); w.appendChild(dd); dl.appendChild(w); };
           var named=function(code){ return code ? uwTagInfo(code).label+' · '+code : ''; };
           var character=it.type==='character';
-          said(character ? 'Payment behavior' : 'Classification', named(m.tag));
-          if(character) said('Evidence of payment failure', m.failure_mode ? uwTagInfo(m.failure_mode).label : '');
-          said('Funder', m.funder);
-          var mt=(m.terms && typeof m.terms==='object') ? m.terms : {};
+          said(character ? 'Payment behavior' : 'Classification', named(src.tag));
+          if(character) said('Evidence of payment failure', src.failure_mode ? uwTagInfo(src.failure_mode).label : '');
+          said('Funder', src.funder);
+          var mt=(src.terms && typeof src.terms==='object') ? src.terms : {};
           said('Amount', mt.amount!=null && mt.amount!=='' ? String(mt.amount) : '');
           said('Frequency', uwFreqLabel(mt.frequency));
           said('Good through', mt.good_through);
           said('Amount quote', mt.quote, true);
           said('Date quote', mt.date_quote, true);
-          said('Quote', m.evidence && m.evidence.quote, true);
-          said('Termination quote', m.terminated && m.terminated.quote, true);
-          said(character ? 'Read' : 'Answer', m.text);
-          said('Reason', m.reason);
-          useModel=document.createElement('button'); useModel.type='button'; useModel.className='act small uwusemodel'; useModel.textContent='Use model answer';
-          mb.appendChild(useModel);
-          d.appendChild(mb);
+          said('Quote', src.evidence && src.evidence.quote, true);
+          said('Termination quote', src.terminated && src.terminated.quote, true);
+          said(character ? 'Read' : 'Answer', src.text);
+          said('Reason', src.reason);
+          var use=document.createElement('button'); use.type='button'; use.className='act small uwusemodel'; use.textContent='Use model answer';
+          mb.appendChild(use);
+          d.appendChild(mb); return use;
         }
+        if(src) useModel=modelBlock(src, src===m ? 'Model answer' : 'Superseded model answer');
         var f=document.createElement('div'); f.className='uwqf'; d.appendChild(f);
         var row={ question_id:it.question_id };
         function field(label,x,hintText){
@@ -9227,9 +9253,12 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
             else if(!row.funder.value){ var hadF=[it.applied, it.model].filter(function(x){ return x && x.tag==='MCA' && x.funder; })[0]; if(hadF) row.funder.value=hadF.funder; } }
           sel.addEventListener('change', shown); shown();
         }
+        // PR #25: every question takes an optional reason, kept with the decision as reviewer_reason. The engine does not read it.
+        row.reason=input('Reason (optional)',false,'Why you chose this answer, up to 300 characters. Kept with your decision; the engine does not read it.',300);
         // An applied answer is filled back in, so leaving it alone keeps it and changing it replaces it.
         var a=it.applied;
         if(a){
+          if(a.reviewer_reason) row.reason.value=String(a.reviewer_reason);
           if(row.tag && a.tag) row.tag.value=a.tag;
           if(row.mode && a.failure_mode) row.mode.value=a.failure_mode;
           if(row.funder && a.funder) row.funder.value=a.funder;
@@ -9239,16 +9268,17 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         }
         row.it=it; row.base=uwPickKey(row);
         // Copies the model's answer into the controls. The row is then ready to apply as the underwriter's own; nothing applies by itself.
+        // It reads src, the block it sits in: on an applied row it.model is null and src is the superseded prior_model.
         if(useModel) useModel.addEventListener('click', function(){
-          if(row.tag){ row.tag.value=m.tag||''; row.tag.dispatchEvent(new Event('change')); }
-          if(row.mode){ row.mode.value=m.failure_mode||''; row.mode.dispatchEvent(new Event('change')); }
-          if(row.funder && !row.funder.parentElement.hidden) row.funder.value=m.funder||'';
-          if(row.quote && !row.quote.parentElement.hidden) row.quote.value=(row.type==='document' ? (m.terms||{}).quote : m.evidence && m.evidence.quote)||'';
-          if(row.type==='document'){ var mt2=m.terms||{};
+          if(row.tag){ row.tag.value=src.tag||''; row.tag.dispatchEvent(new Event('change')); }
+          if(row.mode){ row.mode.value=src.failure_mode||''; row.mode.dispatchEvent(new Event('change')); }
+          if(row.funder && !row.funder.parentElement.hidden) row.funder.value=src.funder||'';
+          if(row.quote && !row.quote.parentElement.hidden) row.quote.value=(row.type==='document' ? (src.terms||{}).quote : src.evidence && src.evidence.quote)||'';
+          if(row.type==='document'){ var mt2=src.terms||{};
             [[row.amount,mt2.amount],[row.freq,mt2.frequency],[row.through,mt2.good_through]].forEach(function(f){ if(!f[0].parentElement.hidden) f[0].value=f[1]==null?'':String(f[1]); });
             row.through.dispatchEvent(new Event('input'));
             if(!row.dquote.parentElement.hidden) row.dquote.value=mt2.date_quote==null?'':String(mt2.date_quote); }
-          if(row.text) row.text.value=m.text||'';
+          if(row.text) row.text.value=src.text||'';
           refresh(); if(d.offer) d.offer(); (row.tag||row.text).focus();
         });
         $uwQueue.appendChild(d); return row;
@@ -9302,7 +9332,8 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         // Only rows the underwriter changed are written. An untouched model answer stays the model's, and an untouched
         // applied answer stays exactly as it was.
         var picks=rows.filter(uwPickReady).map(function(r){ return { question_id:r.question_id, type:r.type, tag:r.tag&&r.tag.value, funder:r.funder&&r.funder.value, quote:r.quote&&r.quote.value, text:r.text&&r.text.value, failure_mode:r.mode&&r.mode.value,
-          amount:r.amount&&r.amount.value, frequency:r.freq&&r.freq.value, good_through:r.through&&r.through.value, date_quote:r.dquote&&r.dquote.value }; });
+          amount:r.amount&&r.amount.value, frequency:r.freq&&r.freq.value, good_through:r.through&&r.through.value, date_quote:r.dquote&&r.dquote.value,
+          reviewer_reason:r.reason&&r.reason.value }; });
         var j=uwReviewJudgments(uw.judgments, uw.result.questions.ledger_sha256, picks), setAside=null;
         const gen=uw.gen;
         uw.busy=true;
@@ -9336,7 +9367,9 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       });
     }
     function uwPickKey(x){ return [x.tag&&x.tag.value, x.mode&&x.mode.value, x.funder&&x.funder.value, x.quote&&x.quote.value, x.text&&x.text.value,
-      x.amount&&x.amount.value, x.freq&&x.freq.value, x.through&&x.through.value, x.dquote&&x.dquote.value].map(function(v){ return v||''; }).join('\u0001'); }
+      x.amount&&x.amount.value, x.freq&&x.freq.value, x.through&&x.through.value, x.dquote&&x.dquote.value,
+      // PR #25: the reason as Apply would write it, so spaces alone do not make an applied row ready to apply
+      x.reason && uwReviewerReason(x.reason.value)].map(function(v){ return v||''; }).join('\u0001'); }
     // PR #15 4b: a row is ready only when it changed and Apply would write it: a chosen rating or classification
     // ("Unsure" included), or non-blank text on a row without one. uwReviewJudgments drops every other pick.
     function uwPickReady(x){ return uwPickKey(x)!==x.base && !!(x.tag ? x.tag.value : x.text && x.text.value.trim()); }

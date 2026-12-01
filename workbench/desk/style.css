@@ -644,9 +644,13 @@ main{padding:24px}
 .judgment-answers td:first-child{min-width:15rem}
 .judgment-answers td:nth-child(2),.judgment-answers td:nth-child(4){min-width:12rem;max-width:28rem;overflow-wrap:anywhere}
 .judgment-answers td:nth-child(3),.judgment-answers td:nth-child(5){white-space:nowrap}
+/* PR #25: the model answer a reviewer decision replaced. Subordinate to the decision: a hairline rule, muted words, no badge. */
+.judgment-superseded{margin:.5rem 0 0;padding:0 0 0 .5rem;border-inline-start:.0625rem solid var(--line);color:var(--muted);font-size:.75rem}
+.judgment-superseded-label{font-weight:700}
 @media(forced-colors:active){
   .badge.provenance-model{border:1px dashed CanvasText}
   .badge.provenance-reviewer{border:2px solid CanvasText;padding:2px 5px}
+  .judgment-superseded{border-inline-start-color:CanvasText;color:CanvasText}
 }
 
 /* Issue #5a: Desk report typography. Figure columns right-aligned in tabular figures; each fixed gap label has its own

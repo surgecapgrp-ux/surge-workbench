@@ -59,6 +59,8 @@ td.num{white-space:nowrap}
 .judgment-answers td{white-space:normal}
 .judgment-answers td:first-child{min-width:15rem}
 .judgment-answers td:nth-child(3),.judgment-answers td:nth-child(5){white-space:nowrap}
+.judgment-superseded{margin:.5rem 0 0;padding:0 0 0 .5rem;border-inline-start:.0625rem solid var(--line);color:var(--muted);font-size:.75rem}
+.judgment-superseded-label{font-weight:700}
 .cited-rows td:is(:first-child,:nth-child(3)){white-space:nowrap}
 .small{font-size:.75rem;color:var(--muted)}
 .badge{border-radius:4px;display:inline-block;padding:4px 8px;font-size:.75rem;line-height:1.3333;font-weight:700;background:var(--neutral);color:var(--muted);white-space:nowrap}

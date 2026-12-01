@@ -38,7 +38,7 @@ done
 npm run e2e -- --workers=4
 ```
 
-Playwright starts a loopback server on port 4181. It injects the local Pyodide files for the report test. Other browser libraries can still require network access. Without `PYODIDE_DIR`, Playwright skips every test that runs underwriting in the browser. The full run should show **141 passed** and zero skipped.
+Playwright starts a loopback server on port 4181. It injects the local Pyodide files for the report test. Other browser libraries can still require network access. Without `PYODIDE_DIR`, Playwright skips every test that runs underwriting in the browser. The full run should show **147 passed** and zero skipped.
 
 For standalone exparsed browser scripts, set `NODE_PATH` to the absolute path of `workbench/node_modules` after installation. Each script in `exparsed/tests/browser/` accepts a page URL.
 
@@ -46,12 +46,12 @@ For standalone exparsed browser scripts, set `NODE_PATH` to the absolute path of
 
 | Suite | Result |
 | --- | --- |
-| Workbench Node tests | 83 passed |
+| Workbench Node tests | 92 passed |
 | Workbench guide policy | 6 passed |
-| Workbench Chromium | 141 passed |
+| Workbench Chromium | 147 passed |
 | Standalone Desk Node tests | 25 passed |
 | Standalone exparsed parser | 464 passed |
-| Standalone exparsed underwriting | 132 run: 131 passed, 1 skipped (no jsonschema) |
+| Standalone exparsed underwriting | 134 run: 133 passed, 1 skipped (no jsonschema) |
 | Standalone exparsed sample ledgers | 0 worse, 0 changed against `samples-baseline.jsonl` |
 | Standalone exparsed browser scripts | 9 of 9 pass, including `pinned-downloads.js` |
 | Mac OCR endpoints | 17 passed with fake Vision workers (with and without the `caps` command) |
