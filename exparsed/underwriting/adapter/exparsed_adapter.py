@@ -264,7 +264,7 @@ def convert(src, owners):
             dict(account=c["account"], month=m["month"], gross_inflows=m["grossInflows"], partial=m.get("partial", False))
             for c in src.get("computed", [])
             for m in c.get("months", [])
-            if "grossInflows" in m
+            if m.get("grossInflows") is not None
         ],
     )
 

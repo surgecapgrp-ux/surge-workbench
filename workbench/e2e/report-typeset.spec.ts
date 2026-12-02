@@ -54,8 +54,11 @@ test('a real run: figure columns are right-aligned tabular figures, sentences an
     expect(await z.evaluate(el => getComputedStyle(el).color)).toBe(HARBOR);
     await expect(z.locator('.gap')).toHaveCount(0);
   }
-  // The engine's lowercase text is shown verbatim and unstyled.
-  for (const c of cells.filter(c => /^(n\/a|none observed)/.test(c.text))) expect(c.gap, c.text).toBe('');
+  // PR #26: the bundled engine prints its gap labels in capitals, so no lowercase n/a or none observed cell is left,
+  // and every N/A or NONE OBSERVED cell it prints carries the muted treatment.
+  expect(cells.filter(c => /\bn\/a\b|none observed/.test(c.text)).map(c => `Table ${c.table} ${c.column}: ${c.text}`)).toEqual([]);
+  const muted = cells.filter(c => /^(N\/A|NONE OBSERVED)(?=$|[\s(;:,])/.test(c.text));
+  for (const c of muted) expect(c.gap, `Table ${c.table} ${c.column}: ${c.text}`).toContain('gap-muted');
   await expect(workbench.desk.locator('.report-section .gap-dash').first()).toHaveText('—');
   await page.screenshot({path: testInfo.outputPath('typeset-1280.png'), fullPage: true});
 });

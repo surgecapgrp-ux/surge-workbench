@@ -32,11 +32,11 @@ const ROWS = {
         ['OLD CAP', '06/01/25', '$9,000', 'Weekly $500', '09/01/25', 'N', 'closed', '$0.00'],
         ['Total Live Stack', dash, dash, dash, dash, dash, dash, '$10,500'], ['Holdback % of Basis', dash, dash, dash, dash, dash, dash, 'N/A']],
   '4b': [['Peak Handled', 'UNAVAILABLE', 'UNAVAILABLE', 'UNAVAILABLE', 'no qualifying month'], ['Drop Since Peak', '$0', '$0', '$0', 'Peak Holdback 37.0%']],
-  '5': [['Non-MCA Debt Service', '$0', 'none observed', 'No'], ['Owner Draws', 'UNVERIFIED (Fee: $35.00)', 'ZELLE', 'No']],
+  '5': [['Non-MCA Debt Service', '$0', 'NONE OBSERVED', 'No'], ['Owner Draws', 'UNVERIFIED (Fee: $35.00)', 'ZELLE', 'No']],
   '6': [['HEADLINE (min B,C)', '$5,917', '$1,479', '$296', '11.4%'],
         ['Binding Constraint', 'Room C: operating obligations; material uncertainty: SUNCAP FUNDING', dash, dash, dash],
         ['Room D', 'UNAVAILABLE; worst Jun-26', dash, dash, 'N/A']],
-  '7': [['08/13/26', 'CHECK', '$98,000', 'B', 'n/a', 'Paid into overdraft', 'n/a (paid by OD)'], ['08/20/26', 'NSF FEE', 'UNVERIFIED (Fee: $35.00)', 'B', 'N/A', 'fee', 'N/A (OD-only)']],
+  '7': [['08/13/26', 'CHECK', '$98,000', 'N/A (OD-only)', 'N/A', 'Paid into overdraft', 'N/A (paid by OD)'], ['08/20/26', 'NSF FEE', 'UNVERIFIED (Fee: $35.00)', 'B', 'N/A', 'fee', 'N/A (OD-only)']],
   '8': [['YES (UNVERIFIED DATA)', 'UNAVAILABLE', '$1,479', '$296', 'Room C']],
   '9': [['Overdraft days', '3', '08/13/26'], ['NSF/OD fees', '2, $70', 'Aug-26'], ['Lowest balance', '-$3,162', '08/15/26'],
         ['Days below THIN_BALANCE', 'UNAVAILABLE', 'threshold UNAVAILABLE'], ['Commingling', 'NONE OBSERVED', 'sufficient coverage']],
@@ -113,8 +113,10 @@ test('in the Desk body every table gets the right alignment and treatment, and n
   assert.equal(at('6', 'Monthly', 'Room C: operating obligations; material uncertainty: SUNCAP FUNDING').cls, '');
   assert.equal(at('4', 'Monthly Cost', '$0.00').inner, '$0.00');              // zero is a plain Harbor figure
   assert.equal(at('2', 'Stripped Inflows', '$0').inner, '$0');
-  assert.equal(at('5', 'Basis (Counterparty/Evidence)', 'none observed').inner, 'none observed');
-  assert.equal(at('7', 'Tier', 'n/a').inner, 'n/a');
+  // PR #26: the bundled engine prints these in capitals now; lowercase stays plain (cellHTML test above).
+  assert.match(at('5', 'Basis (Counterparty/Evidence)', 'NONE OBSERVED').inner, /gap-muted/);
+  assert.match(at('7', 'Tier', 'N/A').inner, /gap-muted/);
+  assert.match(at('7', 'Cured (≤2bd)?', 'N/A (paid by OD)').inner, /^<span class="gap gap-muted">N\/A<\/span> \(paid by OD\)$/);
   assert.match(at('4', 'Last Debit', 'UNAVAILABLE').inner, /gap-review/);
   assert.match(at('9', 'Value', 'NONE OBSERVED').inner, /gap-muted/);
   // Headers of figure columns align with their figures; others stay left.
@@ -133,4 +135,15 @@ test('the answer strip uses the same treatment; without the option nothing chang
   assert.equal(text(strip), text(engineSummary(r, {answers:true})));
   for (const html of [engineSummary(r), engineSummary(r, {answers:true}), engineBody(r), engineBody(r, {anchors:true})])
     assert.doesNotMatch(html, /<t[dh][^>]*class="num"|gap-|nobr/);
+});
+
+// PR #26 (Slice 2): the bundled engine's printed strings carry no lowercase gap label. Comments may still use the words.
+test('the bundled engine prints no lowercase n/a or none observed', () => {
+  const code = bundled.split('\n').map(line => line.replace(/^\s*#.*$/, '')).join('\n');
+  const strings = [...code.matchAll(/(?:f|rf|fr|r)?("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')/g)].map(m => m[1]);
+  assert.ok(strings.length > 1000, 'string literals found');
+  assert.deepEqual(strings.filter(s => /\bn\/a\b|none observed/.test(s)), []);
+  for (const label of ['"NONE OBSERVED" if n else "UNAVAILABLE"', 'cured="N/A (paid by OD)"', '"NONE OBSERVED" if self.counted else "INDETERMINATE"'])
+    assert.ok(bundled.includes(label), label);
+  assert.doesNotMatch(bundled, /tiers\['T3'\]\}, n\/a/);
 });
