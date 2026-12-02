@@ -335,5 +335,28 @@ class HeadlessParseTest(unittest.TestCase):
         self.assertTrue(out['tables'] and out['audit'] and out['report'])
 
 
+class Pr27Test(unittest.TestCase):
+    def test_duplicate_statement_is_not_counted_twice(self):
+        s = statement(3, 1000, 5000)
+        # What the page exports for the same statement loaded twice (lgOwnRows): the copy keeps no rows.
+        dup = dict(s, name='month-3 (1).pdf', rows=[], rowsOmitted='1 rows on dates covered by month-3.pdf (same transactions; omitted)')
+        one, two = (run(files)['audit']['months'] for files in ([s], [s, dup]))
+        self.assertEqual(two, one)
+        self.assertEqual((two[0]['gross'], two[0]['counted']), ('5000.00', True))
+
+    def test_unnumbered_file_meets_its_computed_figures(self):
+        s = dict(statement(3, 1000, 5000), name='foo.pdf', accountKey=None, accountLast4=None)
+        def src(gross):
+            return dict(format='ledger-v1', files=[s], computed=[dict(account='unknown:foo.pdf', notes=['no account number found in this file'],
+                                                                     months=[dict(month='2026-03', grossInflows=gross)])])
+        led = json.loads(adapter.normalized(json.dumps(src(5000.00))))
+        self.assertIn('no account number found in this file', led['accounts'][0]['integrity_note'])
+        self.assertEqual(json.loads(adapter.page_run(json.dumps(src(5000.00))))['audit']['exparsed_crosscheck'],
+                         dict(months_compared=1, mismatches=[]))
+        bad = json.loads(adapter.page_run(json.dumps(src(4900.00))))
+        self.assertEqual(len(bad['audit']['exparsed_crosscheck']['mismatches']), 1)
+        self.assertIn('Gross credits Mar-26: engine $5,000.00, Exparsed computed $4,900.00', bad['report'])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -60,6 +60,11 @@ def fed_holidays(year):
     return sorted(d.isoformat() for d in days)
 
 
+def computed_acct(a):
+    """The page keys an unnumbered file's computed figures "unknown:<name>"; this adapter keys that file "file <name>"."""
+    return f"file {a[8:]}" if a.startswith("unknown:") else a
+
+
 def fail(msg):
     sys.exit(f"adapter: {msg}")
 
@@ -229,7 +234,7 @@ def convert(src, owners):
         notes += [
             n
             for c in src.get("computed", [])
-            if c["account"] == last4
+            if computed_acct(c["account"]) == last4
             for n in c.get("notes", [])
         ]
         shown = files[0].get("accountLast4")
@@ -269,7 +274,7 @@ def convert(src, owners):
         documents=documents,
         # Exparsed's own gross credits per month; the engine cross-checks its sums against them.
         exparsed_computed=[
-            dict(account=c["account"], month=m["month"], gross_inflows=m["grossInflows"], partial=m.get("partial", False))
+            dict(account=computed_acct(c["account"]), month=m["month"], gross_inflows=m["grossInflows"], partial=m.get("partial", False))
             for c in src.get("computed", [])
             for m in c.get("months", [])
             if m.get("grossInflows") is not None

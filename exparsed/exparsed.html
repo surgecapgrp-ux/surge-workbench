@@ -4585,6 +4585,7 @@ import json
 import sys
 import traceback
 from collections import Counter, defaultdict
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -4608,39 +4609,23 @@ DOC_KINDS = {
     "payment processor report": "processor_report",
 }
 DOC_TEXT_CAP = 40000  # characters per document sent to the model; quotes are checked against the same text
-# Federal Reserve holidays. Saturday holidays are not observed by the Fed. Extend each year.
-HOLIDAYS = [
-    "2025-01-01",
-    "2025-01-20",
-    "2025-02-17",
-    "2025-05-26",
-    "2025-06-19",
-    "2025-07-04",
-    "2025-09-01",
-    "2025-10-13",
-    "2025-11-11",
-    "2025-11-27",
-    "2025-12-25",
-    "2026-01-01",
-    "2026-01-19",
-    "2026-02-16",
-    "2026-05-25",
-    "2026-06-19",
-    "2026-09-07",
-    "2026-10-12",
-    "2026-11-11",
-    "2026-11-26",
-    "2026-12-25",
-    "2027-01-01",
-    "2027-01-18",
-    "2027-02-15",
-    "2027-05-31",
-    "2027-07-05",
-    "2027-09-06",
-    "2027-10-11",
-    "2027-11-11",
-    "2027-11-25",
-]
+def fed_holidays(year):
+    """Federal Reserve holidays: a fixed date on Sunday moves to Monday; on Saturday the Fed does not observe it."""
+    def nth(month, weekday, n):  # n-th weekday of the month; n=-1 is the last
+        d = date(year, month + (n < 0), 1) - timedelta(days=1) if n < 0 else date(year, month, 1)
+        step = -1 if n < 0 else 1
+        while d.weekday() != weekday:
+            d += timedelta(days=step)
+        return d + timedelta(weeks=n - 1 if n > 0 else n + 1)
+    fixed = [date(year, m, d) for m, d in ((1, 1), (6, 19), (7, 4), (11, 11), (12, 25))]
+    days = [d + timedelta(days=1) if d.weekday() == 6 else d for d in fixed if d.weekday() != 5]
+    days += [nth(1, 0, 3), nth(2, 0, 3), nth(5, 0, -1), nth(9, 0, 1), nth(10, 0, 2), nth(11, 3, 4)]
+    return sorted(d.isoformat() for d in days)
+
+
+def computed_acct(a):
+    """The page keys an unnumbered file's computed figures "unknown:<name>"; this adapter keys that file "file <name>"."""
+    return f"file {a[8:]}" if a.startswith("unknown:") else a
 
 
 def fail(msg):
@@ -4789,7 +4774,7 @@ def convert(src, owners):
         notes += [
             n
             for c in src.get("computed", [])
-            if c["account"] == last4
+            if computed_acct(c["account"]) == last4
             for n in c.get("notes", [])
         ]
         shown = files[0].get("accountLast4")
@@ -4807,15 +4792,15 @@ def convert(src, owners):
         )
     if not accounts:
         fail("no statement files with rows")
-    # A missing year would count its holidays as business days and shift every window silently.
-    years = {y for a in accounts for p in a["statements"] for y in range(int(p["start"][:4]), int(p["end"][:4]) + 1)}
-    missing = sorted(years - {int(h[:4]) for h in HOLIDAYS})
-    if missing:
-        fail(f"no Federal Reserve holidays for {', '.join(map(str, missing))}; add them to HOLIDAYS")
+    # Search windows cross year ends, so holidays cover a year either side of every statement and posted date.
+    years = [int(d[:4]) for a in accounts for p in a["statements"] for d in (p["start"], p["end"])]
+    years += [int(t["date"][:4]) for t in txns]
+    if not 2000 <= min(years) <= max(years) <= 2100:
+        fail(f"statement years {min(years)}-{max(years)} are outside 2000-2100")
     return dict(
         schema="uw-ledger/1",
         owner_names=owners,
-        holidays=HOLIDAYS,
+        holidays=[h for y in range(min(years) - 1, max(years) + 2) for h in fed_holidays(y)],
         sources_unread=unread,
         accounts=accounts,
         transactions=txns,
@@ -4827,7 +4812,7 @@ def convert(src, owners):
         documents=documents,
         # Exparsed's own gross credits per month; the engine cross-checks its sums against them.
         exparsed_computed=[
-            dict(account=c["account"], month=m["month"], gross_inflows=m["grossInflows"], partial=m.get("partial", False))
+            dict(account=computed_acct(c["account"]), month=m["month"], gross_inflows=m["grossInflows"], partial=m.get("partial", False))
             for c in src.get("computed", [])
             for m in c.get("months", [])
             if m.get("grossInflows") is not None
@@ -10408,7 +10393,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var own={}, kind={};
       function acctOf(L){ return lgAcct4(L); }
       list.filter(function(f){ return f._ledger && f._ledger.cls==='statement' && f._ledger.period; })
-        .sort(function(a,b){ return a._ledger.period.start<b._ledger.period.start?-1:1; })
+        .sort(function(a,b){ var x=a._ledger.period.start, y=b._ledger.period.start; return x<y?-1:x>y?1:0; })   // ties keep load order: the first copy owns
         .forEach(function(f){ var L=f._ledger, a=acctOf(L); lgDays(L.period.start, L.period.end).forEach(function(d){ var k=a+'|'+d; if(!own[k]){ own[k]=f.name; kind[k]='full'; } }); });
       list.filter(function(f){ return f._ledger && f._ledger.cls==='printout'; })
         .sort(function(a,b){ return (a._ledger.filter?1:0)-(b._ledger.filter?1:0); })
@@ -10655,11 +10640,13 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     }
     // The rows a file speaks for: printout rows on dates another file covers are the same
     // transactions twice. Used by the export and by the chat tools, so both see the same rows.
+    // A statement's row dated before its period (a fee only the next statement lists, MESSY 27) is not a repeat: only rows inside its period yield to the day's owner.
+    function lgOwnsRow(L, r){ return L.cls==='printout' || !!(L.period && r.date>=L.period.start && r.date<=L.period.end); }
     function lgOwnRows(f, L, OWN){
       var rows=L.rows||[];
-      if(L.cls!=='printout') return { rows:rows, omitted:null };
+      if(L.cls!=='printout' && L.cls!=='statement') return { rows:rows, omitted:null };   // a statement on days an earlier statement owns (the same one loaded twice, an interim) repeats its rows
       var a4=OWN.acctOf(L), by={}, drop={};
-      var keep=rows.filter(function(r){ if(r.date==='PENDING'||!r.date) return true; var o=OWN.own[a4+'|'+r.date]; if(o && o!==f.name){ by[o]=(by[o]||0)+1; (drop[o]=drop[o]||[]).push(r); return false; } return true; });
+      var keep=rows.filter(function(r){ if(r.date==='PENDING'||!r.date) return true; var o=OWN.own[a4+'|'+r.date]; if(o && o!==f.name && lgOwnsRow(L, r)){ by[o]=(by[o]||0)+1; (drop[o]=drop[o]||[]).push(r); return false; } return true; });
       return { dropped:keep.length<rows.length ? Object.keys(drop).map(function(o){ return { ownedBy:o, rows:drop[o] }; }) : null, rows:keep, omitted:keep.length<rows.length ? Object.keys(by).map(function(o){ return by[o]+' rows on dates covered by '+o; }).join('; ')+' (same transactions; omitted)'
                                                      : (L.carriedOmission||null) };   // carriedOmission survives repeated export/import
     }
@@ -10780,7 +10767,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var notes=[];
       if(/^unknown:/.test(acct)) notes.push('no account number found in this file, so its figures are not combined with any other file');
       if(/^unresolved:/.test(acct)) notes.push(files[0].name+': '+files[0]._ledger.acctUnresolved+', so its figures are not combined with any other file');
-      var st=files.filter(function(f){ return f._ledger.cls==='statement' && f._ledger.period; }).sort(function(a,b){ return a._ledger.period.start<b._ledger.period.start?-1:1; });
+      var st=files.filter(function(f){ return f._ledger.cls==='statement' && f._ledger.period; }).sort(function(a,b){ var x=a._ledger.period.start, y=b._ledger.period.start; return x<y?-1:x>y?1:0; });
       var pr=files.filter(function(f){ return f._ledger.cls==='printout'; });
       // de-duplicate identical statement periods (same statement uploaded twice)
       var seenP={}; st=st.filter(function(f){ var k=f._ledger.period.start+'|'+f._ledger.period.end; if(seenP[k]){ notes.push(f.name+' has the same period as '+seenP[k]+'; ignored as a duplicate'); return false; } seenP[k]=f.name; return true; });
@@ -10789,11 +10776,14 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       // unverifiedDay: each day a file that is not verified covers, and which files (a month with any is withheld)
       var rows=[], covered={}, printed={}, verifiedDay={}, unverifiedFiles=[], coverKind={}, unverifiedDay={};
       function unver(d, name){ var u=unverifiedDay[d]=unverifiedDay[d]||[]; if(u.indexOf(name)<0) u.push(name); }
+      // Statements: one file owns each day too (an interim inside a full month, the same one loaded twice), as in lgOwnRows.
+      var OWN=lgOwnership(files, true);
       st.forEach(function(f){
-        var L=f._ledger, ok=L.status==='verified'; if(!ok) unverifiedFiles.push(f.name);
-        lgDays(L.period.start, L.period.end).forEach(function(d){ covered[d]=f.name; coverKind[d]='full'; if(ok) verifiedDay[d]=1; else unver(d, f.name); });
-        L.rows.forEach(function(r){ rows.push({ date:r.date, signed:r.signed, cents:r.cents, section:r.section, desc:r.desc, page:r.page, file:f.name }); });
-        Object.keys(L.daily||{}).forEach(function(d){ var own=d>=L.period.start && d<=L.period.end; if(own || !printed[d]) printed[d]={ cents:L.daily[d].cents, src:f.name, own:own }; });
+        var L=f._ledger, ok=L.status==='verified', mine=function(d){ return OWN.own[acct+'|'+d]===f.name; };
+        var days=lgDays(L.period.start, L.period.end).filter(mine); if(!ok && days.length) unverifiedFiles.push(f.name);
+        days.forEach(function(d){ covered[d]=f.name; coverKind[d]='full'; if(ok) verifiedDay[d]=1; else unver(d, f.name); });
+        L.rows.forEach(function(r){ var o=OWN.own[acct+'|'+r.date]; if(!(o && o!==f.name && lgOwnsRow(L, r))) rows.push({ date:r.date, signed:r.signed, cents:r.cents, section:r.section, desc:r.desc, page:r.page, file:f.name }); });
+        Object.keys(L.daily||{}).forEach(function(d){ var own=d>=L.period.start && d<=L.period.end && mine(d); if(own || !printed[d]) printed[d]={ cents:L.daily[d].cents, src:f.name, own:own }; });
       });
       // A day-end a statement prints for a day outside its period ("Jun 30 -$11,547.01" opening United
       // Bank's July "Balance By Date", after fees dated Jun 30 that July lists) is not that day's
@@ -10802,7 +10792,6 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       // Printouts: one file owns each date (see lgOwnership). A filtered view (credits only)
       // proves nothing about debits or balances on its days, so those days are never "verified".
       // (and a printout that is not itself verified, a credits-only view included, withholds its months' figures)
-      var OWN=lgOwnership(files, true);
       pr.toSorted(function(a,b){ return (a._ledger.filter?1:0)-(b._ledger.filter?1:0); }).forEach(function(f){
         var L=f._ledger, ok=L.status==='verified'||((L.status==='untestable'||L.status==='partial')&&!!L.filter); if(L.status!=='verified') unverifiedFiles.push(f.name);
         var posted=L.rows.filter(function(r){ return r.date && r.date!=='PENDING'; });
