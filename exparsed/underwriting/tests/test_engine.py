@@ -1112,6 +1112,23 @@ class RealDataShapes(unittest.TestCase):
         self.assertEqual(out["accounts"][0]["integrity"], "Pass")
         uw.underwrite(raw(out))
 
+    def test_adapter_skips_a_withheld_computed_month(self):
+        # Slice 5c-A (D3): exparsed withholds the figures of a month a non-verified file covers (null, never estimated).
+        sys.path.insert(0, str(ROOT / "adapter"))
+        import exparsed_adapter
+
+        src = {"format": "ledger-v1", "files": [dict(
+            name="a.pdf", accountLast4="9805", status="verified", checks=[], provenance=None,
+            period={"start": "2026-06-01", "end": "2026-06-30"}, columns="date|section|amount|balance|page|description",
+            rows=["2026-06-02|dep|100.00|100.00|1|SQUARE"])],
+            "computed": [{"account": "9805", "notes": [], "months": [
+                {"month": "2026-05", "verified": False, "adb": None, "grossInflows": None, "depositCount": None,
+                 "grossOutflows": None, "withheldBecause": ["b.pdf"]},
+                {"month": "2026-06", "verified": True, "partial": False, "grossInflows": 100.0}]}]}
+        out = exparsed_adapter.convert(src, [])
+        self.assertEqual([(c["month"], c["gross_inflows"]) for c in out["exparsed_computed"]], [("2026-06", 100.0)])
+        uw.underwrite(raw(out))  # no InvalidOperation from a null gross_inflows
+
     def test_adapter_keeps_accounts_that_share_last4_apart(self):
         # 2026-11-09 review, finding 3: two different account numbers ending 1234 were one engine account.
         sys.path.insert(0, str(ROOT / "adapter"))

@@ -140,3 +140,12 @@ test('row splitting and wrong packages', ()=>{
   assert.throws(()=>convertHandoff({format:HANDOFF_FORMAT, ledger:{format:'other'}}), /no exparsed ledger/);
   assert.deepEqual(crossFor({crossFile:[{check:'x',result:'pass',files:['a.pdf']}]}, 'a.pdf'), []);
 });
+
+test('PR #29: the additive ledger-v1 file fields change nothing in the conversion', ()=>{
+  const rich = ledger();
+  rich.files.forEach(f=>Object.assign(f, { reading:'text layer', ocrPagesUsed:[2], accountLink:{ statement:'s.pdf', opening:1500, firstDate:'2026-01-05' },
+    opticalRepairs:[{ field:'p1 r2 amount', page:1, read:'206.00', taken:'200.00', source:'vision' }],
+    omittedRows:[{ ownedBy:'s.pdf', rows:['2026-01-05|dep|100.00||1|Deposit'] }] }));
+  const noIds = out => JSON.parse(JSON.stringify(out, (k, v)=>k==='id'||k==='sourceId' ? undefined : v));   // ids are fresh UUIDs per run
+  assert.deepEqual(noIds(convertHandoff(pkg(rich))), noIds(convertHandoff(pkg())));
+});

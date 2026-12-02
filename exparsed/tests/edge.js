@@ -165,6 +165,16 @@ print((r10.length===2 && r10[0].cents===263887 && r10[0].desc==='1056' && r10[1]
   eq('E17d a chain that mostly holds beats untestable; one that does not, does not', [lgReadingBetter({ status:'breaks', checks:[chain(20, 1)] }, { status:'untestable', checks:[] }), lgReadingBetter({ status:'breaks', checks:[chain(20, 5)] }, { status:'untestable', checks:[] })], [true, false]);
   eq('E17e bare statuses tie and keep the earlier reading', [lgReadingBetter({ status:'breaks' }, { status:'breaks' }), lgReadingBetter({ status:'breaks', checks:[fail] }, { status:'breaks', checks:[fail, fail] })], [false, true]);
   eq('E17f rank decides first; nothing beats nothing', [lgReadingBetter({ status:'partial' }, b1), lgReadingBetter(b1, { status:'partial' }), lgReadingBetter(b1, null), lgReadingBetter(null, b1), lgReadingBetter({ status:'verified' }, { status:'verified' })], [true, false, true, false, false]);
+  // Slice 5a: the daily roll-forward counts the printed day-ends it tested, so a reading that loses the daily block
+  // (its daily check untestable) cannot win on fewer breaks: it tests fewer printed balances.
+  var daily=lgFinalize(lgParseColumnar(chase)).checks.filter(function(c){ return /^daily roll-forward/.test(c.check); })[0];
+  var dBreak={ check:daily.check, full:true, result:'break', tested:daily.tested, detail:'' }, dNone={ check:daily.check, result:'untestable', detail:'' };
+  var withDaily={ status:'breaks', checks:[dBreak, chain(20, 2), pass] }, lostDaily={ status:'breaks', checks:[dNone, chain(20, 1), pass] };
+  eq('E17g the daily check counts its day-ends; losing the daily block does not win', [daily.tested>0, daily.breakCount===undefined, lgTestedBalances({ checks:[daily] })===daily.tested,
+    lgReadingBetter(lostDaily, withDaily), lgReadingBetter(withDaily, lostDaily)], [true, true, true, false, false]);
+  // lgChainMostlyHolds reads the running-balance chain only, whatever the order of the checks
+  eq('E17h a daily check never stands in for the running-balance chain', [lgChainMostlyHolds({ checks:[dBreak, chain(20, 1)] }), lgChainMostlyHolds({ checks:[{ check:daily.check, result:'pass', tested:30, breakCount:0 }] }),
+    lgReadingBetter({ status:'breaks', checks:[dBreak] }, { status:'untestable', checks:[] })], [true, false, false]);
 })();
 // E18: the fixed layouts and the general reader run after a reading with rows that does not reconcile
 // (one stray dated line the columnar reader took), on the text layer and on Mac OCR's pages
@@ -211,6 +221,18 @@ print((r10.length===2 && r10[0].cents===263887 && r10[0].desc==='1056' && r10[1]
   print((lgHybridPages(text.slice(0,1), ocr.slice(0,1), function(){ return null; })===null && lgHybridPages(text, ocr.slice(0,1), function(){ return null; })===null ? 'PASS ' : 'FAIL ')+'E19e one page, or page counts that differ: no splice');
   var calls=0; lgHybridPages(text, ocr, function(p){ calls++; return lgFinalize(lgParseColumnar(p)); }, t, o);
   print((calls<=2 ? 'PASS ' : 'FAIL ')+'E19f the search stops at the first splice that reconciles  '+calls+' read(s)');
+  // Slice 5a: a text layer that does not read as words (a broken font map) is never spliced in
+  var read=function(p){ return lgFinalize(lgParseColumnar(p)); };
+  var S=lgBuild({ type:'pdf', pages:text, ocrPages:ocr, suspectText:true });
+  print((lgHybridPages(text, ocr, read, t, o, true)===null && !S.hybridPages && !/OCR used on p\./.test(S.note||'') && S.status!=='verified' ? 'PASS ' : 'FAIL ')
+    +'E19g suspectText: no splice from the text layer  '+S.status+' '+(S.note||''));
+  // a page whose text does not read as words always comes from OCR: with p2 suspect the splice is still text p1 + OCR p2;
+  // with p1 suspect, OCR p1 is forced and no splice reconciles
+  var H2=lgHybridPages(text, ocr, read, t, o, [2]), H1=lgHybridPages(text, ocr, read, t, o, [1]), B1=lgBuild({ type:'pdf', pages:text, ocrPages:ocr, suspectPages:[1] });
+  print((H2 && H2.status==='verified' && JSON.stringify(H2.hybridPages)==='[2]' && H1 && H1.status!=='verified' && H1.hybridPages.indexOf(1)>=0
+    && B1.status!=='verified' && !(B1.hybridPages && B1.hybridPages.indexOf(1)<0)
+    && JSON.stringify([lgTextPageTrusted({}, 0), lgTextPageTrusted({ suspectPages:[2] }, 1), lgTextPageTrusted({ suspectPages:[2] }, 0), lgTextPageTrusted({ suspectText:true }, 0)])==='[true,false,true,false]' ? 'PASS ' : 'FAIL ')
+    +'E19h suspectPages are spliced from OCR only, and their text is never offered as alternatives  '+(H1&&H1.status)+' '+B1.status);
 })();
 // E20: lgResolveOpticalBreaks. A Mac OCR page misread a figure that Vision (or a second reading) also
 // read another way: the other reading is tried against the failed checks and taken only when it alone
@@ -675,4 +697,388 @@ print((r10.length===2 && r10[0].cents===263887 && r10[0].desc==='1056' && r10[1]
   var f=lgBuild({ type:'pdf', pages:[pg(fL)] });
   t('f read by position, a check and a slip in the list: verified, both notes', f.status==='verified' && f.rows.length===6 && /columns read by position/.test(f.note||'')
     && /2 check-list entries repeat items of the account activity \(1 as a debit by amount, dates differ; 1 deposit slip as a credit on its date; \$750\.00\)/.test(f.note||''), brief(f));
+})();
+// E24-E28 (Slice 5a): Pattern C OCR lines and lgSplitRun. Every line is synthetic.
+(function(){
+  function eq(name, got, want){ var g=JSON.stringify(got), w=JSON.stringify(want); print((g===w?'PASS ':'FAIL ')+name+'  '+g); }
+  var texts=function(ln){ return ln.items.map(function(it){ return it.s; }); };
+  // E24: a heading framed on both sides by a decorative rule reads as that heading; a rule on one side only does not
+  eq('E24a framed headings, both sides stripped', [lgSectionOf('_..... MISC DEBITS ------'), lgSectionOf('====== DEPOSITS ======'), lgSectionOf('•••• OTHER CREDITS ~~~~')],
+    [lgSectionOf('MISC DEBITS'), lgSectionOf('DEPOSITS'), lgSectionOf('OTHER CREDITS')]);
+  eq('E24b a one-sided or empty frame is left alone', [lgSectionOf('MISC DEBITS ......'), lgSectionOf('______ 01/05 100.00 ______'), lgSectionOf('------ ------')], [null, null, null]);
+  // E25: a row date read with a space beside its slash, on a line that prints an amount
+  eq('E25a spaced row dates are closed up when the line has an amount', [
+    lgCleanLine({ text:'', items:[{ s:'09/ 14 DEPOSIT', x:50, w:80 }, { s:'100.00', x:400, w:30 }] }).text,
+    lgCleanLine({ text:'', items:[{ s:'9 /14 ACH CREDIT', x:50, w:80 }, { s:'1,250.00', x:400, w:40 }] }).text,
+    texts(lgCleanLine({ text:'', items:[{ s:'09/', x:50, w:15 }, { s:'14 DEPOSIT', x:68, w:60 }, { s:'100.00', x:400, w:30 }] }))],
+    ['09/14 DEPOSIT 100.00', '9/14 ACH CREDIT 1,250.00', ['09/14', 'DEPOSIT', '100.00']]);
+  eq('E25b without an amount, or when no date results, the line is left alone', [
+    lgCleanLine({ text:'09/ 14 DEPOSIT', items:[{ s:'09/ 14 DEPOSIT', x:50, w:80 }] }).text,
+    lgCleanLine({ text:'13/ 45 REF 100.00', items:[{ s:'13/ 45 REF', x:50, w:80 }, { s:'100.00', x:400, w:30 }] }).text],
+    ['09/ 14 DEPOSIT', '13/ 45 REF 100.00']);
+  // E26: the same date read twice over itself (a copy 1pt wide, or spaced differently): the wider run is kept
+  eq('E26 overlapping duplicate date runs keep the wider run', [
+    lgCleanLine({ text:'', items:[{ s:'09/14', x:50, w:1 }, { s:'09/14', x:50.5, w:30 }, { s:'DEPOSIT', x:90, w:40 }, { s:'100.00', x:400, w:30 }] }).items[0],
+    lgCleanLine({ text:'', items:[{ s:'09/ 14', x:50, w:1 }, { s:'09/14', x:49, w:30 }, { s:'DEPOSIT', x:90, w:40 }, { s:'100.00', x:400, w:30 }] }).items[0],
+    lgCleanLine({ text:'', items:[{ s:'09/14', x:50, w:30 }, { s:'09/14', x:50.5, w:1 }, { s:'DEPOSIT', x:90, w:40 }, { s:'100.00', x:400, w:30 }] }).items.length],
+    [{ s:'09/14', x:50.5, w:30 }, { s:'09/14', x:49, w:30 }, 3]);
+  // E27: lgSplitRun keeps a comma year with its date
+  eq('E27a "Sep 14, 2026" keeps its year', lgSplitRun('Sep 14, 2026 DEPOSIT 100.00').map(function(p){ return p.s; }), ['Sep 14, 2026', 'DEPOSIT', '100.00']);
+  eq('E27b without the comma the year is not taken', lgSplitRun('Sep 14 2026 DEPOSIT 100.00').map(function(p){ return p.s; }), ['Sep 14', '2026 DEPOSIT', '100.00']);
+  // E28: lgSplitRun gives a lone "$" or "-$" to the amount after it
+  eq('E28a a stray $ joins the amount', lgSplitRun('09/14 DEPOSIT $ 100.00'), [{ s:'09/14', at:0 }, { s:'DEPOSIT', at:6 }, { s:'$100.00', at:14 }]);
+  eq('E28b a stray -$ joins the amount; a $ before words stays', [lgSplitRun('09/14 FEE -$ 12.00').map(function(p){ return p.s; }), lgSplitRun('09/14 PAID $ TO VENDOR 12.00').map(function(p){ return p.s; })],
+    [['09/14', 'FEE', '-$12.00'], ['09/14', 'PAID $ TO VENDOR', '12.00']]);
+})();
+// E29-E32 (Slice 5b): a lone leading sign, the horizontal Opening / Closing / Deposits / Withdrawals summary, and
+// tables that print the date second ("Description | Date | Status | Amount | Balance"). Every line is synthetic.
+(function(){
+  function eq(name, got, want){ var g=JSON.stringify(got), w=JSON.stringify(want); print((g===w?'PASS ':'FAIL ')+name+'  '+g); }
+  var texts=function(ln){ return ln.items.map(function(it){ return it.s; }); };
+  var AM=R(450), BL=R(530), P=L([at('Statement Period 09/01/2026 to 09/30/2026',300)]);
+  // E29: a "-" run a few points before an unsigned amount is its sign
+  eq('E29a a lone leading sign within 1.5 characters joins the amount', [
+    texts(lgCleanLine({ text:'', items:[{ s:'09/14', x:50, w:25 }, { s:'Fee', x:100, w:15 }, { s:'-', x:400, w:5 }, { s:'$100.00', x:410, w:35 }] })),
+    texts(lgCleanLine({ text:'', items:[{ s:'09/14', x:50, w:25 }, { s:'Refund', x:100, w:30 }, { s:'+', x:400, w:5 }, { s:'12.50', x:407, w:25 }] })),
+    texts(lgCleanLine({ text:'', items:[{ s:'09/14', x:50, w:25 }, { s:'Fee', x:100, w:15 }, { s:'−', x:400, w:5 }, { s:'1,000.00', x:411, w:40 }] }))],
+    [['09/14', 'Fee', '-$100.00'], ['09/14', 'Refund', '+12.50'], ['09/14', 'Fee', '−1,000.00']]);
+  eq('E29b a wide gap, words, or an amount already signed are left alone', [
+    texts(lgCleanLine({ text:'', items:[{ s:'09/14', x:50, w:25 }, { s:'Fee', x:100, w:15 }, { s:'-', x:400, w:5 }, { s:'$100.00', x:420, w:35 }] })),
+    texts(lgCleanLine({ text:'', items:[{ s:'09/14', x:50, w:25 }, { s:'-', x:100, w:5 }, { s:'ACH', x:107, w:15 }, { s:'100.00', x:400, w:30 }] })),
+    texts(lgCleanLine({ text:'', items:[{ s:'09/14', x:50, w:25 }, { s:'Fee', x:100, w:15 }, { s:'-', x:400, w:5 }, { s:'-100.00', x:407, w:35 }] }))],
+    [['09/14', 'Fee', '-', '$100.00'], ['09/14', '-', 'ACH', '100.00'], ['09/14', 'Fee', '-', '-100.00']]);
+  // E30: "Opening Balance | Closing Balance | Deposits | Withdrawals" over its figures
+  var sum=function(labs){ var S=lgParseColumnar([{ lines:[P, L(labs.map(function(l, i){ return at(l, 50+i*120); })), L(['$1,000.00','$1,295.00','$500.00','$205.00'].map(function(f, i){ return at(f, 50+i*120); }))] }]).summary;
+    return [S.beginning, S.ending, S.aggregate||null]; };
+  eq('E30a the horizontal Opening / Closing / Deposits / Withdrawals summary is read', [sum(['OPENING BALANCE','CLOSING BALANCE','DEPOSITS','WITHDRAWALS']), sum(['Opening Balance','Closing Balance','Deposits','Withdrawals'])],
+    [[100000, 129500, { credit:{ count:null, total:50000 }, debit:{ count:null, total:20500 } }], [100000, 129500, { credit:{ count:null, total:50000 }, debit:{ count:null, total:20500 } }]]);
+  eq('E30b labels that name no opening and closing balance are not read', [sum(['Opening Date','Closing Date','Deposits','Withdrawals']), sum(['Deposits','Withdrawals','Fees','Interest'])],
+    [[undefined, undefined, null], [undefined, undefined, null]].map(function(x){ return JSON.parse(JSON.stringify(x)); }));
+  // E31: "Description | Date | Status | Amount | Balance", newest first
+  function hdr(){ return L([at('Description',50), at('Date',250), at('Status',320), AM('Amount'), BL('Balance')]); }
+  function row(d, dt, st, a, b, sep){ var it=[at(d,50), at(dt,250), at(st,320)]; if(sep){ it.push(I('-', 400, 5)); it.push(I(a, 410, 40)); } else it.push(AM(a)); if(b) it.push(BL(b)); return L(it); }
+  var BE=[L([at('Beginning Balance',50), BL('$1,000.00')]), L([at('Ending Balance',50), BL('$1,295.00')])];
+  function rd(lines){ var r=lgFinalize(lgParseColumnar([{ lines:lines }])), ch=r.checks.filter(function(c){ return /running-balance chain/.test(c.check); })[0];
+    return { status:r.status, chain:ch?ch.result+' '+ch.detail:null, rows:r.rows.map(function(x){ return [x.date, x.desc, x.signed, x.balance]; }), unclaimed:r.unclaimed.map(function(u){ return u.text+' ('+u.why+')'; }) }; }
+  var CHAIN='pass 3 rows, 3 printed balances tested (listed newest first), 0 breaks';
+  eq('E31a single-line date-second rows, newest first: verified', rd([P].concat(BE, [hdr(),
+    row('Wire Transfer Out','09/20/2026','Posted','-$100.00','$1,295.00'), row('Mobile Deposit','09/14/2026','Posted','$500.00','$1,395.00'), row('Coffee Shop','09/02/2026','Posted','-$105.00','$895.00')])),
+    { status:'verified', chain:CHAIN, rows:[['2026-09-20','Wire Transfer Out',-10000,129500], ['2026-09-14','Mobile Deposit',50000,139500], ['2026-09-02','Coffee Shop',-10500,89500]], unclaimed:[] });
+  eq('E31b wrapped and single-line date-second rows together: verified', rd([P].concat(BE, [hdr(),
+    row('Online Transfer to','09/20/2026','Posted','-$100.00','$1,295.00'), L([at('Savings Ref 4471',50)]), row('Mobile Deposit','09/14/2026','Completed','$500.00','$1,395.00'),
+    row('ACH Debit Utility','09/02/2026','Cleared','-$105.00','$895.00'), L([at('Co Ref 99812',50)])])),
+    { status:'verified', chain:CHAIN, rows:[['2026-09-20','Online Transfer to Savings Ref 4471',-10000,129500], ['2026-09-14','Mobile Deposit',50000,139500], ['2026-09-02','ACH Debit Utility Co Ref 99812',-10500,89500]], unclaimed:[] });
+  var c31=rd([P, L([at('Opening Balance',50), at('Closing Balance',170), at('Deposits',290), at('Withdrawals',410)]), L([at('$1,000.00',50), at('$1,295.00',170), at('$500.00',290), at('$205.00',410)]), hdr(),
+    row('Gas Station Hold','09/29/2026','Pending','-$40.00',null), row('Wire Transfer Out','09/20/2026','Posted','$100.00','$1,295.00',true),
+    row('Mobile Deposit','09/14/2026','Completed','$500.00','$1,395.00'), row('Coffee Shop','09/02/2026','Cleared','$105.00','$895.00',true)]);
+  eq('E31c a sign run apart, status words dropped, the pending row left unclaimed: verified', c31,
+    { status:'verified', chain:CHAIN, rows:[['2026-09-20','Wire Transfer Out',-10000,129500], ['2026-09-14','Mobile Deposit',50000,139500], ['2026-09-02','Coffee Shop',-10500,89500]],
+      unclaimed:['Gas Station Hold 09/29/2026 Pending -$40.00 (pending, not posted)'] });
+  // E31d: (a) a wrapped line under a pending row is not added to the posted row above it; (b) a row that opens with
+  // its date (its description wrapped onto the lines around it) still loses its status word, and a pending one is unclaimed
+  var ROWS=[['2026-09-20','Wire Transfer Out',-10000,129500], ['2026-09-14','Mobile Deposit',50000,139500], ['2026-09-02','Coffee Shop',-10500,89500]];
+  eq('E31d a pending row ends the row above it; a row opening with its date drops Posted and leaves Pending unclaimed', [
+    rd([P].concat(BE, [hdr(), row('Wire Transfer Out','09/20/2026','Posted','-$100.00','$1,295.00'), row('Gas Station','09/19/2026','Pending','-$40.00',null), L([at('Hold Ref 555',50)]),
+      row('Mobile Deposit','09/14/2026','Completed','$500.00','$1,395.00'), row('Coffee Shop','09/02/2026','Cleared','-$105.00','$895.00')])),
+    rd([P].concat(BE, [hdr(), L([at('Online Transfer to',50)]), L([at('09/20/2026',250), at('Posted',320), AM('-$100.00'), BL('$1,295.00')]), L([at('Savings Ref 4471',50)]),
+      L([at('09/19/2026',250), at('Pending',320), AM('-$40.00')]), row('Mobile Deposit','09/14/2026','Completed','$500.00','$1,395.00'), row('Coffee Shop','09/02/2026','Cleared','-$105.00','$895.00')]))],
+    [{ status:'verified', chain:CHAIN, rows:ROWS, unclaimed:['Gas Station 09/19/2026 Pending -$40.00 (pending, not posted)'] },
+     { status:'verified', chain:CHAIN, rows:[['2026-09-20','Online Transfer to Savings Ref 4471',-10000,129500]].concat(ROWS.slice(1)), unclaimed:['09/19/2026 Pending -$40.00 (pending, not posted)'] }]);
+  // E32: a date-first table is read as before, a Status column and all (its words stay in the description)
+  eq('E32 date-first tables are unchanged', rd([P].concat(BE, [L([at('Date',50), at('Description',110), at('Status',320), AM('Amount'), BL('Balance')]),
+    L([at('09/02/2026',50), at('Coffee Shop',110), at('Posted',320), AM('-105.00'), BL('895.00')]), L([at('09/14/2026',50), at('Mobile Deposit',110), at('Posted',320), AM('500.00'), BL('1,395.00')]),
+    L([at('09/20/2026',50), at('Wire Transfer Out',110), at('Posted',320), AM('-100.00'), BL('1,295.00')])])),
+    { status:'verified', chain:'pass 3 rows, 3 printed balances tested (listed oldest first), 0 breaks', rows:[['2026-09-02','Coffee Shop Posted',-10500,89500], ['2026-09-14','Mobile Deposit Posted',50000,139500], ['2026-09-20','Wire Transfer Out Posted',-10000,129500]], unclaimed:[] });
+})();
+// E42 (Slice 5c-A): computed months fail closed. A month any non-verified file covers keeps its day counts, but its
+// ADB, gross inflows, deposit count and gross outflows are withheld (null), never estimated (D3); a credits-only or
+// otherwise non-verified printout counts as non-verified (D4). Every figure is synthetic.
+(function(){
+  function eq(name, got, want){ var g=JSON.stringify(got), w=JSON.stringify(want); print((g===w?'PASS ':'FAIL ')+name+'  '+g); }
+  function row(date, signed, desc, balance){ return { date:date, signed:signed, cents:Math.abs(signed), section:signed<0?'elec':'dep', desc:desc, page:1, balance:balance==null?null:balance }; }
+  function stmt(name, status, start, end, beginning, rows){ var e=beginning; rows.forEach(function(r){ e+=r.signed; });
+    var dep=rows.filter(function(r){ return r.signed>0; });
+    return { name:name, _ledger:{ cls:'statement', status:status, fileName:name, account:'****4242', period:{ start:start, end:end }, rows:rows, daily:{},
+      summary:{ beginning:beginning, ending:e, sections:{ dep:{ label:'Deposits', count:dep.length, total:dep.reduce(function(s, r){ return s+r.cents; }, 0) } } } } }; }
+  var head=function(m){ return m && { month:m.month, verified:m.verified, adb:m.adb, grossInflows:m.grossInflows, depositCount:m.depositCount, grossOutflows:m.grossOutflows, withheldBecause:m.withheldBecause }; };
+  var jan=stmt('jan.pdf', 'verified', '2026-01-01', '2026-01-31', 100000, [row('2026-01-05', 50000, 'ACH CREDIT ACME'), row('2026-01-20', -20000, 'RENT')]);
+  var feb=stmt('feb.pdf', 'breaks', '2026-02-01', '2026-02-28', 130000, [row('2026-02-04', 40000, 'ACH CREDIT ACME'), row('2026-02-18', -10000, 'UTILITY')]);
+  var C=lgComputed([jan, feb]), A=C[0], mo=function(m){ return A.months.filter(function(x){ return x.month===m; })[0]; };
+  eq('E42a an unverified statement month is withheld; its verified sibling keeps real sums', [head(mo('2026-01')), head(mo('2026-02'))],
+    [{ month:'2026-01', verified:true, adb:135806, grossInflows:50000, depositCount:1, grossOutflows:20000 },
+     { month:'2026-02', verified:false, adb:null, grossInflows:null, depositCount:null, grossOutflows:null, withheldBecause:['feb.pdf'] }]);
+  // D4: a credits-only printout that cannot be tested (untestable) withholds the month it covers, strictly
+  var cr={ name:'credits.csv', _ledger:{ cls:'printout', status:'untestable', filter:'credits-only', fileName:'credits.csv', account:'****4242', oldestDayComplete:true, summary:null, daily:null,
+    rows:[row('2026-02-12', 25000, 'ACH CREDIT ACME'), row('2026-02-03', 15000, 'MOBILE DEPOSIT')] } };
+  var B=lgComputed([jan, cr])[0], bm=B.months.filter(function(x){ return x.month==='2026-02'; })[0];
+  eq('E42b a credits-only printout that is not verified withholds its month', [head(B.months[0]).verified, head(bm)],
+    [true, { month:'2026-02', verified:false, adb:null, grossInflows:null, depositCount:null, grossOutflows:null, withheldBecause:['credits.csv'] }]);
+  // E42c: the report prints "withheld" (never $0.00 or n/a) and names the months withheld; no self-check on a withheld month
+  var rep=lgComputedReport(C), febLine=rep.split('\n').filter(function(l){ return /^ {3}2026-02/.test(l); })[0]||'';
+  eq('E42c the report shows withheld cells and the warning; the deposits self-check skips the withheld month', [
+    (febLine.match(/withheld/g)||[]).length, /\$0\.00|n\/a/.test(febLine.replace(/^.*?\|.*?\|/, '')), rep.indexOf('⚠ months withheld (unverified source): 2026-02 (feb.pdf)')>=0,
+    A.checks.filter(function(c){ return /gross inflows = statement deposits/.test(c.check); }).map(function(c){ return c.month+' '+c.result; })],
+    [4, false, true, ['2026-01 pass']]);
+  // E42d: the export note says so, and the dollars conversion keeps null as null
+  var note=lgLedgerExport([], { redact:false, compact:false }).note, out=lgComputedOut(C, { redact:false, compact:false })[0];
+  var om=out.months.filter(function(x){ return x.month==='2026-02'; })[0];
+  eq('E42d the export note documents withheld months; lgComputedOut keeps null', [
+    /computed = arithmetic derived in code from the rows/.test(note) && /verified:false/.test(note) && /adb, grossInflows, depositCount and grossOutflows are null \(withheld, never estimated\)/.test(note) && !/from verified rows/.test(note),
+    [om.adb, om.grossInflows, om.depositCount, om.grossOutflows], out.months[0].grossInflows],
+    [true, [null, null, null, null], 500]);
+})();
+// E33-E40 (Slice 5c-B): credit-union shares whose heading line carries the opening balance, member-scoped share keys,
+// a bare TRANSACTION column, descriptions printed right of the figures, Period Ending, and trailing-minus figures. Synthetic.
+(function(){
+  // each check builds its result in a thunk, so one that throws (on a page without the reader) reports FAIL, not a crash
+  function eq(name, got, want){ if(typeof got==='function'){ try{ got=got(); }catch(e){ print('FAIL '+name+'  threw '+e.message); return; } }
+    var g=JSON.stringify(got), w=JSON.stringify(want); print((g===w?'PASS ':'FAIL ')+name+'  '+g+(g===w?'':'   want '+w)); }
+  function Y(l, y){ l.y=y; return l; }
+  function txt(ps){ return ps.map(function(pg){ return (pg.lines||[]).map(function(l){ return l.text; }); }); }
+  function own(ps){ return [].concat.apply([], txt(ps)); }
+  var HD=L([at('Date',50),at('Description',110),D('Withdrawal'),C('Deposit'),B('Balance')]);
+  // two shares on one page, each heading carrying its beginning balance, then the all-accounts footer table
+  function cu(acctLine){ return [{ hasText:true, lines:[ L([at('Statement Period 06/01/2026 - 06/30/2026',300)]), L([at(acctLine,300)]),
+    L([at('BUSINESS CHECKING ID 0001 BEGINNING BALANCE $1,000.00',50)]), HD,
+    L([at('06/02',50),at('Deposit ACH Stripe',110),C('500.00'),B('1,500.00')]),
+    L([at('06/05',50),at('Withdrawal POS Fuel',110),D('200.00'),B('1,300.00')]),
+    L([at('1 Total Deposits for: BUSINESS CHECKING $500.00',50)]), L([at('1 Total Withdrawals for: BUSINESS CHECKING $200.00',50)]),
+    L([at('06/30',50),at('Ending Balance',110),B('1,300.00')]),
+    L([at('SHARE ID 76 REGULAR SAVINGS BEGINNING BALANCE $25.00',50)]), HD,
+    L([at('06/10',50),at('Deposit Transfer From Share 0001',110),C('100.00'),B('125.00')]),
+    L([at('06/30',50),at('Ending Balance',110),B('125.00')]),
+    L([at('Your Account Balances as of 06/30/2026',50)]), L([at('BUSINESS CHECKING',50),B('$1,300.00')]), L([at('REGULAR SAVINGS',50),B('$125.00')]),
+    L([at('06/30',50),at('Total',110),B('1,425.00')]) ]}]; }
+  var masked=cu('Account Number: xxxxxxxx42'), full=cu('Member Number 12345617');
+  var S=lgSplitAccounts(masked)||[];
+  eq('E33a a share heading that carries its beginning balance splits the statement', S.map(function(p){ return [p.id, p.label]; }),
+    [['0001','BUSINESS CHECKING ID 0001'], ['76','SHARE REGULAR SAVINGS ID 76']]);
+  eq('E33b the "Your Account Balances as of" table goes to no share and not to the lines every share gets',
+    S.map(function(p){ return own(p.pages).filter(function(t){ return /Your Account Balances|^REGULAR SAVINGS|^BUSINESS CHECKING \$|Total 1,425/.test(t); }).length; }), [0, 0]);
+  var P0=function(){ return lgParseColumnar(S[0].pages); }, P1=function(){ return lgParseColumnar(S[1].pages); };
+  eq('E33c each share opens on its heading line\'s beginning balance and reconciles', function(){ var P0_=P0(), P1_=P1(); return [P0_.summary.beginning, P0_.summary.ending, fin(P0_).status, P0_.rows.length, P1_.summary.beginning, P1_.summary.ending, fin(P1_).status, P1_.rows.length, P1_.unclaimed.length]; },
+    [100000, 130000, 'verified', 2, 2500, 12500, 'verified', 1, 0]);
+  // a share with no rows gives up its balances AND its totals to the share after it (read as one ledger, unsplit)
+  var lead=[{ lines:[ L([at('Statement Period 06/01/2026 - 06/30/2026',300)]), L([at('PRIME SHARE ID 0000 BEGINNING BALANCE $5.00',50)]),
+    L([at('0 Total Deposits for: PRIME SHARE $0.00',50)]), L([at('06/30',50),at('Ending Balance',110),B('5.00')])].concat(masked[0].lines.slice(2, 9)) }];
+  eq('E33d a share before the ledger with no rows: its beginning balance and totals are reset', function(){ var PL=lgParseColumnar(lead); return [PL.summary.beginning, PL.summary.ending, PL.summary.aggregate && PL.summary.aggregate.credit, fin(PL).status]; },
+    [100000, 130000, { count:1, total:50000 }, 'verified']);
+  // (lgFileLedger keys its cache on derivedKey, a page function formats.js stubs; it loads after this file)
+  if(typeof derivedKey==='undefined') globalThis.derivedKey=function(){ return '1'; };
+  function kids(ps, name){ var parts=lgSplitAccounts(ps)||[];
+    return parts.map(function(p){ return { name:name+' · '+p.id, status:'done', type:'pdf', scanned:0, pages:p.pages, splitAccount:p.id, splitLabel:p.label, splitOf:parts.length, splitFrom:name }; }); }
+  var KA=kids(masked, 'member-a.pdf'), KB=kids(full, 'member-b.pdf'), key=function(f){ var L0=lgFileLedger(f); return [L0.shareKey, lgAcct4(L0), L0.account]; };
+  eq('E33e share keys are the member number\'s last two digits and the share ID, from a full number or a 2-digit masked one',
+    function(){ return KA.concat(KB).map(key); }, [['42-0001','42-0001','0001'], ['42-0076','42-0076','76'], ['17-0001','17-0001','0001'], ['17-0076','17-0076','76']]);
+  eq('E33f two members\' 0001 shares stay apart; a 2-digit masked number alone is still no account number',
+    function(){ return [KA[0] && KB[0] && lgAcct4(lgFileLedger(KA[0]))!==lgAcct4(lgFileLedger(KB[0])), lgFindAccount('Statement Period 06/01/2026 - 06/30/2026\nAccount Number: xxxxxxxx42'),
+     lgShareKey('9000123456', '3799680815', ''), lgShareKey(null, '10', 'Account Number: xxxxxx9901')]; }, [true, null, null, '01-0010']);
+
+  // E34: a bare TRANSACTION column holds the amounts when the header has a Balance column and no other figure column
+  var hx=function(ws){ return lgColumnHeader(ws.map(function(w, i){ return at(w, 50+i*90); }), ws.join(' '), true); };
+  var h1=hx(['Date','Transaction','Balance','Description']), h2=hx(['Transaction Date','Description','Balance']), h3=hx(['Date','Transaction Description','Balance']), h4=hx(['Date','Transaction','Amount','Balance']);
+  var TX=R(260), TB=R(340);
+  var tpg=[{ lines:[ L([at('Statement Period 06/01/2026 - 06/30/2026',300)]), L([at('Beginning Balance',50),TB('$1,000.00')]), L([at('Ending Balance',50),TB('$1,300.00')]),
+    L([at('Date',50),at('Description',110),TX('Transaction'),TB('Balance')]),
+    L([at('06/02',50),at('Deposit ACH Stripe',110),TX('500.00'),TB('1,500.00')]), L([at('06/05',50),at('POS Fuel',110),TX('-200.00'),TB('1,300.00')]) ]}];
+  eq('E34a lgColumnHeader reads a bare TRANSACTION column as the amount', function(){ var t1=fin(lgParseColumnar(tpg)); return [h1 && h1.amt && h1.amt.x, t1.status, t1.rows.map(function(r){ return r.signed; })]; }, [140, 'verified', [50000, -20000]]);
+  var c1=lgCellHeader(['Date','Transaction','Balance','Description']);
+  var tmd='Statement Period 06/01/2026 - 06/30/2026\n\nBeginning Balance $1,000.00\nEnding Balance $1,300.00\n\n| Date | Transaction | Balance | Description |\n|---|---|---|---|\n| 06/02 | 500.00 | 1,500.00 | Deposit ACH Stripe |\n| 06/05 | -200.00 | 1,300.00 | POS Fuel |\n';
+  eq('E34b lgCellHeader reads it too', function(){ var t2=fin(lgParseOcrTables(tmd)); return [c1.amt, t2.status, t2.rows.map(function(r){ return [r.signed, r.desc]; })]; }, [1, 'verified', [[50000,'Deposit ACH Stripe'], [-20000,'POS Fuel']]]);
+  eq('E34c TRANSACTION DATE / TRANSACTION DESCRIPTION are not amounts, and an Amount column keeps the amounts',
+    [h2 && h2.amt, h3 && h3.amt, h4 && h4.amt && h4.amt.x, lgCellHeader(['Transaction Date','Description','Balance']).amt, lgCellHeader(['Date','Transaction Description','Balance']).amt, lgCellHeader(['Date','Transaction','Amount','Balance']).amt],
+    [null, null, 230, null, null, 2]);
+
+  // E35: a description column printed right of the figures; its wrapped line joins the row above when it follows closely
+  var AM=R(200), BL=R(280);
+  var rpg=[{ lines:[ L([at('Statement Period 06/01/2026 - 06/30/2026',300)]), L([at('Beginning Balance',50),BL('$1,000.00')]), L([at('Ending Balance',50),BL('$1,300.00')]),
+    Y(L([at('Date',50),AM('Amount'),BL('Balance'),at('Description',320)]), 620),
+    Y(L([at('06/02',50),AM('500.00'),BL('1,500.00'),at('Stripe payout',320)]), 600), Y(L([at('ref 7781 batch',320)]), 588),
+    Y(L([at('06/05',50),AM('-200.00'),BL('1,300.00'),at('Fuel stop',320)]), 570), Y(L([at('Thank you for banking',50)]), 558),
+    Y(L([at('Member insured to 250,000 dollars',320)]), 200) ]}];
+  eq('E35 a right-side description wraps onto the row above; left-column text and a far footer do not', function(){ var r1=fin(lgParseColumnar(rpg)); return [r1.status, r1.rows.map(function(r){ return r.desc; })]; },
+    ['verified', ['Stripe payout ref 7781 batch', 'Fuel stop']]);
+
+  // E36: OCR plain lines "Date Amount Balance Description" keep the description after the balance
+  var pmd='Statement Period 06/01/2026 - 06/30/2026\n\nBeginning Balance $1,000.00\nEnding Balance $1,300.00\n\n## Transactions\n\n06/02 500.00 1,500.00 Stripe payout\n06/05 -200.00 1,300.00 Fuel stop\n';
+  eq('E36 a plain line with its description after the balance keeps it', function(){ var p1=fin(lgParseOcrTables(pmd)); return [p1.status, p1.rows.map(function(r){ return [r.signed, r.desc]; })]; }, ['verified', [[50000,'Stripe payout'], [-20000,'Fuel stop']]]);
+
+  // E37: "1 Total Deposits for: ... $500.00" / "1 Total Withdrawals for: ... $200.00" are the share's own totals
+  eq('E37 per-share "N Total Deposits/Withdrawals for:" lines are read as the share\'s totals', function(){ var P0_=P0(), agg=P0_.summary.aggregate, ag=fin(P0_); return [agg,
+    (ag.checks||[]).filter(function(c){ return /count|total/i.test(c.check) && c.result!=='pass'; }).length]; }, [{ credit:{ count:1, total:50000 }, debit:{ count:1, total:20000 } }, 0]);
+
+  // E38 (D5): a "Cap Reached" notice with no dollar figure is passed over silently; one with a dollar figure is not a row
+  var cpg=function(extra){ return [{ lines:[ L([at('Statement Period 06/01/2026 - 06/30/2026',300)]), L([at('Beginning Balance',50),B('$1,000.00')]), L([at('Ending Balance',50),B('$1,300.00')]), HD,
+    L([at('06/02',50),at('Deposit ACH Stripe',110),C('500.00'),B('1,500.00')])].concat(extra, [L([at('06/20',50),at('Withdrawal POS Fuel',110),D('200.00'),B('1,300.00')])]) }]; };
+  var k1=function(){ return fin(lgParseColumnar(cpg([L([at('06/15',50),at('Courtesy Pay Cap Reached (5 of 5 items, rate 1.25%)',110)]), L([at('Courtesy Pay Cap Reached',110)])]))); };
+  var k2=function(){ return fin(lgParseColumnar(cpg([L([at('06/16',50),at('Courtesy Pay Cap Reached',110),D('$35.00')])]))); };
+  eq('E38 cap-reached notices: without a dollar figure skipped silently, with one left unclaimed and not read as a row',
+    function(){ var a=k1(), c=k2(); return [a.status, a.rows.map(function(r){ return r.desc; }), a.unclaimed.length, c.rows.length, c.unclaimed.map(function(u){ return u.text; })]; },
+    ['verified', ['Deposit ACH Stripe', 'Withdrawal POS Fuel'], 0, 2, ['06/16 Courtesy Pay Cap Reached $35.00']]);
+
+  // E39 (D2): "Period Ending" dates a month only when it is the month's last day; otherwise no period, but MM/DD rows still get their year
+  eq('E39a Period Ending on a month end is that month', [lgFindPeriod('Period Ending June 30, 2026'), lgFindPeriod('Statement Period Ending 02/28/2027'), lgFindPeriod('Period Ending 06/15/2026')],
+    [{ start:'2026-06-01', end:'2026-06-30' }, { start:'2027-02-01', end:'2027-02-28' }, null]);
+  var ypg=[{ lines:[ L([at('Period Ending 01/15/2027',300)]), L([at('Beginning Balance',50),B('$1,000.00')]), L([at('Ending Balance',50),B('$1,300.00')]), HD,
+    L([at('12/20',50),at('Deposit ACH Stripe',110),C('500.00'),B('1,500.00')]), L([at('01/05',50),at('Withdrawal POS Fuel',110),D('200.00'),B('1,300.00')]) ]}];
+  var y1=function(){ return lgParseColumnar(ypg); }, y2=function(){ return lgParseOcrTables('Period Ending 01/15/2027\n\n## Transactions\n\n12/20 Deposit ACH Stripe 500.00 1,500.00\n01/05 Withdrawal POS Fuel -200.00 1,300.00\n'); };
+  eq('E39b a mid-month Period Ending leaves the period unset and still dates MM/DD rows across the year end',
+    function(){ var a=y1(), c=y2(); return [a.period, a.rows.map(function(r){ return r.date; }), c.period, c.rows.map(function(r){ return r.date; })]; },
+    [null, ['2026-12-20','2027-01-05'], null, ['2026-12-20','2027-01-05']]);
+
+  // E40: a trailing minus stays on its own figure and never moves onto the next one; a leading one stays where it is
+  var mcase=['12.34 - 100.00', '12.34- 100.00', '12.34− 100.00', '12.34 -100.00', '12.34 -$100.00', '12.34 - DESC', '12.34 -'];
+  eq('E40 LG_LINE_MONEY_RE keeps each sign on its own figure', mcase.map(function(s){ var out=[], m; LG_LINE_MONEY_RE.lastIndex=0; while((m=LG_LINE_MONEY_RE.exec(s))) out.push([m[0], lgCents(m[0])]); return out; }),
+    [[['12.34 -',-1234],['100.00',10000]], [['12.34-',-1234],['100.00',10000]], [['12.34−',-1234],['100.00',10000]], [['12.34',1234],['-100.00',-10000]],
+     [['12.34',1234],['-$100.00',-10000]], [['12.34 -',-1234]], [['12.34 -',-1234]]]);
+})();
+
+// E41 (Slice 5c-C): a spreadsheet printed to PDF ("Transaction Number | Date | Description | Memo | Amount Debit | Amount Credit |
+// Balance"), its figures as the sheet held them, and a member+share account number with a letter between. Synthetic.
+(function(){
+  function eq(name, got, want){ if(typeof got==='function'){ try{ got=got(); }catch(e){ print('FAIL '+name+'  threw '+e.message); return; } }
+    var g=JSON.stringify(got), w=JSON.stringify(want); print((g===w?'PASS ':'FAIL ')+name+'  '+g+(g===w?'':'   want '+w)); }
+  var SD=R(430), SC=R(510), SB=R(590);
+  function hdr(t){ return L([at(t[0],10),at('Date',110),at('Description',170),at('Memo',280),SD(t[1]),SC(t[2]),SB('Balance')]); }
+  var FULL=['Transaction Number','Amount Debit','Amount Credit'], CLIP=['Transaction Nu','Amount De','Amount Cr'];
+  // n: transaction number, d: date, desc, memo runs, debit, credit, balance
+  function row(n, d, desc, memo, deb, cred, bal){ return L([at(n,10),at(d,110),at(desc,170)].concat(memo, deb?[SD(deb)]:[], cred?[SC(cred)]:[], bal?[SB(bal)]:[])); }
+  function sheet(h, rows, head){ return [{ hasText:true, lines:(head||[]).concat([hdr(h)], rows) }]; }
+  var body=[ row('1001','11/02/2026','Opening deposit',[],null,'1000','1000'),
+    row('1002','11/03/2026','Stripe payout',[at('Lot',280),at('150',300)],null,'150','1150'),
+    row('1003','11/05/2026','Fuel',[at('Pump',280),at('7',305)],'-45',null,'1105'),
+    row('1004','11/09/2026','Refund',[],null,'123.4','1228.4') ];
+  var hcols=function(h){ var hl=hdr(h); return lgColumnHeader(hl.items, hl.text, true); };
+  var rd=function(L0){ var F=fin(L0); return [F.status, F.rows.map(function(r){ return [r.signed, r.balance, r.desc]; }), F.unclaimed.length]; };
+  var want=['verified', [[100000,100000,'Opening deposit'], [15000,115000,'Stripe payout Lot 150'], [-4500,110500,'Fuel Pump 7'], [12340,122840,'Refund']], 0];
+  eq('E41a an unclipped sheet header marks a sheet; the transaction number goes, 0-/1-decimal figures read, the balance chain verifies',
+    function(){ var H=hcols(FULL); return [H.sheet, H.txnNumX, H.dateX, H.deb && H.deb.right, H.cred && H.cred.right].concat(rd(lgParseColumnar(sheet(FULL, body)))); },
+    [true, 10, 110, 430, 510].concat(want));
+  // negative control: the same rows under an ordinary statement header (no sheet) -- whole numbers are no figures
+  var plainHd=L([at('Date',110),at('Description',170),SD('Withdrawal'),SC('Deposit'),SB('Balance')]);
+  eq('E41b a clipped header ("Transaction Nu | Amount De | Amount Cr") reads the same; without a sheet header whole numbers are not money',
+    function(){ var H=hcols(CLIP), H2=lgColumnHeader(plainHd.items, plainHd.text, true), hn=L([at('Date',110),at('Description',170),SD('Amount De'),SC('Amount Cr')]);
+      var neg=lgParseColumnar([{ hasText:true, lines:[plainHd].concat(body) }]);
+      return [H.sheet, H.txnNumX, !!(H2 && H2.sheet), lgColumnHeader(hn.items, hn.text, true)].concat(rd(lgParseColumnar(sheet(CLIP, body))), [neg.rows.length]); },
+    [true, 10, false, null].concat(want, [0]));
+  var glued=[ row('2001','11/02/2026','Opening',[],null,'1000','1000'),
+    row('2002','11/04/2026','Check',[],'#123456-45.00',null,'955'),
+    row('2003','11/06/2026','ACH',[],'9876543-125',null,'830'),
+    row('2004','11/07/2026','ACH',[],'9876543-12.5',null,'817.5') ];
+  eq('E41c a memo run into the debit splits: the memo to the description, the amount to the debit column',
+    function(){ return rd(lgParseColumnar(sheet(FULL, glued))); },
+    ['verified', [[100000,100000,'Opening'], [-4500,95500,'Check #123456'], [-12500,83000,'ACH 9876543'], [-1250,81750,'ACH 9876543']], 0]);
+  var cmt=[ row('3001','11/02/2026','Opening',[],null,'1000','1000'),
+    row('3002','11/03/2026','COMMENT',[at('Called member',280)],'0',null,'1000'),
+    row('3003','11/04/2026','COMMENT',[],null,'0.00',null),
+    row('3004','11/05/2026','Fee per comment',[],'-5',null,'995'),
+    row('3005','11/06/2026','Comment card refund',[],null,'5','1000') ];
+  eq('E41d (D5) a zero COMMENT row is passed over silently; a row with money that mentions a comment is read',
+    function(){ return rd(lgParseColumnar(sheet(FULL, cmt))); },
+    ['verified', [[100000,100000,'Opening'], [-500,99500,'Fee per comment'], [500,100000,'Comment card refund']], 0]);
+  // (D6) the sheet names "Account Number : 123456789S0001"; the member's October statement splits into its shares
+  if(typeof derivedKey==='undefined') globalThis.derivedKey=function(){ return '1'; };
+  var HD=L([at('Date',50),at('Description',110),D('Withdrawal'),C('Deposit'),B('Balance')]);
+  var cu=[{ hasText:true, lines:[ L([at('Statement Period 10/01/2026 - 10/31/2026',300)]), L([at('Member Number 123456789',300)]),
+    L([at('BUSINESS CHECKING ID 0001 BEGINNING BALANCE $500.00',50)]), HD,
+    L([at('10/02',50),at('Deposit ACH Stripe',110),C('500.00'),B('1,000.00')]),
+    L([at('10/31',50),at('Ending Balance',110),B('1,000.00')]),
+    L([at('SHARE ID 76 REGULAR SAVINGS BEGINNING BALANCE $25.00',50)]), HD,
+    L([at('10/10',50),at('Deposit Transfer',110),C('100.00'),B('125.00')]),
+    L([at('10/31',50),at('Ending Balance',110),B('125.00')]) ]}];
+  var parts=function(){ var ps=lgSplitAccounts(cu)||[]; return ps.map(function(p){ return { name:'member-oct.pdf · '+p.id, status:'done', type:'pdf', scanned:0, pages:p.pages, splitAccount:p.id, splitLabel:p.label, splitOf:ps.length, splitFrom:'member-oct.pdf' }; }); };
+  var nov=[ row('4001','11/01/2026','Deposit',[],null,'200','1200'), row('4002','11/30/2026','Fuel',[],'-50',null,'1150') ];
+  var sf={ name:'member-nov-sheet.pdf', status:'done', type:'pdf', scanned:0, pages:sheet(FULL, nov, [L([at('Account Number : 123456789S0001',10)])]) };
+  eq('E41e (D6) "Account Number : 123456789S0001" drops its letter and keys the sheet with the member\'s split share 0001',
+    function(){ var K=parts(), Ls=lgFileLedger(sf), Lk=K.map(lgFileLedger), list=K.concat([sf]);
+      var cov=lgCrossFile(list).filter(function(c){ return c.check==='period coverage'; }).map(function(c){ return [c.files, c.result]; });
+      var comp=lgComputed(list).map(function(A){ return A.account; }).sort();
+      return [lgFindAccount('Account Number : 123456789S0001'), Ls.account, Ls.shareKey, lgAcct4(Ls), Ls.status, Lk.map(lgAcct4), cov, comp]; },
+    ['1234567890001', '1234567890001', '89-0001', '89-0001', 'verified', ['89-0001','89-0076'], [[['member-oct.pdf · 0001','member-nov-sheet.pdf'],'pass']], ['89-0001','89-0076']]);
+  // regression (Slice 5b): "Description | Date | Status | Amount | Balance" keeps its description left of the date
+  var DA=R(400), DBL=R(480);
+  var dpg=[{ hasText:true, lines:[ L([at('Statement Period 11/01/2026 - 11/30/2026',300)]), L([at('Beginning Balance',50),DBL('$1,000.00')]), L([at('Ending Balance',50),DBL('$1,300.00')]),
+    L([at('Description',50),at('Date',200),at('Status',270),DA('Amount'),DBL('Balance')]),
+    L([at('Stripe payout 7781',50),at('11/02/2026',200),at('Posted',270),DA('500.00'),DBL('1,500.00')]),
+    L([at('POS Fuel',50),at('11/05/2026',200),at('Posted',270),DA('-200.00'),DBL('1,300.00')]) ]}];
+  eq('E41f a description printed left of the date stays the description (Slice 5b)', function(){ var F=fin(lgParseColumnar(dpg)), H=lgColumnHeader(dpg[0].lines[3].items, dpg[0].lines[3].text, true);
+      return [!!H.sheet, H.txnNumX==null, F.status, F.rows.map(function(r){ return [r.date, r.signed, r.desc]; })]; },
+    [false, true, 'verified', [['2026-11-02',50000,'Stripe payout 7781'], ['2026-11-05',-20000,'POS Fuel']]]);
+})();
+// E43 (PR #29): additive ledger-v1 file fields. omittedRows (printout rows another file owns, formatted
+// like rows[]), accountLink (balance-chain link), opticalRepairs (Mac OCR alternatives taken), reading
+// (which reader produced the rows) and ocrPagesUsed (hybrid OCR pages). Absent when empty. Synthetic data only.
+(function(){
+  function eq(name, got, want){ if(typeof got==='function'){ try{ got=got(); }catch(e){ print('FAIL '+name+'  threw '+e.message); return; } }
+    var g=JSON.stringify(got), w=JSON.stringify(want); print((g===w?'PASS ':'FAIL ')+name+'  '+g); }
+  if(typeof derivedKey==='undefined') globalThis.derivedKey=function(){ return '1'; };
+  if(typeof fileMarkdownFinal==='undefined') globalThis.fileMarkdownFinal=function(f){ return f.md||''; };
+  var PINS=["b832d5d4","2a400003","aed95d8a","2d91c090","e4571769","faa59c90","2d0dd38a","2c7ac95f","500f275f"];
+  var NEW=['omittedRows','accountLink','opticalRepairs','reading','ocrPagesUsed'], RAW={ redact:false, compact:false };
+  function R(date, signed, balance, desc){ return { date:date, signed:signed, cents:Math.abs(signed), section:signed<0?'elec':'dep', desc:desc||'SYNTHETIC '+date, page:1, balance:balance==null?null:balance }; }
+  function pre(name, L){ L.fileName=name; return { name:name, type:'csv', _ledger:L, _ledgerKey:derivedKey({})+':0' }; }
+  function stmt(name, acct){ return pre(name, { cls:'statement', status:'verified', account:acct, period:{ start:'2026-03-01', end:'2026-03-31' },
+    summary:{ beginning:100000, ending:150000, sections:{} }, rows:[R('2026-03-10',50000)], daily:{}, checks:[], provenance:null }); }
+  function prt(name, acct, rows){ return pre(name, { cls:'printout', status:'verified', account:acct, rows:rows, summary:null, daily:null, checks:[], provenance:null }); }
+  function file(x, name){ return x.files.filter(function(f){ return f.name===name; })[0]; }
+  function keys(F){ return NEW.filter(function(k){ return k in F; }); }
+  function build(name, f){ f.name=name; f.status='done'; return f; }
+
+  // E43a omittedRows: two printout rows fall on the statement's dates and are owned by it; one row is the printout's own
+  var S=stmt('s.pdf','900001234'), P=prt('p.csv','****1234', [R('2026-04-02',-2000,151000,'POS FUEL'), R('2026-03-20',1000,153000,'TRANSFER FROM ACCT 123456789012'), R('2026-03-12',-500,152000,'FEE')]);
+  var xa=lgLedgerExport([S,P], RAW), Fa=file(xa,'p.csv');
+  eq('E43a omittedRows names the owner and holds the dropped rows exactly as lgRowStr prints them; rows[]/rowsOmitted unchanged',
+    [Fa.omittedRows, Fa.rows, Fa.rowsOmitted],
+    [[{ ownedBy:'s.pdf', rows:[lgRowStr(P._ledger.rows[1], RAW), lgRowStr(P._ledger.rows[2], RAW)] }], ['2026-04-02|elec|-20.00|1510.00|1|POS FUEL'], '2 rows on dates covered by s.pdf (same transactions; omitted)']);
+  var keep=globalThis.redactStructuredPII;
+  globalThis.redactStructuredPII=function(t){ return { text:String(t).replace(/\d{6,}/g,'[ACCOUNT]'), hits:{} }; };   // stub: the page's redactor is outside the tested regions
+  var red=file(lgLedgerExport([S,P], { redact:true, compact:false }),'p.csv').omittedRows, red=red ? red[0].rows : [];
+  globalThis.redactStructuredPII=keep;
+  eq('E43a redact:true masks account digits in omitted descriptions, as in rows[]', [red.some(function(r){ return /123456789012/.test(r); }), red.some(function(r){ return /\[ACCOUNT\]/.test(r); })], [false, true]);
+  var Pother=prt('q.csv','800001234', [R('2026-03-20',1000,153000)]);
+  eq('E43a nothing dropped: no omittedRows (and dropped is null)', function(){ var x=lgLedgerExport([stmt('s.pdf','900001234'), Pother], RAW);
+      return [keys(file(x,'q.csv')), lgOwnRows(Pother, Pother._ledger, lgOwnership([Pother])).dropped]; }, [[], null]);
+
+  // E43b accountLink: an unnumbered printout whose opening balance is the statement's ending balance
+  var S2=stmt('s.pdf','900001234'), U=prt('u.csv', null, [R('2026-04-06',-1000,154000), R('2026-04-02',5000,155000)]);
+  var xb=lgLedgerExport([S2,U], RAW), Fb=file(xb,'u.csv');
+  eq('E43b accountLink carries the statement, opening (dollars) and first date; accountSource unchanged',
+    [Fb.accountLink, Fb.accountSource], [{ statement:'s.pdf', opening:1500, firstDate:'2026-04-02' }, 'balance chain to s.pdf']);
+  eq('E43b a printed account number: no accountLink', [keys(file(xb,'s.pdf')), file(xb,'s.pdf').accountSource], [[], 'printed']);
+
+  // E43c opticalRepairs: a Mac OCR misread fixed by Vision's other candidate
+  function alt(pages, pi, from, to, nth){ var n=0; return pages.map(function(pg, i){ return { hasText:true, ocr:true, lines:pg.lines.map(function(l){
+    if(i!==pi || !l.items.some(function(x){ return x.s===from; })) return l;
+    var it=l.items.map(function(x){ if(x.s===from && (nth==null || n++===nth)) return { s:to, x:x.x, w:x.w, alts:[{ s:from, src:'vision' }] }; return x; });
+    return { text:it.map(function(x){ return x.s; }).join(' '), y:l.y, items:it }; }) }; }); }
+  var Fc=lgLedgerExport([build('opt.pdf', { type:'pdf', ocrPages:alt(chase, 0, '200.00', '206.00') })], RAW).files[0];
+  eq('E43c a confirmed optical repair: { field, page, read, taken, source }', [Fc.status, Fc.reading, Fc.opticalRepairs, 'ocrPagesUsed' in Fc],
+    ['verified', 'optical alternatives', [{ field:'p1 r2 amount', page:1, read:'206.00', taken:'200.00', source:'vision' }], false]);
+  var M=m1.map(function(p){ return { hasText:true, lines:p.lines.filter(function(l){ return !/Ending Balance/.test(l.text); }) }; });
+  var Fr=lgLedgerExport([build('ref.pdf', { type:'pdf', ocrPages:alt(M, 0, '-425.00', '-429.00') })], RAW).files[0];
+  eq('E43c a refused alternative: no opticalRepairs', [Fr.status, 'opticalRepairs' in Fr], ['breaks', false]);
+  // hybrid + optical: text p2 and OCR p1 misread; the splice (text p1 + OCR p2) still breaks on OCR p2, whose Vision candidate fixes it
+  function swap(pages, pi, from, to, ocr){ return pages.map(function(pg, i){ return { hasText:true, ocr:ocr||undefined, lines:pg.lines.map(function(l){
+      if(i!==pi) return l; var it=l.items.map(function(x){ return x.s===from ? { s:to, x:x.x, w:x.w } : x; });
+      return { text:it.map(function(x){ return x.s; }).join(' '), y:l.y, items:it }; }) }; }); }
+  var Fh=lgLedgerExport([build('hyb-opt.pdf', { type:'pdf', pages:swap(chase, 1, '25.00', '26.00'), ocrPages:alt(swap(chase, 0, '100.00', '106.00', true), 1, '25.00', '27.00', 0) })], RAW).files[0];
+  eq('E43c hybrid + optical keeps reading, opticalRepairs and ocrPagesUsed', [Fh.status, Fh.reading, (Fh.opticalRepairs||[]).map(function(o){ return [o.page, o.read, o.taken]; }), Fh.ocrPagesUsed],
+    ['verified', 'optical alternatives', [[2, '27.00', '25.00']], [2]]);
+
+  // E43d reading and ocrPagesUsed
+  var tx=chase.map(function(p){ return { hasText:true, lines:p.lines }; }), ht=swap(chase, 1, '25.00', '26.00'), ho=swap(chase, 0, '100.00', '106.00', true);
+  var Ft=lgLedgerExport([build('t.pdf', { type:'pdf', pages:tx })], RAW).files[0];
+  eq('E43d a verified text layer: reading "text layer", no ocrPagesUsed', [Ft.status, Ft.reading, 'ocrPagesUsed' in Ft], ['verified', 'text layer', false]);
+  var Fy=lgLedgerExport([build('h.pdf', { type:'pdf', pages:ht, ocrPages:ho })], RAW).files[0];
+  eq('E43d a hybrid splice: reading "hybrid pages" with ocrPagesUsed', [Fy.status, Fy.reading, Fy.ocrPagesUsed], ['verified', 'hybrid pages', [2]]);
+  var Fs=lgLedgerExport([build('sus.pdf', { type:'pdf', pages:ht, ocrPages:ho, suspectText:true })], RAW).files[0];
+  eq('E43d suspect text: no hybrid reading, no ocrPagesUsed', [Fs.reading!=='hybrid pages', 'ocrPagesUsed' in Fs], [true, false]);
+  var Fv=lgLedgerExport([build('t.csv', { type:'csv', parsedLedger:lgFromJsonTransactions({ transactions:[ {date:'2026-01-06',amount:-25,balance:1075}, {date:'2026-01-05',amount:100,balance:1100} ] }) })], RAW).files[0];
+  eq('E43d CSV (a ledger already): neither reading nor ocrPagesUsed', keys(Fv), []);
+
+  // E43e backwards compatibility: each file minus the five new keys is byte-for-byte the pre-PR-#29 export
+  // (pinned: djb2 of the JSON, taken by running this block on the page before PR #29)
+  function strip(F){ var o={}; Object.keys(F).forEach(function(k){ if(NEW.indexOf(k)<0) o[k]=F[k]; }); return o; }
+  function h(s){ for(var i=0, x=5381; i<s.length; i++) x=(x*33+s.charCodeAt(i))>>>0; return x.toString(16); }
+  eq('E43e old fields unchanged once the new keys are removed', [Fa, Fb, Fc, Fr, Fh, Ft, Fy, Fs, Fv].map(function(F){ return h(JSON.stringify(strip(F))); }), PINS);
 })();

@@ -84,3 +84,18 @@ test('both copies of exparsed carry byte-identical parser and OCR regions', () =
     assert.ok(a.get(name) === b.get(name), `region ${name} is byte-identical in both copies`);
   }
 });
+
+test("exparsed's integrity pin on underwriting-sources.json matches the file", () => {
+  // PR #26: the bundled engine is edited by hand, so its pin must follow every edit or the Workbench refuses to load it.
+  const pins = [...exparsed.matchAll(/fetch\('\.\/underwriting-sources\.json',\{integrity:'(sha256-[A-Za-z0-9+/=]+)'\}\)/g)].map(m => m[1]);
+  assert.equal(pins.length, 1, 'one pinned fetch of underwriting-sources.json');
+  const file = readFileSync(new URL('../exparsed/underwriting-sources.json', import.meta.url));
+  assert.equal(pins[0], 'sha256-' + createHash('sha256').update(file).digest('base64'));
+});
+
+test('underwriting-sources.json is the bundle of workbench/underwriting/ (bundle.py --write)', () => {
+  // PR #28: the engine is edited as .py files; Python's json.dumps separators are ", " and ": ".
+  const keys = ['engine/uw.py', 'checker/validate_report.py', 'adapter/exparsed_adapter.py'];
+  const built = '{' + keys.map(k => JSON.stringify(k) + ': ' + JSON.stringify(read('../underwriting/' + k))).join(', ') + '}';
+  assert.ok(read('../exparsed/underwriting-sources.json') === built, 'run: python3.13 workbench/underwriting/bundle.py --write');
+});

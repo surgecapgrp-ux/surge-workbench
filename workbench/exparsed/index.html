@@ -1536,6 +1536,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     }
 
     /* @test-end */
+    /* @test-begin csv */
     // Handle UTF-8 (with or without BOM), UTF-16, and fall back to Windows-1252 for
     // legacy bank exports. TextDecoder(utf-8, {fatal:true}) throws on invalid sequences,
     // which is our signal to try the legacy encoding.
@@ -1553,7 +1554,6 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
 
     // RFC 4180 CSV parser: state machine over characters. Handles quoted fields,
     // escaped quotes (""), embedded newlines within quotes, and CRLF line endings.
-    /* @test-begin csv */
     function parseCsvText(text, delim){
       var rows=[], row=[], cell='', i=0, len=text.length, inQuote=false;
       while(i<len){
@@ -1579,7 +1579,6 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       return rows;
     }
 
-    /* @test-end */
     // Score delimiter candidates by column consistency across the first non-empty lines.
     // A consistent 8 commas per line beats an inconsistent 15 semicolons.
     function detectDelim(text){
@@ -1630,6 +1629,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       }
       return out.join('\n');
     }
+    /* @test-end */
 
     function extractCsv(file, rec, forcedDelim){
       return file.arrayBuffer().then(function(buf){
@@ -2324,9 +2324,18 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       if(!(a&&b) && (m=t.slice(0,800).match(/^\s*([A-Z][a-z]+\.? \d{1,2}, ?\d{4})\s*\n\s*([A-Z][a-z]+\.? \d{1,2}, ?\d{4})\s*$/m))){
         var a2=lgParseLongDate(m[1]), b2=lgParseLongDate(m[2]);
         if(a2 && b2 && a2<b2 && (new Date(b2)-new Date(a2))/864e5<=40){ a=a2; b=b2; } }
+      // last: "Period Ending June 30, 2026" / "Period Ending 06/30/2026" alone dates a calendar month, and only
+      // when it is the month's last day; any other day gives no period (D2: never fabricated -- see lgFindPeriodAnchor)
+      if(!(a&&b)){ var pe=lgPeriodEnding(t);
+        if(pe && +pe.slice(8,10)===lgDaysIn(+pe.slice(5,7), pe.slice(0,4))){ a=pe.slice(0,8)+'01'; b=pe; } }
       if(!(a&&b) || a>b || (new Date(b)-new Date(a))/864e5>400) return null;
       return { start:a, end:b };
     }
+    var LG_PERIOD_ENDING_RE=new RegExp('\\bPeriod Ending:?\\s+('+LG_MON+' \\d{1,2}(?:, ?| )\\d{4}|\\d{1,2}[\\/-]\\d{1,2}[\\/-]\\d{2,4})(?![\\d\\/-])','i');
+    function lgPeriodEnding(text){ var m=String(text||'').replace(/\*\*/g,'').match(LG_PERIOD_ENDING_RE); return m ? (lgParseLongDate(m[1])||lgDateIso(m[1])) : null; }
+    // When lgFindPeriod gives no period, a mid-month "Period Ending 01/15/2027" still says which year an
+    // MM/DD row is in: { start, end } both that day, passed to lgIsoFromMMDD only -- never kept as the period.
+    function lgFindPeriodAnchor(text){ var pe=lgPeriodEnding(text); return pe ? { start:pe, end:pe } : null; }
 
     // Account number, in the forms banks print it: "Account Number: 0001234567" (or "Número De Cuenta:"), "Acct # 1234",
     // "Member Number 0000123456", "Checking Account 1234567890", "account ending in 1234",
@@ -2337,8 +2346,12 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       /\b(?:ending in|ending|ends in)\s*:?\s*[Xx*•\.]*(\d{4})\b/i,
       /(?:^|[^\w])([Xx*•]{3,}[\s-]?\d{4})\b/
     ];
+    // (D6) a member number and share run together with a letter between them, as a credit union's spreadsheet export
+    // prints them ("Account Number : 123456789S0001"): the letter goes, the digits stay (lgFileLedger keys the share)
+    var LG_ACCT_ALNUM_RE=/\bAccount\s+(?:Number|No\.?|#)\s*:?\s*(\d{4,})([A-Z])(\d{4})\b/i;
     function lgFindAccount(text){
-      var t=String(text||'').replace(/\*\*/g,'');
+      var t=String(text||'').replace(/\*\*/g,''), an=t.match(LG_ACCT_ALNUM_RE);
+      if(an) return an[1]+an[3];
       for(var i=0;i<LG_ACCT_RES.length;i++){
         var m=t.match(LG_ACCT_RES[i]); if(!m) continue;
         var a=m[1].replace(/[^\dXx*•]/g,'').replace(/•/g,'*');
@@ -2404,6 +2417,10 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       t=t.replace(/:?\s*\(\s*\d+\s+totaling\s+-?\$?[\d,]+\.\d\d\s*\)\s*$/i,'');
       // the direction sign a heading prints after itself ("Other Credits (+)", "Other Debits (-)" -- Huntington)
       t=t.replace(/\s*\([+\-−–]\)\s*$/,'');
+      // a heading framed on BOTH sides by a rule of 3+ dashes, rules, dots or bullets ("_..... MISC DEBITS ------",
+      // an OCR'd scan): the frame goes. A rule on one side only is left, so a dotted leader never becomes a heading.
+      var framed=t.match(/^\s*[-–—_.·•=~]{3,}\s*(.*?[A-Za-z].*?)\s*[-–—_.·•=~]{3,}\s*$/);
+      if(framed) t=framed[1];
       // a heading framed by runs of dashes ("- - - - DEPOSITS & MISC CREDITS - - - -" -- First National Bank Texas)
       t=t.replace(/^(?:[-–—]\s*){3,}/,'').replace(/(?:\s*[-–—]){3,}$/,'').trim();
       // the account number printed beside each heading ("Deposits & Other Credits  Account # 629129884")
@@ -2566,8 +2583,13 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         var toks=[], tr=/\S+/g, t; while((t=tr.exec(p.s))) toks.push({ s:t[0], at:p.at+t.index });
         // "1,234.56 CR": the suffix belongs to the amount
         for(var k=toks.length-1;k>0;k--){ if(/^(CR|DR)$/i.test(toks[k].s) && lgIsMoney(toks[k-1].s)){ toks[k-1]={ s:toks[k-1].s+toks[k].s, at:toks[k-1].at }; toks.splice(k,1); } }
+        // a lone "$", "+$" or "-$" before an amount ("DEPOSIT $ 100.00"): the sign belongs to the amount, not the description
+        for(var k2=toks.length-2;k2>=0;k2--){ if(/^[+\-−]?\$$/.test(toks[k2].s) && lgIsMoney(toks[k2+1].s) && !/\$/.test(toks[k2+1].s)){ toks[k2]={ s:toks[k2].s+toks[k2+1].s, at:toks[k2].at }; toks.splice(k2+1,1); } }
         if(toks.length<2){ out.push(p); return; }
-        if(toks.length>2 && LG_MON_TOK_RE.test(toks[0].s) && /^\d{1,2},?$/.test(toks[1].s)){ toks.splice(0,2,{ s:toks[0].s+' '+toks[1].s, at:toks[0].at }); }
+        // "Sep 14, 2026": the year, after a comma, belongs to the date (without the comma it stays where it is)
+        if(toks.length>=3 && LG_MON_TOK_RE.test(toks[0].s) && /^\d{1,2},$/.test(toks[1].s) && /^\d{4}$/.test(toks[2].s) && lgDateTok(toks[0].s+' '+toks[1].s+' '+toks[2].s)){
+          toks.splice(0,3,{ s:toks[0].s+' '+toks[1].s+' '+toks[2].s, at:toks[0].at }); }
+        else if(toks.length>2 && LG_MON_TOK_RE.test(toks[0].s) && /^\d{1,2},?$/.test(toks[1].s)){ toks.splice(0,2,{ s:toks[0].s+' '+toks[1].s, at:toks[0].at }); }
         // an amount and the long reference number after it in one run ("500.00 665240159275" -- a checks grid)
         if(toks.length===2 && lgIsMoney(toks[0].s) && /^\d{8,}$/.test(toks[1].s)){ out.push(toks[0], toks[1]); return; }
         var i0=lgDateTok(toks[0].s)?1:0, i1=toks.length;
@@ -2603,11 +2625,15 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var items=ln.items||[], out=[], changed=false;
       items.forEach(function(it){ if(!it.s.trim() || lgPrintMark(it)) return;
         for(var i=0;i<out.length;i++){ var o=out[i];
-          if(o.s===it.s && Math.abs(o.x-it.x)<1.5) return;
+          // the same text twice at the same place: keep the wider run (Vision can return a copy 1pt wide)
+          if(o.s===it.s && Math.abs(o.x-it.x)<1.5){ if((it.w||0)>o.w){ o.x=it.x; o.w=it.w||0; } return; }
           // shadow printing (Simmons and other engines print a heading 3-4 times a point or so apart,
           // split differently each time): a run lying mostly over an earlier one with the same or
           // contained text is a copy -- keep the longer text
           var ov=Math.min(o.x+o.w, it.x+(it.w||0))-Math.max(o.x, it.x), a=o.s.trim(), b=it.s.trim();
+          // the same characters spaced differently ("09/14" over "09/ 14"): one run read twice; the wider is kept
+          var a0=a.replace(/\s+/g,''), b0=b.replace(/\s+/g,'');
+          if(ov>0.6*Math.min(o.w||1, it.w||1) && a0.length>1 && a0===b0 && a!==b){ if((it.w||0)>o.w){ o.s=it.s; o.x=it.x; o.w=it.w||0; } return; }
           if(ov>0.6*Math.min(o.w||1, it.w||1) && a.length>1 && b.length>1 && (a.indexOf(b)>=0 || b.indexOf(a)>=0)){ if(b.length>a.length){ o.s=it.s; o.x=Math.min(o.x,it.x); o.w=Math.max(o.x+o.w, it.x+it.w)-o.x; } return; }
         }
         out.push({ s:it.s, x:it.x, w:it.w||0 }); });
@@ -2624,6 +2650,16 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       // read as a bracket), "08:-05", and the date read twice ("08-268-26", or "08-26" | "8-26 ...")
       if(out.length){ var o0=out[0], s0=o0.s.replace(/^\s*[)\]|]\s?(\d-\d\d)(?=\s|$)/,'0$1').replace(/^(\s*\d\d)[:.;]-(\d\d)(?=\s|$)/,'$1-$2').replace(/^(\s*\d\d-\d\d)\d-\d\d(?=\s|$)/,'$1');
         if(s0!==o0.s){ o0.s=s0; changed=true; }
+        // a row date read with a space beside its slash ("09/ 14", "9 /14"), on a line that prints an amount: the space
+        // goes when what is left is a date. In one run, or split across the first two runs ("09/" | "14 DEPOSIT").
+        var money=out.some(function(o){ return o.s.trim().split(/\s+/).some(lgIsMoney); });
+        var sd=money && o0.s.match(/^(\s*)(\d{1,2})(?: \/ ?| ?\/ )(\d{1,2})(?=\s|$)/);
+        if(sd && lgDateTok(sd[2]+'/'+sd[3])){ o0.s=sd[1]+sd[2]+'/'+sd[3]+o0.s.slice(sd[0].length); changed=true; }
+        else if(money && out[1]){ var h0=o0.s.trim(), h1=out[1].s.trim(), hm=null;
+          if(/^\d{1,2} ?\/$/.test(h0)) hm=h1.match(/^(\d{1,2})(?=\s|$)/);
+          else if(/^\d{1,2}$/.test(h0)) hm=h1.match(/^\/ ?(\d{1,2})(?=\s|$)/);
+          var hd=hm && h0.replace(/\D/g,'')+'/'+hm[1];
+          if(hd && lgDateTok(hd)){ out.splice(0, 2, { s:hd+h1.slice(hm[0].length), x:o0.x, w:out[1].x+out[1].w-o0.x }); o0=out[0]; changed=true; } }
         var dm0=o0.s.trim().match(/^\d(\d-\d\d)$/); if(dm0 && out[1] && out[1].s.trim().indexOf(dm0[1]+' ')===0){ out[1].s=out[1].s.trim().slice(dm0[1].length+1); out[1].w=Math.max(1, out[1].x+out[1].w-(o0.x+o0.w+4)); out[1].x=Math.max(out[1].x, o0.x+o0.w+4); changed=true; } }
       // mail-sort text printed down the left margin ("213353 23279 1/37 UNQ 09-02-26 CLT", one piece to a
       // row -- Community 1st CU) ahead of a row's date: a page counter, a code of capitals or a lone digit
@@ -2635,7 +2671,9 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
           && !(p.s.length>1 && it.s.length>1 && ((/\d$/.test(p.s) && /^[A-Za-z]/.test(it.s)) || (/[A-Za-z]$/.test(p.s) && /^\d/.test(it.s))));
         // a separate "CR" / "DR" / "-" run right after an amount is that amount's sign
         var sign=p && /^(CR|DR|[−–-])$/i.test(it.s.trim()) && lgIsMoney(p.s) && it.x-(p.x+p.w)<Math.max(3, lgCharW(p)*2);
-        if(glue||sign){ p.s=p.s.replace(/\s+$/,'')+it.s.trim(); p.w=it.x+it.w-p.x; changed=true; } else m.push({ s:it.s, x:it.x, w:it.w }); });
+        // a lone "+" / "-" run just before an unsigned amount is that amount's sign ("-" | "$100.00")
+        var lead=p && /^[+\-−–]$/.test(p.s.trim()) && lgIsMoney(it.s) && !/^\s*[+\-−–(]/.test(it.s) && it.x-(p.x+p.w)<Math.max(2, lgCharW(it)*1.5);
+        if(glue||sign||lead){ p.s=p.s.replace(/\s+$/,'')+it.s.trim(); p.w=it.x+it.w-p.x; changed=true; } else m.push({ s:it.s, x:it.x, w:it.w }); });
       var sp=[];
       m.forEach(function(it){
         var parts=lgSplitRun(it.s);
@@ -2658,11 +2696,11 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // Returns where each figure column ends, or null. `strict` (no section heading seen yet) needs a
     // standalone date / description cell and a standalone column word, so prose never qualifies.
     var LG_HDR_DATE_RE=/^(DATE|POST(ED|ING)? DATE|TRANS(ACTION)? DATE|DATE POSTED|DATE PAID|EFFECTIVE DATE|DESCRIPTION|TRANSACTION DESCRIPTION|TRANSACTION DETAILS?|DETAILS?|FECHA|DESCRIPCION)$/;
-    var LG_HDR_DEB_RE=/^(?:OTHER )?(DEBITS?|DEBITOS|RETIROS|WITHDRAWALS?|SUBTRACTIONS|PAYMENTS|CHARGES|MONEY OUT|(DEBIT|WITHDRAWAL) AMOUNT|(WITHDRAWALS?|DEBITS?|CHECKS) ?(\/|AND) ?(DEBITS?|WITHDRAWALS?))$/;
-    var LG_HDR_CRED_RE=/^(?:OTHER )?(CREDITS?|CREDITOS|DEPOSITOS|DEPOSITS?|ADDITIONS|MONEY IN|(CREDIT|DEPOSIT) AMOUNT|(DEPOSITS?|CREDITS?) ?(\/|AND) ?(CREDITS?|DEPOSITS?|ADDITIONS))$/;
+    var LG_HDR_DEB_RE=/^(?:OTHER )?(DEBITS?|DEBITOS|RETIROS|WITHDRAWALS?|SUBTRACTIONS|PAYMENTS|CHARGES|MONEY OUT|(DEBIT|WITHDRAWAL) AMOUNT|AMOUNT DEBIT|(WITHDRAWALS?|DEBITS?|CHECKS) ?(\/|AND) ?(DEBITS?|WITHDRAWALS?))$/;
+    var LG_HDR_CRED_RE=/^(?:OTHER )?(CREDITS?|CREDITOS|DEPOSITOS|DEPOSITS?|ADDITIONS|MONEY IN|(CREDIT|DEPOSIT) AMOUNT|AMOUNT CREDIT|(DEPOSITS?|CREDITS?) ?(\/|AND) ?(CREDITS?|DEPOSITS?|ADDITIONS))$/;
     function lgColumnHeader(items, text, strict){
       if(/\d\.\d\d/.test(text)) return null;
-      var H={ amt:null, deb:null, cred:null, bal:null, descX:null }, dateCell=false, n=0;
+      var H={ amt:null, deb:null, cred:null, bal:null, descX:null }, dateCell=false, n=0, txC=null, clip={}, sheetHd=false;
       // dash: the column's title ends in "-" ("Amount-", "Withdrawal-", "Balance-" -- a credit-union
       // statement platform), so every figure under it carries a "-" that is not a sign
       // (the "-" can be a run of its own after the title: "Amount | - | Balance | -" -- Community 1st CU)
@@ -2674,13 +2712,32 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         lastC=c;
         if(LG_HDR_DATE_RE.test(h)) dateCell=true;
         if(/^(AMOUNT|AMT|TRANSACTION AMOUNT|CANTIDAD|MONTO|IMPORTE)$/.test(h)){ H.amt=c; n++; }
-        else if(LG_HDR_DEB_RE.test(h)){ H.deb=c; n++; }
-        else if(LG_HDR_CRED_RE.test(h)){ H.cred=c; n++; }
+        else if(LG_HDR_DEB_RE.test(h)){ H.deb=c; n++; if(h==='AMOUNT DEBIT') sheetHd=true; }
+        else if(LG_HDR_CRED_RE.test(h)){ H.cred=c; n++; if(h==='AMOUNT CREDIT') sheetHd=true; }
+        // a column title cut short by its cell ("Amount De" / "Amount Cr" -- a spreadsheet printed to PDF): kept only beside Date and Balance (below)
+        else if(h==='AMOUNT DE' || h==='AMOUNT CR'){ clip[h==='AMOUNT DE'?'deb':'cred']=c; }
         // Huntington's Service Charge Detail: "Date | Service Charge (-) | Waives and Discounts (+) | Description"
         else if(/^SERVICE CHARGES?$/.test(h)){ H.deb=c; n++; }
         else if(/^DISCOUNTS?$/.test(h)){ H.cred=c; n++; }
         else if(/BALANCE|^SALDO$|^DIARIO FINAL$|^SALDO DIARIO/.test(h)){ H.bal=c; n++; }
-        if(/DESCRIPTION|TRANSACTION DETAIL|^DETAILS?$|PAYEE|MEMO|DESCRIPCION/.test(h) && H.descX==null) H.descX=it.x; });
+        if(/DESCRIPTION|TRANSACTION DETAIL|^DETAILS?$|PAYEE|MEMO|DESCRIPCION/.test(h) && H.descX==null) H.descX=it.x;
+        // where the Date and Status columns start (a table can print its date second: "Description | Date | Status | Amount | Balance")
+        if(/^(DATE|POST(ED|ING)? DATE|TRANS(ACTION)? DATE|DATE POSTED|EFFECTIVE DATE|FECHA)$/.test(h) && H.dateX==null) H.dateX=it.x;
+        if(h==='STATUS' && H.statusX==null) H.statusX=it.x;
+        // the spreadsheet's row number ("Transaction Number", "Transaction #", or cut short: "Transaction Nu")
+        if(H.txnNumX==null && /^(TRANSACTION|TRANS|TXN) ?(NUMBER|NUMB?|NU|NO\.?|#)$/i.test(lgNorm(it.s).toUpperCase())) H.txnNumX=it.x;
+        else if(h==='TRANSACTION' && !txC) txC=c; });
+      // A spreadsheet printed to PDF ("Transaction Number | Date | Description | Memo | Amount Debit | Amount Credit | Balance",
+      // its titles cut to the cell width when the export clips them: "Amount De" / "Amount Cr"): Date and Balance beside an
+      // Amount Debit / Amount Credit title mark a sheet, whose figures can print with no cents or one decimal ("-45", "123.4")
+      if(H.dateX!=null && H.bal){
+        if(clip.deb && !H.deb){ H.deb=clip.deb; n++; sheetHd=true; }
+        if(clip.cred && !H.cred){ H.cred=clip.cred; n++; sheetHd=true; }
+        if(sheetHd) H.sheet=true;
+      }
+      // a bare "Transaction" column beside a Balance column, and no other figure column, holds the amounts
+      // ("Date | Transaction | Balance | Description" -- a credit union); never "Transaction Date" / "Transaction Description"
+      if(txC && H.bal && !H.amt && !H.deb && !H.cred){ H.amt=txC; n++; }
       // A row is never a header, though its description can carry the words ("04-20 POS Debit- Business
       // Debit Card ... Checkout.Fast" -- Navy Federal): a header names a figure column and opens with no date
       if(!(H.amt||H.deb||H.cred||H.bal) || (items[0] && lgDateTok(items[0].s))) return null;
@@ -2695,6 +2752,29 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var best=null, bd=Infinity, r=lgItemRight(it);
       ['amt','deb','cred','bal'].forEach(function(k){ var h=H&&H[k]; if(!h) return; var d=Math.abs(r-h.right); if(d<bd){ bd=d; best=k; } });
       return bd<=40 ? best : null;
+    }
+    // A spreadsheet printed to PDF (H.sheet) prints its figures as the sheet held them: no cents or one decimal ("-45",
+    // "150", "123.4"), and a memo can run into the debit beside it ("#123456-45.00", "9876543-125"). On such a table only,
+    // a figure right-aligned within 40pt of the Debit, Credit or Balance column gets its cents, and a glued memo-amount
+    // near a figure column splits in two: the memo (left, in the description) and the amount as a debit (keeping the
+    // run's right edge). A run left of the row's date (its transaction number) or in the description is left as it is.
+    var LG_SHEET_FIG_RE=/^[+\-−–]?\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d)?$/;
+    function lgSheetFigures(items, cols, d0){
+      if(!(cols && cols.sheet)) return items;
+      function near(it, ks){ var r=lgItemRight(it); return ks.some(function(k){ return cols[k] && Math.abs(r-cols[k].right)<=40; }); }
+      var out=[];
+      items.forEach(function(it){
+        var s=it.s.trim(), g;
+        if(it===d0 || (d0 && it.x<d0.x)){ out.push(it); return; }
+        if((g=s.match(/^(#?\d{6,})-(\d+(?:\.\d{1,2})?)$/)) && near(it, ['deb','cred','amt'])){
+          var w=it.w||0, r=lgItemRight(it), wa=w*(g[2].length+1)/s.length;
+          out.push(Object.assign({}, it, { s:g[1], w:w*g[1].length/s.length }));
+          it=Object.assign({}, it, { s:'-'+g[2], x:r-wa, w:wa }); s=it.s;
+        }
+        if(LG_SHEET_FIG_RE.test(s) && near(it, ['deb','cred','bal'])) it=Object.assign({}, it, { s:s.replace(/(\.\d)?$/, function(m){ return m ? m+'0' : '.00'; }) });
+        out.push(it);
+      });
+      return out;
     }
     function lgTableRight(H){ if(!H) return null; var r=[H.amt,H.deb,H.cred].filter(Boolean).map(function(h){ return h.right; }); return r.length?Math.max.apply(null,r):(H.bal?H.bal.right:null); }
     // One combined table (debits and credits together, usually with a running balance): place the
@@ -2802,13 +2882,14 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
             var figs=items.filter(function(it){ return lgIsMoney(it.s); });
             if((summary.beginning==null || summary.ending==null) && figs.length>=2 && items.every(function(it){ return lgIsMoney(it.s) || /^\d{6,17}$/.test(it.s.trim()); })){
               for(var up=1; up<=3 && li-up>=0; up++){
-                var labs=(lgCleanLine(pg.lines[li-up]).items||[]), lb=labs.filter(function(it){ return /^(Beginning|Previous)( Balance)?\b/i.test(it.s.trim()); })[0], le=labs.filter(function(it){ return /^(Ending\b|Balance This Statement$)/i.test(it.s.trim()); })[0];
+                // (and "Opening Balance | Closing Balance | Deposits | Withdrawals" over its four figures)
+                var labs=(lgCleanLine(pg.lines[li-up]).items||[]), lb=labs.filter(function(it){ return /^(Beginning|Previous)( Balance)?\b|^Opening Balance$/i.test(it.s.trim()); })[0], le=labs.filter(function(it){ return /^(Ending\b|Balance This Statement$|Closing Balance$)/i.test(it.s.trim()); })[0];
                 if(!lb || !le) continue;
                 var near=function(lab){ return figs.toSorted(function(a,b){ return Math.abs((a.x+(a.w||0)/2)-(lab.x+(lab.w||0)/2))-Math.abs((b.x+(b.w||0)/2)-(lab.x+(lab.w||0)/2)); })[0]; };
                 var vb=near(lb), ve=near(le);
                 if(vb && ve && vb!==ve && vb.x<ve.x){
                   if(summary.beginning==null) summary.beginning=lgCents(vb.s); if(summary.ending==null) summary.ending=lgCents(ve.s);
-                  var ltc=labs.filter(function(it){ return /^Total credits$/i.test(it.s.trim()); })[0], ltd=labs.filter(function(it){ return /^Total debits$/i.test(it.s.trim()); })[0];
+                  var ltc=labs.filter(function(it){ return /^(Total credits|Deposits)$/i.test(it.s.trim()); })[0], ltd=labs.filter(function(it){ return /^(Total debits|Withdrawals)$/i.test(it.s.trim()); })[0];
                   if(ltc && ltd){ var vc=near(ltc), vd=near(ltd); if(vc && vd && [vb,ve,vc,vd].filter(function(v,i,a){ return a.indexOf(v)===i; }).length===4){ summary.aggregate={ credit:{ count:null, total:Math.abs(lgCents(vc.s)) }, debit:{ count:null, total:Math.abs(lgCents(vd.s)) } }; } }
                   return true; }
                 break;
@@ -2820,6 +2901,13 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
             // checking account), and nothing from there on belongs to this ledger.
             if(otherAcct) return true;
             if(usedLines.indexOf(ln0)>=0) return true;
+            // (D5) a credit union's "Courtesy Pay Cap Reached" notice is information, not a transaction: with no dollar
+            // figure it is passed over (never the tail of the row above); with one it is never read as a row, and a line
+            // that looks like a row is left unclaimed
+            if(/\bCAP REACHED\b/i.test(text)){
+              if(!items.some(function(it){ return lgIsMoney(it.s); }) && !/\$\s?[\d,]*\.\d\d/.test(text)) return true;
+              why='a "Cap Reached" notice with a dollar figure, not read as a transaction'; return false;
+            }
             // A credit union's shares, each under its own heading with its own table ("BUSINESS STAR
             // SAVINGS - 0000", "ELITE BUSINESS CHECKING - 0070", "... - 0070 (Continued)" on later pages
             // -- Citadel). The share whose table has rows is the ledger: a share before it with no rows
@@ -2834,16 +2922,21 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
             // ("PRIME SHARE ID 0000" / "BUSINESS PLUS CHECKING ID 0001", each sharing its line with its beginning balance -- Community 1st CU)
             // ("FREE BUSINESS CHECKING-E WENAT ID: 10" / "FREE BUSINESS CHECKING-QUINCY ID: 11": one member number, a share per store)
             if(!shm){ var shm3=(items[0]||{}).s && items[0].s.trim().match(/^([A-Z][A-Z&' ]*\b(?:CHECKING|SAVINGS|SHARES?|MONEY MARKET|SHARE DRAFT|LOAN|LOC)\b(?:-? ?[A-Z&' ]*?)?) ID:? (\d{2,4})$/); if(shm3) shm=shm3; }
+            // (the same heading read as one run with its balance: "BUSINESS CHECKING ID 0001 BEGINNING BALANCE $1,000.00",
+            // "SHARE ID 76 REGULAR SAVINGS BEGINNING BALANCE $25.00" -- the whole line, LG_ACCT_ID_BEG_RE)
+            var shBeg=null;
+            if(!shm){ var shm4=lgNorm(text).match(LG_ACCT_ID_BEG_RE); if(shm4){ shm=[shm4[0], lgNorm(shm4[1]+(shm4[3]?' '+shm4[3]:'')), shm4[2]]; shBeg=shm4[4]; } }
             if(shm){
               var savThenChk=share && shm[2]!==share && rows.length && /SAVINGS|\bSHARES?$/.test(shareName||'') && /CHECKING|SHARE DRAFT/.test(shm[1]) && !rows.slice(0,shareStart).length;
               if(savThenChk){ droppedShare=share; rows.splice(shareStart); for(var dk0 in daily) delete daily[dk0]; dailyOrder.length=0; }
               if(!share || savThenChk || (shm[2]!==share && !rows.length)){
-                if(share){ summary.beginning=null; summary.ending=null; begOn=null; endOn=null; }
+                if(share){ summary.beginning=null; summary.ending=null; summary.aggregate=null; begOn=null; endOn=null; }
                 // the first share keeps a column header printed above its heading (Numerica: "Post Eff Transaction
                 // Description Amount Balance" / "FREE BUSINESS CHECKING-E WENAT ID: 10")
                 if(share){ sec=null; cols=null; lastRow=null; }
                 share=shm[2]; shareName=shm[1]; shareStart=rows.length;
               } else if(shm[2]!==share){ otherAcct=shm[2]; return true; }
+              if(shBeg!=null){ setBal('beg', lgCents(shBeg)); return true; }
               if(items.length<2) return true;
               items=items.slice(1); text=items.map(function(it){ return it.s; }).join(' ');
             }
@@ -2861,6 +2954,9 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
               aggs.forEach(function(a){ summary.aggregate[/^DEPOSIT/i.test(a[2])?'credit':'debit']={ count:+a[1], total:Math.abs(lgCents(a[3])) }; });
               return true;
             }
+            // a share's own totals, under its rows: "3 Total Deposits for: BUSINESS CHECKING $1,500.00" (a credit union)
+            var tdf=lgNorm(text).match(/^(\d+) Total (Deposits|Withdrawals) for:?.*?\s(-?\$?-?[\d,]+\.\d{2}-?)$/i);
+            if(tdf){ summary.aggregate=summary.aggregate||{}; summary.aggregate[/^d/i.test(tdf[2])?'credit':'debit']={ count:+tdf[1], total:Math.abs(lgCents(tdf[3])) }; return true; }
             // "ACCOUNT #" with the number printed under it (Citadel)
             if(!acct && items.some(function(it){ return /^ACCOUNT\s*(#|NUMBER|NO\.?)$/i.test(it.s.trim()); })){
               var alab=items.filter(function(it){ return /^ACCOUNT\s*(#|NUMBER|NO\.?)$/i.test(it.s.trim()); })[0], anext=(pg.lines||[])[li+1];
@@ -3104,7 +3200,32 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
               return ckr.length>0;
             }
             if(sec.kind==='mixed'){
-              var i0=items[0], d0=i0&&lgDateTok(i0.s)?i0:null;
+              var i0=items[0], d0=i0&&lgDateTok(i0.s)?i0:null, st=null;
+              // a table that prints its date second ("Description | Date | Status | Amount | Balance"): the row's
+              // date is the date under the Date column, and its status word is not part of the description.
+              // A pending item is not a posted row: it is left unclaimed and takes no part in the balances.
+              // (a row whose description wraps onto the lines around it can open with its date: the status still goes)
+              if(cols && cols.dateX!=null && cols.descX!=null && cols.descX<cols.dateX){
+                if(!d0) d0=items.filter(function(it){ return it!==i0 && lgDateTok(it.s) && Math.abs(it.x-cols.dateX)<=40; })[0]||null;
+                st=cols.statusX!=null && items.filter(function(it){ return it!==d0 && /^(Posted|Completed|Cleared|Pending)$/i.test(it.s.trim()) && Math.abs(it.x-cols.statusX)<=40; })[0]||null;
+                // (and a wrapped line under it is not the row above's)
+                if(d0 && st && /^Pending$/i.test(st.s.trim())){ unclaimed.push({ page:pi+1, text:lgNorm(text).slice(0,160), why:'pending, not posted' }); lastRow=null; return true; }
+                if(st) items=items.filter(function(it){ return it!==st; });
+              }
+              // a spreadsheet printed to PDF ("Transaction Number | Date | Description | Memo | Amount Debit | Amount Credit |
+              // Balance"): the row's date is the one under the Date column, and the transaction number left of it is no part
+              // of the description (a table with its description left of the date keeps it, above)
+              if(cols && (cols.sheet || (cols.txnNumX!=null && cols.dateX!=null && cols.txnNumX<cols.dateX))){
+                if(!d0 && cols.dateX!=null) d0=items.filter(function(it){ return lgDateTok(it.s) && Math.abs(it.x-cols.dateX)<=40; })[0]||null;
+                if(d0 && !(cols.descX!=null && cols.dateX!=null && cols.descX<cols.dateX)) items=items.filter(function(it){ return it===d0 || it.x>=d0.x; });
+                items=lgSheetFigures(items, cols, d0);
+                // (D5) a sheet's COMMENT row (a note with no money moving: no figure, or 0 / 0.00, and the balance where it was)
+                // is passed over -- no row, nothing unclaimed. A row with money that only mentions a comment is read as usual.
+                if(d0 && /^COMMENT\b/i.test(lgNorm(items.filter(function(it){ return it!==d0 && !lgIsMoney(it.s); }).map(function(it){ return it.s; }).join(' ')))){
+                  var cf=items.filter(function(it){ return it!==d0 && lgIsMoney(it.s); }), cb=cf.filter(function(it){ return lgColOfMoney(it, cols)==='bal'; })[0]||null;
+                  if(!cf.some(function(it){ return it!==cb && lgCents(it.s)!==0; }) && (!cb || !lastRow || lastRow.balance==null || lgCents(cb.s)===lastRow.balance)) return true;
+                }
+              }
               // (a cents-only figure whose point OCR dropped: ".29" read as "29" -- Ameris Bank. Only a bare one-
               // or two-digit run on a dated line with no other figure, right-aligned to an amount column.)
               var zL=items[items.length-1];
@@ -3165,9 +3286,14 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
               }
               if(!mons.length && items.length && !d0){
                 var f0=items[0], tr=lgTableRight(cols);
-                if((!cols || cols.descX==null || f0.x>=cols.descX-4) && (tr==null || lgItemRight(items[items.length-1])<=tr+20)){
+                // a description column printed right of the figures ("Date | Amount | Balance | Description"): its
+                // wrapped line runs past the figure columns, and joins the row above only when it follows it closely
+                // (y grows up the page in the text layer and in OCR runs alike)
+                var rdesc=cols && cols.descX!=null && tr!=null && cols.descX>tr && lastRow && f0.x>=cols.descX-4
+                  && lastRowY!=null && ln0.y!=null && lastRowY-ln0.y>=0 && lastRowY-ln0.y<=Math.max(28, (ln0.size||10)*3);
+                if((!cols || cols.descX==null || f0.x>=cols.descX-4) && (tr==null || rdesc || lgItemRight(items[items.length-1])<=tr+20)){
                   if(!lastRow){ aboveDesc=lgNorm((aboveDesc||'')+' '+text); return true; }
-                  lastRow.desc=lgNorm(lastRow.desc+' '+text); if(lastRow.cont) lastRow.cont.push(text); return true;
+                  lastRow.desc=lgNorm(lastRow.desc+' '+text); if(lastRow.cont) lastRow.cont.push(text); if(rdesc) lastRowY=ln0.y; return true;
                 }
               }
               return false;
@@ -3259,7 +3385,9 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         for(var j2=i-1;j2>=0 && !nb;j2--) if(rows[j2].section===r.section && rows[j2].mmdd) nb=rows[j2];
         if(nb){ r.mmdd=nb.mmdd; r.iso=nb.iso; } });
       rows=rows.filter(function(r){ return r.mmdd; });
-      rows.forEach(function(r){ r.date=r.iso||lgIsoFromMMDD(r.mmdd, period); delete r.iso; delete r.desc0; delete r.cont; });
+      // (no period: a mid-month "Period Ending" still gives MM/DD rows their year; the period stays unset)
+      var dper=period||lgFindPeriodAnchor(pages.map(pageText).join('\n'));
+      rows.forEach(function(r){ r.date=r.iso||lgIsoFromMMDD(r.mmdd, dper); delete r.iso; delete r.desc0; delete r.cont; });
       // On the platform that titles its Balance column "Balance-", the summary and daily balances
       // carry the same "-" ("Beginning Balance $147,807.53-") and are not negative either.
       if(dashBal){
@@ -3273,7 +3401,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         // posted in March). The statement's totals count it in this period, so for balances it
         // sits on the nearest period day; its printed date stays in the description.
         if(period && r.date && (r.date<period.start || r.date>period.end)){ r.itemDate=r.date; r.date=r.date<period.start?period.start:period.end; r.desc=lgNorm(r.desc+' [item dated '+r.itemDate+']'); } });
-      var dailyIso={}; dailyOrder.forEach(function(d){ var e=daily[d]; dailyIso[e.tok.iso||lgIsoFromMMDD(e.tok.mmdd,period)]={ cents:e.cents, page:e.page }; });
+      var dailyIso={}; dailyOrder.forEach(function(d){ var e=daily[d]; dailyIso[e.tok.iso||lgIsoFromMMDD(e.tok.mmdd,dper)]={ cents:e.cents, page:e.page }; });
       unclaimed=lgDropCaptionLines(unclaimed, rows);
       var rb=lgDropRecapChecksByBalance(rows, summary); if(rb.note){ rows=rb.rows; note=(note?note+'; ':'')+rb.note; }
       var L={ cls:'statement', layout:'columnar', period:period, account:acct, rows:rows, summary:summary, daily:dailyIso, pageMarks:pageMarks, unclaimed:unclaimed };
@@ -4040,7 +4168,10 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // does not build tables. Rows come from inside a recognised credit / debit / combined section
     // (a table header with Date and Debit / Credit / Amount columns opens one by itself), and every
     // result still has to reconcile to the document's own totals to count as verified.
-    var LG_LINE_MONEY_RE=/\(?[−–-]?\$?\s?\d{1,3}(?:,\d{3})+\.\d{2}\)?(?:-|\s?(?:CR|DR)\b)?|\(?[−–-]?\$?\s?\d+\.\d{2}\)?(?:-|\s?(?:CR|DR)\b)?/g;
+    // A trailing minus stays on its own figure, printed against it ("12.34-", "12.34−") or a space apart ("12.34 -")
+    // when no figure starts right after it: "12.34 - 100.00" is -12.34 and 100.00, never 12.34 and -100.00, while
+    // "12.34 -100.00" / "12.34 -$100.00" keep the leading sign on the second. A figure never starts on a bare space.
+    var LG_LINE_MONEY_RE=/\(?(?:[−–-]\s?)?(?:\$\s?)?\d{1,3}(?:,\d{3})+\.\d{2}\)?(?:-|[−–](?![\d$])|\s[−–-](?![\d$(])|\s?(?:CR|DR)\b)?|\(?(?:[−–-]\s?)?(?:\$\s?)?\d+\.\d{2}\)?(?:-|[−–](?![\d$])|\s[−–-](?![\d$(])|\s?(?:CR|DR)\b)?/g;
     function lgHtmlTablesToPipes(md){
       if(!/<table/i.test(md)) return md;
       return md.replace(/<table[\s\S]*?<\/table>/gi, function(t){
@@ -4054,20 +4185,24 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     }
     // Table header cells -> column indexes.
     function lgCellHeader(cells){
-      var H={ date:null, amt:null, deb:null, cred:null, bal:null };
+      var H={ date:null, amt:null, deb:null, cred:null, bal:null }, tx=null;
       cells.forEach(function(c,ix){ var h=c.toUpperCase().replace(/[^A-Z\/ ]/g,' ').replace(/\s+/g,' ').trim();
         if(/DATE/.test(h)){ if(H.date==null || /DATE PAID/.test(h)) H.date=ix; return; }
+        if(h==='TRANSACTION'){ if(tx==null) tx=ix; return; }
         if(LG_HDR_DEB_RE.test(h)){ H.deb=ix; return; }
         if(LG_HDR_CRED_RE.test(h)){ H.cred=ix; return; }
         if(/BALANCE/.test(h)){ H.bal=ix; return; }
         if(/AMOUNT|^AMT$/.test(h)) H.amt=ix;
       });
+      // (a bare "Transaction" column with a Balance column and no other figure column -- as lgColumnHeader)
+      if(tx!=null && H.bal!=null && H.amt==null && H.deb==null && H.cred==null) H.amt=tx;
       return H;
     }
     function lgParseOcrTables(md, layout){
       md=lgHtmlTablesToPipes(String(md||''));
       var lines=md.split('\n'), acct=null, sec=null, page=1, rows=[], summary={ sections:{} }, daily={}, hdr=null, unclaimed=[];
-      var period=lgFindPeriod(md);
+      // (no period printed in a form lgFindPeriod reads: a mid-month "Period Ending" still gives MM/DD rows their year)
+      var period=lgFindPeriod(md), dper=period||lgFindPeriodAnchor(md);
       acct=lgFindAccount(md);
       // Page numbers: '---' lines separate pages (the OCR prompt asks for them; Mac OCR joins
       // pages with them). A printed 'Page n of m' fixes the number: at the top of a page it numbers what
@@ -4103,7 +4238,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         if(!sec) return 'outside any recognised transaction section';
         if(sec.kind==='daily'){
           var tok=t.split(/\s+/), got=false;
-          for(var i=0;i<tok.length-1;i++){ var dd=lgDateTok(tok[i]); if(dd && /\d\.\d\d/.test(tok[i+1])){ daily[dd.iso||lgIsoFromMMDD(dd.mmdd,period)]=mark({ cents:lgCents(tok[i+1]), page:page }); i++; got=true; } }
+          for(var i=0;i<tok.length-1;i++){ var dd=lgDateTok(tok[i]); if(dd && /\d\.\d\d/.test(tok[i+1])){ daily[dd.iso||lgIsoFromMMDD(dd.mmdd,dper)]=mark({ cents:lgCents(tok[i+1]), page:page }); i++; got=true; } }
           return got||'in the daily-balance block but not a date / balance pair';
         }
         if(sec.kind!=='credit' && sec.kind!=='debit' && sec.kind!=='mixed') return notRead();
@@ -4112,6 +4247,8 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         var after=money.filter(function(x){ return x.at>=dm[0].length; }); if(!after.length) return 'no amount after the date';
         var amt=after[0], bal=after.length>=2?after[after.length-1]:null;
         var desc=lgNorm(t.slice(dm[0].length, amt.at));
+        // ("06/02 500.00 1,500.00 Stripe payout": the description printed after the balance)
+        if(!desc && after.length>=2) desc=lgNorm(t.slice(bal.end));
         var br=lgBalanceRow(desc); if(br){ setBal(br, lgCents((bal||amt).s)); return true; }
         if(sec.kind==='mixed'){
           var mk=mixedKind(amt, null, null, amt.s);
@@ -4136,7 +4273,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         if(!sec) return 'outside any recognised transaction section';
         if(sec.kind==='daily'){
           var got=false;
-          for(var i=0;i<cells.length-1;i+=2){ var dd=lgDateTok(cells[i]); if(dd && /\d\.\d\d/.test(cells[i+1])){ daily[dd.iso||lgIsoFromMMDD(dd.mmdd,period)]=mark({ cents:lgCents(cells[i+1]), page:page }); got=true; } }
+          for(var i=0;i<cells.length-1;i+=2){ var dd=lgDateTok(cells[i]); if(dd && /\d\.\d\d/.test(cells[i+1])){ daily[dd.iso||lgIsoFromMMDD(dd.mmdd,dper)]=mark({ cents:lgCents(cells[i+1]), page:page }); got=true; } }
           return got||'in the daily-balance block but not a date / balance pair';
         }
         if(sec.kind!=='credit' && sec.kind!=='debit' && sec.kind!=='mixed') return notRead();
@@ -4202,7 +4339,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         }
         if(res!==true && lgLooksLikeRow(text)) unclaimed.push(mark({ page:page, text:lgNorm(text).slice(0,160), why:res||'not matched by any row rule' }));
       });
-      rows.forEach(function(r){ r.date=r.iso||lgIsoFromMMDD(r.mmdd, period); delete r.iso; });
+      rows.forEach(function(r){ r.date=r.iso||lgIsoFromMMDD(r.mmdd, dper); delete r.iso; });
       lgSettleSigns(rows, summary.beginning);
       rows.forEach(function(r){ r.signed=(r.kind==='credit'?1:-1)*r.cents; });
       return { cls:'statement', layout:layout||'ocr-tables', period:period, account:acct, rows:rows, summary:summary, daily:daily, unclaimed:unclaimed };
@@ -4575,7 +4712,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // 1 in 10 of them broken. Such a reading's rows are mostly right, so it is kept and reported
     // as BREAKS, and the failed checks point at the pages to look at.
     function lgChainMostlyHolds(L){
-      var ch=(L.checks||[]).filter(function(c){ return c.tested!=null && c.breakCount!=null; })[0];
+      var ch=(L.checks||[]).filter(function(c){ return c.tested!=null && c.breakCount!=null && /running-balance chain/.test(c.check||''); })[0];
       return !!ch && ch.tested>=10 && ch.breakCount<=ch.tested*0.1;
     }
     function lgChooseReading(readings, onError){
@@ -4584,7 +4721,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         if(best && best.status==='verified') break;
         if(R.ifNone && best) continue;
         var X=null; try{ X=R.read(); }catch(e){ X=null; if(onError) onError(e); }
-        if(X && lgReadingBetter(X, best)){ best=X; if(R.final) break; }
+        if(X && lgReadingBetter(X, best)){ best=X; best.reading=R.name; if(R.final) break; }
       }
       return best;
     }
@@ -4614,10 +4751,16 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // Nothing is invented: every row is a row one of the two readings printed on that page, and the
     // spliced reading wins only when its own checks against the bank's figures come out better.
     // Returns the best splice (its note names the OCR pages), or null.
-    function lgHybridPages(textPages, ocrPages, readFn, textL, ocrL){
+    // suspect: true when the whole text layer does not read as words (f.suspectText), so nothing is spliced
+    // from it; or the page numbers whose text does not (f.suspectPages), which always come from OCR.
+    function lgHybridPages(textPages, ocrPages, readFn, textL, ocrL, suspect){
       if(!Array.isArray(textPages) || !Array.isArray(ocrPages) || textPages.length!==ocrPages.length || textPages.length<2) return null;
+      if(suspect===true) return null;
       var n=textPages.length, best=null, bestPages=null, tried={};
+      var forced=(Array.isArray(suspect) ? suspect : []).filter(function(p){ return p>=1 && p<=n && ocrPages[p-1]; }).map(function(p){ return p-1; });
       function attempt(swap){
+        swap=swap.concat(forced.filter(function(i){ return swap.indexOf(i)<0; })).sort(function(a, b){ return a-b; });
+        if(swap.length>=n) return;
         var key=swap.join(','); if(tried[key]) return; tried[key]=1;
         var pages=textPages.map(function(p, i){ return swap.indexOf(i)>=0 ? ocrPages[i] : p; });
         var X=null; try{ X=readFn(pages); }catch(e){ X=null; }
@@ -4628,10 +4771,11 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         var swap=review.filter(function(p){ return p>=1 && p<=n && ocrPages[p-1]; }).map(function(p){ return p-1; }).sort(function(a, b){ return a-b; });
         if(swap.length) attempt(swap);
       }
+      if(forced.length) attempt([]);
       if(!(best && best.status==='verified') && n<=12){
         for(var i=0;i<n;i++){
           if(best && best.status==='verified') break;
-          if(!ocrPages[i] || !ocrPages[i].hasText) continue;
+          if(!ocrPages[i] || !ocrPages[i].hasText || forced.indexOf(i)>=0) continue;
           attempt([i]);
         }
       }
@@ -4640,6 +4784,9 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       best.hybridPages=bestPages;
       return best;
     }
+    // Whether page i (0-based) of f's text layer reads as words, so its figures may be offered to an OCR page
+    // (lgMergeAlts) or spliced in (lgHybridPages). A broken font map reads as symbols and is never trusted.
+    function lgTextPageTrusted(f, i){ return !f.suspectText && (f.suspectPages||[]).indexOf(i+1)<0; }
     // ---- Mac OCR's other readings of an amount, tested against the bank's own figures ----
     // A scanned statement that breaks may have misread a figure that Mac OCR also read another way:
     // Vision's runner-up candidates, a second reading of the same text, a 360 dpi re-read, the PDF's
@@ -4849,6 +4996,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         var text='Mac OCR alternative reading taken: '+taken.map(function(c){
           return label(c.f)+' '+shown(c.f, L2)+' ('+(c.g.src==='first reading' ? '360 dpi reading ' : 'first reading ')+shown(c.f, L)+', '+(LG_OPTIC_FROM[c.g.src]||'from another reading')+')'; }).join('; ');
         L2.note=(L2.note ? L2.note+'; ' : '')+text;
+        L2.opticalRepairs=taken.map(function(c){ return { field:label(c.f), page:c.g.pi+1, read:c.g.from, taken:c.g.to, source:c.g.src }; });
         L2.checks.push({ check:'Mac OCR alternative reading taken', result:'review', detail:text });
         res.confirmed=1; res.ledger=L2;
         return res;
@@ -4960,7 +5108,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         // neither reconciled: pages spliced from the two readings (lgHybridPages)
         { name:'hybrid pages', read:function(){
             if(f.type!=='pdf' || !Array.isArray(f.pages) || !Array.isArray(f.ocrPages) || f.pages.length!==f.ocrPages.length || f.pages.length<2) return null;
-            var tu=textUnread, e0=err, H=lgHybridPages(f.pages, f.ocrPages, readPages, textRead, ocrRead);
+            var tu=textUnread, e0=err, H=lgHybridPages(f.pages, f.ocrPages, readPages, textRead, ocrRead, f.suspectText ? true : (f.suspectPages||[]));
             textUnread=tu; err=e0; hybridRead=H; return seen(H); } },
         // still breaking: Mac OCR's other readings of the amounts (lgResolveOpticalBreaks), on the
         // better of the OCR reading and the splice; a page that also has a text layer offers that
@@ -4968,7 +5116,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         { name:'optical alternatives', read:function(){
             if(!Array.isArray(f.ocrPages) || !f.ocrPages.length) return null;
             var tp=Array.isArray(f.pages) && f.pages.length===f.ocrPages.length ? f.pages : null, B=null, pp=null;
-            function withText(op, i){ return tp && tp[i] && tp[i].hasText && op ? lgMergeAlts(op, tp[i], 'text layer') : op; }
+            function withText(op, i){ return tp && tp[i] && tp[i].hasText && op && lgTextPageTrusted(f, i) ? lgMergeAlts(op, tp[i], 'text layer') : op; }
             if(ocrRead && ocrRead.status==='breaks'){ B=ocrRead; pp=f.ocrPages.map(withText); }
             if(tp && hybridRead && hybridRead.status==='breaks' && Array.isArray(hybridRead.hybridPages) && (!B || lgReadingBetter(hybridRead, B))){
               B=hybridRead; pp=tp.map(function(p, i){ return hybridRead.hybridPages.indexOf(i+1)>=0 ? withText(f.ocrPages[i], i) : p; }); }
@@ -5397,12 +5545,18 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // LUMBER, INC. Account Number: 000003799680815", "Statement period activity summaryAccount number:
     // 2910038443 (primary account)". A masked number ("xxxxxx9901", on every page) opens nothing.
     var LG_ACCT_NUM_HEAD_RE=/(?:\b|summary)Account Number: ?(\d{8,17})(?: ?\(primary account\))?$/i;
+    // A fifth (a credit union): each share's heading line carries its beginning balance, "BUSINESS CHECKING ID 0001
+    // BEGINNING BALANCE $1,000.00", "SHARE ID 76 REGULAR SAVINGS BEGINNING BALANCE $25.00"; tried after the others.
+    // The share number repeats from member to member, so the share's key carries the member's too (lgShareKey).
+    var LG_ACCT_ID_BEG_RE=/^([A-Z][A-Z&'\/ -]*?) ID:? (\d{2,4})(?: ([A-Z][A-Z&'\/ -]*?))? BEGINNING BALANCE:? (-?\$?-?[\d,]+\.\d\d-?)$/;
     function lgSplitAccounts(pages){
       if(!pages || !pages.length) return null;
       var accts={}, order=[], cur=null, pre=[], listed=[];
       pages.forEach(function(pg){ (pg.lines||[]).forEach(function(l){ var m=lgNorm(l.text).match(LG_ACCT_ID_LIST_RE); if(m) listed.push({ name:m[1], id:m[2] }); }); });
       pages.forEach(function(pg,pi){ (pg.lines||[]).forEach(function(l,li){
         var t=lgNorm(l.text), m=t.match(LG_ACCT_HEAD_RE), k=null, label=null;
+        // the all-accounts table after the last share ("Your Account Balances as of 06/30/2026") belongs to no share
+        if(order.length && /^Your Account Balances as of\b/i.test(t)){ cur=null; return; }
         if(m){ k=m[2]; label=lgNorm(m[1])+' - '+k; }
         else if((m=t.match(LG_ACCT_ID_HEAD_RE))){ k=m[2]; label=lgNorm(m[1])+' ID '+k; }
         else if((m=t.match(LG_ACCT_NUM_HEAD_RE))){ k=m[1].replace(/^0+(?=\d{4})/,''); label='account ...'+k.slice(-4); }
@@ -5410,8 +5564,10 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
           var hit=listed.filter(function(x){ return !x.used && x.name===m[1]; })[0];
           if(hit){ hit.used=true; k=hit.id; label=hit.name+' - '+k; }
         }
+        if(!k && (m=t.match(LG_ACCT_ID_BEG_RE))){ k=m[2]; label=lgNorm(m[1]+(m[3]?' '+m[3]:''))+' ID '+k; }
         if(k){ cur=k; if(!accts[cur]){ accts[cur]={ id:cur, label:label, lines:{}, rows:0 }; order.push(cur); } }
-        if(!cur){ if(!/\d\.\d\d(?!\d)/.test(l.text)) pre.push(pi+':'+li); return; }
+        // (only lines above the first share go to every share; nothing after the shares end does)
+        if(!cur){ if(!order.length && !/\d\.\d\d(?!\d)/.test(l.text)) pre.push(pi+':'+li); return; }
         var A=accts[cur]; (A.lines[pi]=A.lines[pi]||[]).push(li); if(lgLooksLikeRow(l.text)) A.rows++;
       }); });
       var withRows=order.filter(function(k){ return accts[k].rows>0; });
@@ -5938,7 +6094,9 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
             if(D[d]){ if(bal!==D[d].cents){ var df=bal-D[d].cents; breaks.push({ date:d, diff:df, page:D[d].page, cls:lgClassify(df,L.rows.filter(function(r){return r.date===d;})) }); } bal=D[d].cents; }
             else missing.push(d);
           });
-          checks.push({ check:'daily roll-forward vs printed daily ending balance', full:true, result:breaks.length?'break':'pass',
+          // tested: the printed day-ends this check tested, so lgReadingBetter counts them as it counts a chain's balances
+          // (no breakCount: lgChainMostlyHolds reads the running-balance chain only)
+          checks.push({ check:'daily roll-forward vs printed daily ending balance', full:true, result:breaks.length?'break':'pass', tested:dd.length,
             detail:dd.length+' printed day-ends, '+breaks.length+' breaks'+(L.rows.some(function(r){return r.itemDate;})?' ('+L.rows.filter(function(r){return r.itemDate;}).length+' row(s) dated outside the period placed on the nearest period day)':'')+(breaks.length?': '+breaks.map(function(b){return b.date+' '+lgFmt(b.diff)+' '+b.cls;}).join('; '):'')+(missing.length?'; '+missing.length+' activity day(s) with no printed balance':''),
             page:breaks.length?breaks[0].page:null, breaks:breaks });
         } else checks.push({ check:'daily roll-forward vs printed daily ending balance', result:'untestable', detail:'no daily ending balance block' });
@@ -6092,14 +6250,27 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // itself), and a file that shows only that suffix is 'unresolved:<file name>', its own group,
     // until an underwriter links it. Without this, both accounts shared one key and one account's
     // printout rows were dropped as duplicates of the other's statement, or merged in the engine.
-    function lgAcct4(L){ if(L && L.acctKey) return L.acctKey; return L && L.account ? String(L.account).slice(-4) : (L && L.linkedAccount ? L.linkedAccount : 'unknown:'+((L&&L.fileName)||'?')); }
+    function lgAcct4(L){ if(L && L.acctKey) return L.acctKey; if(L && L.shareKey) return L.shareKey; return L && L.account ? String(L.account).slice(-4) : (L && L.linkedAccount ? L.linkedAccount : 'unknown:'+((L&&L.fileName)||'?')); }
     // A full account number is all digits, longer than four; a masked one (****1234, XXXX1234) is a suffix.
     function lgAcctShown(L){ return L.account ? String(L.account).slice(-4) : (L.linkedAccount && L.link ? L.link.last4 : null); }
     function lgAcctFull(a){ var d=String(a||'').replace(/[\s-]/g,''); return /^\d{5,}$/.test(d) ? d.replace(/^0+(?=\d{5})/,'') : null; }
+    // A credit-union share split from a statement (lgSplitAccounts) prints only its share ID ("0001", "76"), and every
+    // member has a 0001: its key is the member number's last two digits and the share ID, four digits, "42-0001". The
+    // member number is the one the statement printed (lgFindAccount: 4+ digits, not the share ID itself read off its
+    // heading) or, with only two digits shown ("Account Number: xxxxxxxx42"), those two. A full account number
+    // (Chase, Wells Fargo: 8+ digits) is an account of its own and gets none; nor does a share with no member number.
+    function lgShareKey(account, shareId, text){
+      var id=String(shareId==null?'':shareId); if(!/^\d{2,4}$/.test(id)) return null;
+      id=('000'+id).slice(-4);
+      var d=String(account||'').replace(/\D/g,''), tail=null;
+      if(d.length>=4 && d.replace(/^0+/,'')!==id.replace(/^0+/,'')) tail=d.slice(-2);
+      else { var m=String(text||'').replace(/\*\*/g,'').match(/\bAccount\s+(?:Number|No\.?|#)\s*:?\s*[Xx*•]{4,}(\d{2,4})\b/i); if(m) tail=m[1].slice(-2); }
+      return tail ? tail+'-'+id : null;
+    }
     function lgAcctResolve(list){
       var groups={};
       list.forEach(function(f){ var L=f._ledger; if(!L) return; delete L.acctKey; delete L.acctUnresolved;
-        if(!L.account) return; var l4=String(L.account).slice(-4); (groups[l4]=groups[l4]||[]).push(f); });
+        if(!L.account || L.shareKey) return; var l4=String(L.account).slice(-4); (groups[l4]=groups[l4]||[]).push(f); });
       Object.keys(groups).forEach(function(l4){
         var fulls=[]; groups[l4].forEach(function(f){ var n=lgAcctFull(f._ledger.account); if(n && fulls.indexOf(n)<0) fulls.push(n); });
         if(fulls.length<2) return;   // one account (or suffixes only): the last four stay the key
@@ -6247,7 +6418,14 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var key=derivedKey(f)+':'+(f.ocrMarkdown?1:0);
       if(f._ledgerKey===key) return f._ledger;
       var L=lgBuild(f); L.fileName=f.name; if(!L.printed) L.printed=lgPrintedExtras(f);
-      if(f.splitAccount){ L.account=f.splitAccount; L.accountSource='account heading'; L.note=(L.note?L.note+'; ':'')+f.splitLabel+', one of '+f.splitOf+' accounts on '+f.splitFrom; }
+      if(f.splitAccount){ var sk=lgShareKey(L.account, f.splitAccount, (f.pages||f.ocrPages||[]).slice(0,2).map(function(pg){ return (pg.lines||[]).map(function(l){ return l.text; }).join('\n'); }).join('\n')+'\n'+(f.ocrMarkdown||''));
+        if(sk) L.shareKey=sk;
+        L.account=f.splitAccount; L.accountSource='account heading'; L.note=(L.note?L.note+'; ':'')+f.splitLabel+', one of '+f.splitOf+' accounts on '+f.splitFrom; }
+      // (D6) "Account Number : 123456789S0001" (member number, a letter, the share): keyed as that member's share, "89-0001",
+      // the key lgShareKey gives the same share split from the member's statement, so the two files are one account
+      // (a file split into shares takes it only for the share the number names)
+      if(!L.shareKey){ var an=String((f.pages||f.ocrPages||[]).slice(0,2).map(function(pg){ return (pg.lines||[]).map(function(l){ return l.text; }).join('\n'); }).join('\n')+'\n'+(f.ocrMarkdown||'')).replace(/\*\*/g,'').match(LG_ACCT_ALNUM_RE);
+        if(an && (!f.splitAccount || ('000'+f.splitAccount).slice(-4)===an[3])) L.shareKey=an[1].slice(-2)+'-'+an[3]; }
       if(f.splitStatement) L.note=(L.note?L.note+'; ':'')+f.splitLabel+', one of '+f.splitOf+' statements in '+f.splitFrom; L.provenance=f.importedProvenance!==undefined ? f.importedProvenance : lgProvenance(f, L.cls);
       f._ledger=L; f._ledgerKey=key; return L;
     }
@@ -6303,9 +6481,9 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     function lgOwnRows(f, L, OWN){
       var rows=L.rows||[];
       if(L.cls!=='printout') return { rows:rows, omitted:null };
-      var a4=OWN.acctOf(L), by={};
-      var keep=rows.filter(function(r){ if(r.date==='PENDING'||!r.date) return true; var o=OWN.own[a4+'|'+r.date]; if(o && o!==f.name){ by[o]=(by[o]||0)+1; return false; } return true; });
-      return { rows:keep, omitted:keep.length<rows.length ? Object.keys(by).map(function(o){ return by[o]+' rows on dates covered by '+o; }).join('; ')+' (same transactions; omitted)'
+      var a4=OWN.acctOf(L), by={}, drop={};
+      var keep=rows.filter(function(r){ if(r.date==='PENDING'||!r.date) return true; var o=OWN.own[a4+'|'+r.date]; if(o && o!==f.name){ by[o]=(by[o]||0)+1; (drop[o]=drop[o]||[]).push(r); return false; } return true; });
+      return { dropped:keep.length<rows.length ? Object.keys(drop).map(function(o){ return { ownedBy:o, rows:drop[o] }; }) : null, rows:keep, omitted:keep.length<rows.length ? Object.keys(by).map(function(o){ return by[o]+' rows on dates covered by '+o; }).join('; ')+' (same transactions; omitted)'
                                                      : (L.carriedOmission||null) };   // carriedOmission survives repeated export/import
     }
     function lgLedgerExport(list, opts){
@@ -6315,7 +6493,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       return {
         format:'ledger-v1',
         exportedAt:new Date().toISOString(),
-        note:'computed = arithmetic derived in code from verified rows (use them, never recompute; counterparty, fee, transfer and funding labels are not applied in code); rows are pipe-delimited per columns; amount is signed (+credit/-debit); balance is the bank-printed running balance where the document has one; section codes: dep=deposits/additions, cdep=customer deposits, carddep=card (ATM) deposits, chk=checks paid, atm=card/ATM, elec=electronic withdrawals, wd=other withdrawals, fee=fees, credit/debit/pending=printout rows. Amounts are the bank-printed figures; integrity checks run in integer cents. markdown is included only for files whose ledger is not verified. status: verified = a check covering every row passed; partial = checks pass but none covers every row; breaks = a check failed; untestable = no control figures; unparsed = reads as a statement but no reader matched its layout; needs-ocr = mostly pages with no text layer; not-statement = another document (docKind names it), no ledger expected. combinedTable = rows come from one table of debits and credits, checked per direction and by running balance. unclaimedLines = page|reason|text of lines with a date and an amount that were not read as rows.',
+        note:'computed = arithmetic derived in code from the rows (use them, never recompute; counterparty, fee, transfer and funding labels are not applied in code); a month any non-verified file covers has verified:false, and its adb, grossInflows, depositCount and grossOutflows are null (withheld, never estimated) with withheldBecause naming those files; rows are pipe-delimited per columns; amount is signed (+credit/-debit); balance is the bank-printed running balance where the document has one; section codes: dep=deposits/additions, cdep=customer deposits, carddep=card (ATM) deposits, chk=checks paid, atm=card/ATM, elec=electronic withdrawals, wd=other withdrawals, fee=fees, credit/debit/pending=printout rows. Amounts are the bank-printed figures; integrity checks run in integer cents. markdown is included only for files whose ledger is not verified. status: verified = a check covering every row passed; partial = checks pass but none covers every row; breaks = a check failed; untestable = no control figures; unparsed = reads as a statement but no reader matched its layout; needs-ocr = mostly pages with no text layer; not-statement = another document (docKind names it), no ledger expected. combinedTable = rows come from one table of debits and credits, checked per direction and by running balance. unclaimedLines = page|reason|text of lines with a date and an amount that were not read as rows.',
         coverageStamp:lgCoverageStamp(list, cross),
         crossFile:cross,
         // Deterministic figures (no labels applied): calendar-month liquidity with carry-forward
@@ -6336,6 +6514,11 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
           out.columns='date|section|amount|balance|page|description'+(L.cls==='printout'?'|type':'');
           var own=lgOwnRows(f, L, OWN), rows=own.rows;
           if(own.omitted) out.rowsOmitted=own.omitted;
+          if(own.dropped && own.dropped.length) out.omittedRows=own.dropped.map(function(g){ return { ownedBy:g.ownedBy, rows:g.rows.map(function(r){ return lgRowStr(r, O); }) }; });
+          if(L.link) out.accountLink={ statement:L.link.statement, opening:lgMoney(L.link.opening), firstDate:L.link.firstDate };
+          if(L.opticalRepairs && L.opticalRepairs.length) out.opticalRepairs=L.opticalRepairs;
+          if(L.reading) out.reading=L.reading;
+          if(Array.isArray(L.hybridPages) && L.hybridPages.length) out.ocrPagesUsed=L.hybridPages.slice();
           if(L.note) out.note=L.note;
           if(L.coverageFlags && L.coverageFlags.length) out.coverageFlags=L.coverageFlags;
           if(L.filter) out.filter=L.filter;
@@ -6426,10 +6609,12 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var seenP={}; st=st.filter(function(f){ var k=f._ledger.period.start+'|'+f._ledger.period.end; if(seenP[k]){ notes.push(f.name+' has the same period as '+seenP[k]+'; ignored as a duplicate'); return false; } seenP[k]=f.name; return true; });
 
       // ---- rows (statements win on any date they cover) + coverage + balances
-      var rows=[], covered={}, printed={}, verifiedDay={}, unverifiedFiles=[], coverKind={};
+      // unverifiedDay: each day a file that is not verified covers, and which files (a month with any is withheld)
+      var rows=[], covered={}, printed={}, verifiedDay={}, unverifiedFiles=[], coverKind={}, unverifiedDay={};
+      function unver(d, name){ var u=unverifiedDay[d]=unverifiedDay[d]||[]; if(u.indexOf(name)<0) u.push(name); }
       st.forEach(function(f){
         var L=f._ledger, ok=L.status==='verified'; if(!ok) unverifiedFiles.push(f.name);
-        lgDays(L.period.start, L.period.end).forEach(function(d){ covered[d]=f.name; coverKind[d]='full'; if(ok) verifiedDay[d]=1; });
+        lgDays(L.period.start, L.period.end).forEach(function(d){ covered[d]=f.name; coverKind[d]='full'; if(ok) verifiedDay[d]=1; else unver(d, f.name); });
         L.rows.forEach(function(r){ rows.push({ date:r.date, signed:r.signed, cents:r.cents, section:r.section, desc:r.desc, page:r.page, file:f.name }); });
         Object.keys(L.daily||{}).forEach(function(d){ var own=d>=L.period.start && d<=L.period.end; if(own || !printed[d]) printed[d]={ cents:L.daily[d].cents, src:f.name, own:own }; });
       });
@@ -6439,6 +6624,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       Object.keys(printed).forEach(function(d){ if(!printed[d].own && covered[d]) delete printed[d]; });
       // Printouts: one file owns each date (see lgOwnership). A filtered view (credits only)
       // proves nothing about debits or balances on its days, so those days are never "verified".
+      // (and a printout that is not itself verified, a credits-only view included, withholds its months' figures)
       var OWN=lgOwnership(files, true);
       pr.toSorted(function(a,b){ return (a._ledger.filter?1:0)-(b._ledger.filter?1:0); }).forEach(function(f){
         var L=f._ledger, ok=L.status==='verified'||((L.status==='untestable'||L.status==='partial')&&!!L.filter); if(L.status!=='verified') unverifiedFiles.push(f.name);
@@ -6446,7 +6632,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         if(!posted.length) return;
         var dates=posted.map(function(r){return r.date;}).sort(), first=dates[0];
         var mine=function(d){ return OWN.own[acct+'|'+d]===f.name; };
-        lgDays(L.oldestDayComplete?first:lgAddDays(first,1), dates[dates.length-1]).forEach(function(d){ if(mine(d)){ covered[d]=f.name; coverKind[d]=OWN.kind[acct+'|'+d]; if(ok && !L.filter) verifiedDay[d]=1; } });
+        lgDays(L.oldestDayComplete?first:lgAddDays(first,1), dates[dates.length-1]).forEach(function(d){ if(mine(d)){ covered[d]=f.name; coverKind[d]=OWN.kind[acct+'|'+d]; if(ok && !L.filter) verifiedDay[d]=1; if(L.status!=='verified') unver(d, f.name); } });
         var de={}; (lgNewestFirst(posted, true)?posted:posted.toReversed()).forEach(function(r){ if(r.balance!=null && !(r.date in de)) de[r.date]=r.balance; });
         // the oldest printed date can be cut mid-day: its rows are incomplete, but its first
         // listed row is still that day's closing balance
@@ -6498,22 +6684,29 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         var mRows=rows.filter(function(r){ return lgMonthOf(r.date)===m; });
         var cr=mRows.filter(function(r){ return r.signed>0; });
         var kinds=cDays.map(function(d){ return coverKind[d]||'full'; }).filter(function(v,i,a){ return a.indexOf(v)===i; });
+        var why=[]; cDays.forEach(function(d){ (unverifiedDay[d]||[]).forEach(function(n){ if(why.indexOf(n)<0) why.push(n); }); });
         monthRows.push({ month:m, partial:partial, coveredDays:cDays.length+'/'+allDays.length, coverage:!kinds.length?'none':kinds.length===1?(kinds[0]==='credits'?'credits-only':kinds[0]):'mixed ('+kinds.join('+')+')',
           adb:adbDays.length?Math.round(adbSum/adbDays.length):null, adbDays:adbDays.length,
           businessDaysVisible:biz.length, balanceKnownPct:biz.length?Math.round(1000*known.length/biz.length)/10:null, printedBalanceDays:printedN,
           businessDaysNegative:neg.length, longestNegativeStreak:monthLongest, streakContinuesFrom:cont,
           grossInflows:cr.reduce(function(s,r){return s+r.cents;},0), depositCount:cr.length,
           grossOutflows:mRows.filter(function(r){return r.signed<0;}).reduce(function(s,r){return s+r.cents;},0) });
+        // fail closed: a month a non-verified file covers keeps its day counts, but its four headline
+        // figures are withheld (null), never estimated
+        var mr=monthRows[monthRows.length-1]; mr.verified=!why.length;
+        if(why.length){ mr.adb=null; mr.grossInflows=null; mr.depositCount=null; mr.grossOutflows=null; mr.withheldBecause=why.sort(); }
       });
 
       // ---- thinnest five (real closing balances only: printed or derived, never carried)
       var thin=Object.keys(dayEnd).filter(function(d){ return status[d]==='printed'||status[d]==='derived'; })
         .map(function(d){ return { date:d, balance:dayEnd[d], basis:status[d] }; })
         .sort(function(a,b){ return a.balance-b.balance || (a.date<b.date?-1:1); }).slice(0,5);
+      thin.forEach(function(t){ if(unverifiedDay[t.date]) t.verified=false; });
+      if(longest.len && lgDays(longest.start, longest.end).some(function(d){ return unverifiedDay[d]; })) longest.verified=false;
 
       // ---- debits posted on negative day-end days (raw descriptor; the LLM step labels them)
       var negDebits=rows.filter(function(r){ return r.signed<0 && dayEnd[r.date]!=null && dayEnd[r.date]<0; })
-        .map(function(r){ return { date:r.date, amount:-r.cents, dayEnd:dayEnd[r.date], desc:r.desc, page:r.page, file:r.file }; });
+        .map(function(r){ var o={ date:r.date, amount:-r.cents, dayEnd:dayEnd[r.date], desc:r.desc, page:r.page, file:r.file }; if(unverifiedDay[r.date]) o.verified=false; return o; });
 
       // ---- statement periods: the bank's printed average balance vs this series over the same days.
       // The printed NSF / returned-item fee itemization is passed through as printed: tying it to
@@ -6542,7 +6735,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         var rm=L.rows.map(function(r){ return lgMonthOf(r.date); }).filter(function(v,i,a){ return a.indexOf(v)===i; });
         if(rm.length!==1) return;
         var ms=monthRows.filter(function(mr){ return mr.month===rm[0]; })[0];
-        if(!ms) return;
+        if(!ms || ms.grossInflows==null) return;   // (a withheld month has no figure to check)
         var onlyThis=rows.filter(function(r){ return lgMonthOf(r.date)===ms.month && r.signed>0; }).every(function(r){ return r.file===f.name; });
         if(!onlyThis) return;
         checks.push({ check:'month gross inflows = statement deposits total', month:ms.month, result:ms.grossInflows===depTotal?'pass':'break', detail:lgFmt(ms.grossInflows)+' vs '+lgFmt(depTotal) });
@@ -6572,8 +6765,12 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         out.push('== account '+lgAcctLabel(A.account)+'   window '+A.window.start+' .. '+A.window.end+' ('+A.window.businessDays+' business days)'+(A.basedOnUnverified.length?'   ⚠ includes unverified: '+A.basedOnUnverified.join(', '):''));
         A.notes.forEach(function(n){ out.push('   note: '+n); });
         A.checks.forEach(function(c){ out.push('   ['+c.result.toUpperCase()+'] '+c.check+(c.month?' ('+c.month+')':'')+': '+c.detail); });
+        var wh=A.months.filter(function(m){ return m.verified===false; });
+        if(wh.length) out.push('   ⚠ months withheld (unverified source): '+wh.map(function(m){ return m.month+' ('+(m.withheldBecause||[]).join(', ')+')'; }).join('; '));
+        // a withheld figure prints "withheld", never $0.00 or n/a
+        function cell(m, v, s){ return m.verified===false && v==null ? 'withheld' : s; }
         out.push('   Month    | ADB (cal.mo) | BizDays | Known% | Neg | Streak | Gross in      | Deposits | Gross out');
-        A.months.forEach(function(m){ out.push('   '+m.month+(m.partial?'*':' ')+'| '+(lgFmt(m.adb)+'            ').slice(0,12)+' | '+(m.businessDaysVisible+'     ').slice(0,7)+' | '+((m.balanceKnownPct==null?'n/a':m.balanceKnownPct+'%')+'     ').slice(0,6)+' | '+(m.businessDaysNegative+'   ').slice(0,3)+' | '+(m.longestNegativeStreak+(m.streakContinuesFrom?' (from '+m.streakContinuesFrom+')':'')+'      ').slice(0,6)+' | '+(lgFmt(m.grossInflows)+'             ').slice(0,13)+' | '+(m.depositCount+'        ').slice(0,8)+' | '+lgFmt(m.grossOutflows)); });
+        A.months.forEach(function(m){ out.push('   '+m.month+(m.partial?'*':' ')+'| '+(cell(m, m.adb, lgFmt(m.adb))+'            ').slice(0,12)+' | '+(m.businessDaysVisible+'     ').slice(0,7)+' | '+((m.balanceKnownPct==null?'n/a':m.balanceKnownPct+'%')+'     ').slice(0,6)+' | '+(m.businessDaysNegative+'   ').slice(0,3)+' | '+(m.longestNegativeStreak+(m.streakContinuesFrom?' (from '+m.streakContinuesFrom+')':'')+'      ').slice(0,6)+' | '+(cell(m, m.grossInflows, lgFmt(m.grossInflows))+'             ').slice(0,13)+' | '+(cell(m, m.depositCount, String(m.depositCount))+'        ').slice(0,8)+' | '+cell(m, m.grossOutflows, lgFmt(m.grossOutflows))); });
         out.push('   (* partial month; ADB here is over calendar days -- the statement-period figure is below)');
         (A.statements||[]).forEach(function(o){ out.push('   Statement '+o.period+': avg balance printed '+lgFmt(o.printedAvgBalance)+' / computed '+lgFmt(o.computedAvgBalance)+(o.avgBalanceGapPct!=null?' ('+o.avgBalanceGapPct+'%)':'')+(o.printedNsfFees!=null?'; NSF/returned fees printed '+lgFmt(o.printedNsfFees)+(o.printedNsfFeesYtd!=null?' (YTD '+lgFmt(o.printedNsfFeesYtd)+')':''):'')); });
         out.push('   Thinnest five: '+A.thinnestFive.map(function(t){ return t.date+' '+lgFmt(t.balance); }).join('; '));
@@ -9001,7 +9198,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
           if(!response.ok) throw Error('HTTP '+response.status);
           return [url,await response.arrayBuffer()];
         }));
-        const sourceFile=await fetch('./underwriting-sources.json',{integrity:'sha256-5vizgYxzXZWpDLjU3Ynh7CUt/qYl535lQu+MgpQDRcA='});
+        const sourceFile=await fetch('./underwriting-sources.json',{integrity:'sha256-sjm/5RoajasR6FC553Of+ZR/YZsB58iOw98YYWt5tOg='});
         if(!sourceFile.ok) throw Error('Could not load the underwriting source');
         const sources=Object.entries(await sourceFile.json()).map(([path,code])=>['/uw/'+path,code]);
         sources.push(['/uw/prompts/judge.md',el('uw-src-judge').textContent]);
