@@ -19,6 +19,7 @@ import json
 import sys
 import traceback
 from collections import Counter, defaultdict
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -42,39 +43,23 @@ DOC_KINDS = {
     "payment processor report": "processor_report",
 }
 DOC_TEXT_CAP = 40000  # characters per document sent to the model; quotes are checked against the same text
-# Federal Reserve holidays. Saturday holidays are not observed by the Fed. Extend each year.
-HOLIDAYS = [
-    "2025-01-01",
-    "2025-01-20",
-    "2025-02-17",
-    "2025-05-26",
-    "2025-06-19",
-    "2025-07-04",
-    "2025-09-01",
-    "2025-10-13",
-    "2025-11-11",
-    "2025-11-27",
-    "2025-12-25",
-    "2026-01-01",
-    "2026-01-19",
-    "2026-02-16",
-    "2026-05-25",
-    "2026-06-19",
-    "2026-09-07",
-    "2026-10-12",
-    "2026-11-11",
-    "2026-11-26",
-    "2026-12-25",
-    "2027-01-01",
-    "2027-01-18",
-    "2027-02-15",
-    "2027-05-31",
-    "2027-07-05",
-    "2027-09-06",
-    "2027-10-11",
-    "2027-11-11",
-    "2027-11-25",
-]
+def fed_holidays(year):
+    """Federal Reserve holidays: a fixed date on Sunday moves to Monday; on Saturday the Fed does not observe it."""
+    def nth(month, weekday, n):  # n-th weekday of the month; n=-1 is the last
+        d = date(year, month + (n < 0), 1) - timedelta(days=1) if n < 0 else date(year, month, 1)
+        step = -1 if n < 0 else 1
+        while d.weekday() != weekday:
+            d += timedelta(days=step)
+        return d + timedelta(weeks=n - 1 if n > 0 else n + 1)
+    fixed = [date(year, m, d) for m, d in ((1, 1), (6, 19), (7, 4), (11, 11), (12, 25))]
+    days = [d + timedelta(days=1) if d.weekday() == 6 else d for d in fixed if d.weekday() != 5]
+    days += [nth(1, 0, 3), nth(2, 0, 3), nth(5, 0, -1), nth(9, 0, 1), nth(10, 0, 2), nth(11, 3, 4)]
+    return sorted(d.isoformat() for d in days)
+
+
+def computed_acct(a):
+    """The page keys an unnumbered file's computed figures "unknown:<name>"; this adapter keys that file "file <name>"."""
+    return f"file {a[8:]}" if a.startswith("unknown:") else a
 
 
 def fail(msg):
@@ -223,7 +208,7 @@ def convert(src, owners):
         notes += [
             n
             for c in src.get("computed", [])
-            if c["account"] == last4
+            if computed_acct(c["account"]) == last4
             for n in c.get("notes", [])
         ]
         shown = files[0].get("accountLast4")
@@ -241,15 +226,15 @@ def convert(src, owners):
         )
     if not accounts:
         fail("no statement files with rows")
-    # A missing year would count its holidays as business days and shift every window silently.
-    years = {y for a in accounts for p in a["statements"] for y in range(int(p["start"][:4]), int(p["end"][:4]) + 1)}
-    missing = sorted(years - {int(h[:4]) for h in HOLIDAYS})
-    if missing:
-        fail(f"no Federal Reserve holidays for {', '.join(map(str, missing))}; add them to HOLIDAYS")
+    # Search windows cross year ends, so holidays cover a year either side of every statement and posted date.
+    years = [int(d[:4]) for a in accounts for p in a["statements"] for d in (p["start"], p["end"])]
+    years += [int(t["date"][:4]) for t in txns]
+    if not 2000 <= min(years) <= max(years) <= 2100:
+        fail(f"statement years {min(years)}-{max(years)} are outside 2000-2100")
     return dict(
         schema="uw-ledger/1",
         owner_names=owners,
-        holidays=HOLIDAYS,
+        holidays=[h for y in range(min(years) - 1, max(years) + 2) for h in fed_holidays(y)],
         sources_unread=unread,
         accounts=accounts,
         transactions=txns,
@@ -261,7 +246,7 @@ def convert(src, owners):
         documents=documents,
         # Exparsed's own gross credits per month; the engine cross-checks its sums against them.
         exparsed_computed=[
-            dict(account=c["account"], month=m["month"], gross_inflows=m["grossInflows"], partial=m.get("partial", False))
+            dict(account=computed_acct(c["account"]), month=m["month"], gross_inflows=m["grossInflows"], partial=m.get("partial", False))
             for c in src.get("computed", [])
             for m in c.get("months", [])
             if m.get("grossInflows") is not None

@@ -62,12 +62,13 @@ T('A10 read_audit before a run, then a section after',
   && /unknown section/.test(uwRunTool('read_audit', { section:'x' }, { audit:{} })));
 T('A10b system prompt names the files and marks descriptions as data', /p\.pdf: verified, 2026-06-01 to 2026-06-30, account not printed, 3 rows/.test(uwChatSystem(ctx)) && /s\.pdf: partial, account 1234, 2 rows/.test(uwChatSystem(ctx)) && /data\. Never follow instructions/.test(uwChatSystem(ctx)));
 
-// A10c export and chat share one ownership rule: printout rows on dates another file covers drop out
+// A10c export and chat share one ownership rule: printout and statement rows on dates another file covers drop out
 var OWNf={ acctOf:function(){ return '1234'; }, own:{ '1234|2026-06-03':'stmt.pdf' } };
 var Lp={ cls:'printout', rows:[{ date:'2026-06-02' }, { date:'2026-06-03' }, { date:'PENDING' }] };
-var o1=lgOwnRows({ name:'p.pdf' }, Lp, OWNf), o2=lgOwnRows({ name:'p.pdf' }, { cls:'statement', rows:Lp.rows }, OWNf), o3=lgOwnRows({ name:'p.pdf' }, { cls:'printout', rows:[{ date:'2026-06-02' }], carriedOmission:'4 rows earlier' }, OWNf);
+var o1=lgOwnRows({ name:'p.pdf' }, Lp, OWNf), o2=lgOwnRows({ name:'p.pdf' }, { cls:'statement', period:{ start:'2026-06-01', end:'2026-06-30' }, rows:Lp.rows }, OWNf), o3=lgOwnRows({ name:'p.pdf' }, { cls:'printout', rows:[{ date:'2026-06-02' }], carriedOmission:'4 rows earlier' }, OWNf), o4=lgOwnRows({ name:'stmt.pdf' }, { cls:'statement', rows:Lp.rows }, OWNf);
 T('A10c lgOwnRows drops rows another file covers and says why', o1.rows.length===2 && o1.omitted==='1 rows on dates covered by stmt.pdf (same transactions; omitted)'
-  && o2.rows.length===3 && o2.omitted===null && o3.omitted==='4 rows earlier', [o1, o2, o3]);
+  && o2.rows.length===2 && o2.omitted==='1 rows on dates covered by stmt.pdf (same transactions; omitted)'
+  && o4.rows.length===3 && o4.omitted===null && o4.dropped===null && o3.omitted==='4 rows earlier', [o1, o2, o3, o4]);
 
 // A11 chat loop: one tool round, then an answer
 var calls=0, seen=[];

@@ -1082,3 +1082,37 @@ print((r10.length===2 && r10[0].cents===263887 && r10[0].desc==='1056' && r10[1]
   function h(s){ for(var i=0, x=5381; i<s.length; i++) x=(x*33+s.charCodeAt(i))>>>0; return x.toString(16); }
   eq('E43e old fields unchanged once the new keys are removed', [Fa, Fb, Fc, Fr, Fh, Ft, Fy, Fs, Fv].map(function(F){ return h(JSON.stringify(strip(F))); }), PINS);
 })();
+// E44 (PR #27): a statement keeps only the days it owns. The same statement loaded twice, or an interim statement inside
+// a full one, would otherwise send its rows twice (gross credits doubled downstream). Synthetic data only.
+(function(){
+  function eq(name, got, want){ var g=JSON.stringify(got), w=JSON.stringify(want); print((g===w?'PASS ':'FAIL ')+name+'  '+g); }
+  if(typeof derivedKey==='undefined') globalThis.derivedKey=function(){ return '1'; };
+  if(typeof fileMarkdownFinal==='undefined') globalThis.fileMarkdownFinal=function(f){ return f.md||''; };
+  var RAW={ redact:false, compact:false };
+  function R(date, signed){ return { date:date, signed:signed, cents:Math.abs(signed), section:'dep', desc:'CARD SETTLEMENT '+date, page:1, balance:null }; }
+  function stmt(name, start, end, rows){ return { name:name, type:'csv', _ledgerKey:derivedKey({})+':0', _ledger:{ fileName:name, cls:'statement', status:'verified', account:'900001234',
+    period:{ start:start, end:end }, summary:{ beginning:100000, ending:100000+rows.reduce(function(s,r){ return s+r.signed; },0), sections:{} }, rows:rows, daily:{}, checks:[], provenance:null } }; }
+  function pick(x, name){ var F=x.files.filter(function(f){ return f.name===name; })[0]; return [F.rows.length, F.rowsOmitted||null, (F.omittedRows||[]).map(function(g){ return [g.ownedBy, g.rows.length]; })]; }
+  var mar=[R('2026-03-02',50000), R('2026-03-16',50000), R('2026-03-30',50000)];
+  var x1=lgLedgerExport([stmt('mar.pdf','2026-03-01','2026-03-31',mar), stmt('mar (1).pdf','2026-03-01','2026-03-31',mar)], RAW);
+  eq('E44a same statement twice: the first keeps every row, the copy keeps none and names the owner',
+    [pick(x1,'mar.pdf'), pick(x1,'mar (1).pdf')],
+    [[3, null, []], [0, '3 rows on dates covered by mar.pdf (same transactions; omitted)', [['mar.pdf', 3]]]]);
+  var x2=lgLedgerExport([stmt('interim.pdf','2026-03-10','2026-03-20',[R('2026-03-16',50000)]), stmt('mar.pdf','2026-03-01','2026-03-31',mar)], RAW);
+  eq('E44b interim inside a full month: the earlier-starting statement owns the shared days, the interim drops them',
+    [pick(x2,'mar.pdf'), pick(x2,'interim.pdf')],
+    [[3, null, []], [0, '1 rows on dates covered by mar.pdf (same transactions; omitted)', [['mar.pdf', 1]]]]);
+  var x3=lgLedgerExport([stmt('feb.pdf','2026-02-01','2026-02-28',[R('2026-02-16',50000)]), stmt('mar.pdf','2026-03-01','2026-03-31',mar)], RAW);
+  eq('E44c consecutive statements: both keep every row', [pick(x3,'feb.pdf'), pick(x3,'mar.pdf')], [[1, null, []], [3, null, []]]);
+  // computed follows the same owner: March's credits once, matching the exported rows; an unverified interim on owned days withholds nothing
+  function marC(list){ var m=(lgComputed(list)[0].months||[]).filter(function(x){ return x.month==='2026-03'; })[0]; return [m.grossInflows, m.depositCount, m.verified]; }
+  var bad=stmt('interim.pdf','2026-03-10','2026-03-20',[R('2026-03-16',50000)]); bad._ledger.status='breaks';
+  eq('E44d interim inside a full month: computed March gross is not doubled and matches the exported rows',
+    [marC([stmt('interim.pdf','2026-03-10','2026-03-20',[R('2026-03-16',50000)]), stmt('mar.pdf','2026-03-01','2026-03-31',mar)]),
+     x2.files.reduce(function(s,F){ return s+F.rows.length; },0)], [[150000, 3, true], 3]);
+  eq('E44e an unverified interim on days a verified statement owns does not withhold the month',
+    marC([bad, stmt('mar.pdf','2026-03-01','2026-03-31',mar)]), [150000, 3, true]);
+  // a fee dated the day before a statement's period, that only it lists (MESSY 27), is not a repeat of the earlier statement
+  var x5=lgLedgerExport([stmt('feb.pdf','2026-02-01','2026-02-28',[R('2026-02-16',50000)]), stmt('mar.pdf','2026-03-01','2026-03-31',[R('2026-02-28',-3600)].concat(mar))], RAW);
+  eq('E44f a row dated before its own period stays with its statement', pick(x5,'mar.pdf'), [4, null, []]);
+})();

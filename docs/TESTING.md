@@ -50,11 +50,11 @@ For standalone exparsed browser scripts, set `NODE_PATH` to the absolute path of
 | Suite | Result |
 | --- | --- |
 | Workbench Node tests | 101 passed |
-| Workbench guide policy | 19 passed |
+| Workbench guide policy | 21 passed |
 | Workbench Chromium | 147 passed |
 | Standalone Desk Node tests | 25 passed |
-| Standalone exparsed parser | 525 passed |
-| Standalone exparsed underwriting | 135 run: 134 passed, 1 skipped (no jsonschema) |
+| Standalone exparsed parser | 531 passed |
+| Standalone exparsed underwriting | 136 run: 135 passed, 1 skipped (no jsonschema) |
 | Standalone exparsed sample ledgers | 0 worse, 0 changed against `samples-baseline.jsonl` |
 | Standalone exparsed browser scripts | 9 of 9 pass, including `pinned-downloads.js` |
 | Mac OCR endpoints | 17 passed with fake Vision workers (with and without the `caps` command) |

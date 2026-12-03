@@ -1185,22 +1185,49 @@ class RealDataShapes(unittest.TestCase):
         self.assertEqual([d for d in closed if cal.is_bd(date.fromisoformat(d))], [])
         self.assertTrue(cal.is_bd(date(2027, 6, 18)) and cal.is_bd(date(2027, 12, 24)))
 
-    def test_statement_in_a_year_without_holidays_is_a_clear_error(self):
+    def test_holidays_follow_the_fed_rule_in_any_year(self):
         sys.path.insert(0, str(ROOT / "adapter"))
         import exparsed_adapter
 
+        # The 2025-2027 dates this adapter used to list by hand.
+        old = ("2025-01-01 2025-01-20 2025-02-17 2025-05-26 2025-06-19 2025-07-04 2025-09-01 2025-10-13 2025-11-11 2025-11-27 "
+               "2025-12-25 2026-01-01 2026-01-19 2026-02-16 2026-05-25 2026-06-19 2026-09-07 2026-10-12 2026-11-11 2026-11-26 "
+               "2026-12-25 2027-01-01 2027-01-18 2027-02-15 2027-05-31 2027-07-05 2027-09-06 2027-10-11 2027-11-11 2027-11-25").split()
+        self.assertEqual([h for y in (2025, 2026, 2027) for h in exparsed_adapter.fed_holidays(y)], old)
         r = json.loads(exparsed_adapter.page_run(json.dumps(self.one_file_src("2027-12-01", "2028-01-31"))))
-        self.assertEqual(r["ok"], False)
-        self.assertIn("no Federal Reserve holidays for 2028", r["error"])
+        self.assertTrue(r["ok"], r.get("error"))
+        led = exparsed_adapter.convert(self.one_file_src("2027-12-01", "2028-01-31"), [])
+        self.assertIn("2028-01-17", led["holidays"])  # MLK Day 2028
+        self.assertNotIn("2028-01-01", led["holidays"])  # a Saturday: not observed
+        bad = json.loads(exparsed_adapter.page_run(json.dumps(self.one_file_src("1999-12-01", "1999-12-31"))))
+        self.assertEqual(bad["ok"], False)
+        self.assertIn("outside 2000-2100", bad["error"])
 
-    def test_holiday_table_covers_this_year_and_next(self):
-        # Fails on 1 January when next year's dates are missing: a year before a statement can reach that
-        # year and stop every run. The weekly scheduled CI run catches it without a push.
+    def test_duplicate_statement_is_not_counted_twice(self):
         sys.path.insert(0, str(ROOT / "adapter"))
         import exparsed_adapter
 
-        missing = {date.today().year, date.today().year + 1} - {int(h[:4]) for h in exparsed_adapter.HOLIDAYS}
-        self.assertEqual(missing, set(), "add these years' Federal Reserve holidays to HOLIDAYS in exparsed_adapter.py")
+        src = self.statement_src()
+        # What the page exports for the same statement loaded twice (lgOwnRows): the copy keeps no rows.
+        src["files"].append(dict(src["files"][0], name="s (1).pdf", rows=[], rowsOmitted="57 rows on dates covered by s.pdf (same transactions; omitted)"))
+        one = json.loads(exparsed_adapter.page_run(json.dumps(self.statement_src())))["audit"]["months"]
+        two = json.loads(exparsed_adapter.page_run(json.dumps(src)))["audit"]["months"]
+        self.assertEqual([m["gross"] for m in two], [m["gross"] for m in one])
+
+    def test_unnumbered_file_meets_its_computed_figures(self):
+        sys.path.insert(0, str(ROOT / "adapter"))
+        import exparsed_adapter
+
+        def src(gross):
+            s = self.statement_src([{"account": "unknown:s.pdf", "notes": ["no account number found in this file"],
+                                     "months": [{"month": "2026-06", "partial": False, "grossInflows": gross}]}])
+            s["files"][0]["accountLast4"] = None
+            return s
+        self.assertIn("no account number found in this file", exparsed_adapter.convert(src(28000.00), [])["accounts"][0]["integrity_note"])
+        ok = json.loads(exparsed_adapter.page_run(json.dumps(src(28000.00))))["audit"]["exparsed_crosscheck"]
+        self.assertEqual(ok, {"months_compared": 1, "mismatches": []})
+        bad = json.loads(exparsed_adapter.page_run(json.dumps(src(27900.00))))
+        self.assertIn("Gross credits Jun-26: engine $28,000.00, Exparsed computed $27,900.00", bad["report"])
 
     def test_page_run_returns_an_error_when_the_engine_cannot_load(self):
         sys.path.insert(0, str(ROOT / "adapter"))
