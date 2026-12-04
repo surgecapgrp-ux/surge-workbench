@@ -5166,6 +5166,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         // a picture, or a PDF pdf.js could not open, has no text until OCR reads it
         if(!f.ocrPages && !f.ocrMarkdown && (f.pdfOpenFailed || f.type==='image')){ U.status='needs-ocr'; U.note='needs OCR: '+(f.pdfOpenFailed?'pdf.js cannot open this PDF ('+f.pdfOpenFailed+'); Mac OCR reads it with PDFKit':(f.misnamed||'an image')+', with no text layer'); }
         // (why a reading by position was not taken)
+        if(f.type==='spreadsheet' && !err && !U.note) U.note='no transaction table found in '+f.sheetCount+' sheet'+(f.sheetCount===1?'':'s');
         var gn=geoNote || (ocrGeo && ocrGeo.refused) || (textGeo && textGeo.refused);
         if(gn) U.note=(U.note ? U.note+'; ' : '')+gn;
         return U;

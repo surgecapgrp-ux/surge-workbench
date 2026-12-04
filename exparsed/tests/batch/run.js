@@ -1,7 +1,7 @@
 // Batch run: reads every statement in a folder through the page's real path (readFileContent, the
 // account/statement split, lgFileLedger) in headless Chrome and appends one JSON line per ledger.
 //   node tests/batch/run.js <dir> <out.jsonl> [--ocr] [--workers 4] [--only list.txt]
-//   node tests/batch/run.js compare <old.jsonl> <new.jsonl>
+//   node tests/batch/run.js compare <old.jsonl> <new.jsonl> [--counts]   (--counts: tallies only, no file names)
 // --ocr sends needs-ocr PDFs to the Mac OCR server (python3 mac_ocr_server.py) first, and PDFs whose
 // text layer reads but does not reconcile (fileOcrNeed().fallbackOcr) after their text reading. The
 // page is then served from an ephemeral 127.0.0.1 port: the server refuses file:// (Origin: null).
@@ -47,14 +47,17 @@ function load(f) {
   const m = new Map();
   for (const l of fs.readFileSync(f, "utf8").split("\n"))
     if (l) {
-      const r = JSON.parse(l);
-      m.set(r.file + " | " + r.ledger, r);
+      const r = JSON.parse(l), key = r.file + " | " + r.ledger;
+      let k = key;  // a file can print the same ledger name twice; number the repeats so none is dropped
+      for (let i = 2; m.has(k); i++) k = key + " #" + i;
+      m.set(k, r);
     }
   return m;
 }
 
 // Returns the process exit code: 1 when any ledger is worse, missing, or its data changed.
 // opts.allowImproved: a ledger whose status went up may change its rows and totals (promote).
+// opts.counts: print tallies and counts only, never a file or ledger name.
 function compare(a, b, opts = {}) {
   const old = load(a),
     now = load(b),
@@ -78,13 +81,13 @@ function compare(a, b, opts = {}) {
   }
   const gone = [...old.keys()].filter((k) => !now.has(k));
   console.log(`\n${worse.length} worse`);
-  worse.forEach((l) => console.log("  " + l));
+  if (!opts.counts) worse.forEach((l) => console.log("  " + l));
   console.log(`${better.length} better`);
-  better.forEach((l) => console.log("  " + l));
+  if (!opts.counts) better.forEach((l) => console.log("  " + l));
   console.log(`${gone.length} ledgers missing from the new run`);
-  gone.forEach((l) => console.log("  " + l));
+  if (!opts.counts) gone.forEach((l) => console.log("  " + l));
   console.log(`${changed.length} ledgers with changed rows or totals (if intended, update the baseline)`);
-  changed.forEach((l) => console.log("  " + l));
+  if (!opts.counts) changed.forEach((l) => console.log("  " + l));
   return worse.length || gone.length || changed.length ? 1 : 0; // a ledger that disappeared is a regression too
 }
 
@@ -97,7 +100,8 @@ const HOOK = `
         var L=lgFileLedger(rec);
         var posted=(L.rows||[]).filter(function(r){ return r.date && r.date!=='PENDING'; });
         out.push({ ledger:ledger, status:L.status, note:L.note||'', docKind:L.docKind||'', type:c.type, pages:(c.pages||[]).length, scanned:c.scanned||0, suspect:!!c.suspectText, rows:(L.rows||[]).length,
-          credits:posted.reduce(function(t,r){ return t+(r.signed>0?r.signed:0); },0), debits:posted.reduce(function(t,r){ return t+(r.signed<0?-r.signed:0); },0), via:via });
+          credits:posted.reduce(function(t,r){ return t+(r.signed>0?r.signed:0); },0), debits:posted.reduce(function(t,r){ return t+(r.signed<0?-r.signed:0); },0), via:via,
+          failed:(L.checks||[]).filter(function(k){ return k.result==='break'; }).map(function(k){ return k.check; }) });
       }
       var c;
       try{ c=await readFileContent(file); }
@@ -402,7 +406,7 @@ const fail = (e) => {
   process.exit(1);
 };
 if (require.main !== module) module.exports = { compare, summarize, servePage };
-else if (a[0] === "compare") process.exit(compare(a[1], a[2]));
+else if (a[0] === "compare") process.exit(compare(a[1], a[2], { counts: a.includes("--counts") }));
 else if (a[0] === "counts" && a[1])
   counts(a[1], { ocr: false, workers: +(opt("--workers") || 4) }).then((c) => process.exit(c), fail);
 else if (["inbox", "corpus", "promote"].includes(a[0]))
@@ -414,7 +418,7 @@ else if (["inbox", "corpus", "promote"].includes(a[0]))
   }).then((c) => process.exit(c), fail);
 else if (a.length < 2) {
   console.error(
-    "usage: node tests/batch/run.js inbox | corpus [--resume] [--save-baseline] | promote   [--ocr] [--workers 8]\n       node tests/batch/run.js <dir> <out.jsonl> [--ocr] [--workers 4] [--only list.txt]\n       node tests/batch/run.js compare <old.jsonl> <new.jsonl>\n       node tests/batch/run.js counts <dir> [--workers 4]   (prints counts only, no file names)",
+    "usage: node tests/batch/run.js inbox | corpus [--resume] [--save-baseline] | promote   [--ocr] [--workers 8]\n       node tests/batch/run.js <dir> <out.jsonl> [--ocr] [--workers 4] [--only list.txt]\n       node tests/batch/run.js compare <old.jsonl> <new.jsonl> [--counts]\n       node tests/batch/run.js counts <dir> [--workers 4]   (prints counts only, no file names)",
   );
   process.exit(2);
 } else
