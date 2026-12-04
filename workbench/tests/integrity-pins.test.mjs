@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { REGIONS, stamp, check, validateText } from '../../exparsed/build.mjs';
 
 const read = rel => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const exparsed = read('../exparsed/index.html');
@@ -65,24 +66,22 @@ test("the shell's policy allows exactly its own inline script and style", () => 
   assert.ok(!policy.includes('unsafe-inline'));
 });
 
-test('both copies of exparsed carry byte-identical parser and OCR regions', () => {
-  // Every /* @test-begin NAME */ ... /* @test-end */ region is pure parser or OCR code that the
-  // standalone tests run. ai-calls differs on purpose (the workbench sends to the desk).
-  const regions = html => {
-    const out = new Map();
-    for (const m of html.matchAll(/\/\* @test-begin ([\w-]+) \*\/([\s\S]*?)\/\* @test-end \*\//g)) {
-      assert.ok(!out.has(m[1]), `region ${m[1]} appears once`);
-      out.set(m[1], m[2]);
-    }
-    return out;
-  };
-  const a = regions(exparsed), b = regions(standalone);
-  const shared = ['common-words', 'csv', 'extraction', 'finalize', 'ledger', 'markdown-build', 'md-rows', 'ownership', 'providers'];
-  for (const name of shared) {
-    assert.ok(a.has(name), `workbench exparsed has region ${name}`);
-    assert.ok(b.has(name), `standalone exparsed has region ${name}`);
-    assert.ok(a.get(name) === b.get(name), `region ${name} is byte-identical in both copies`);
-  }
+test('both copies of exparsed carry exparsed/src/ byte for byte (build.mjs --check)', () => {
+  // Slice 1B: the 9 shared parser and OCR regions are edited in exparsed/src/ and stamped into both pages.
+  // ai-calls differs on purpose (the workbench sends to the desk) and has no src/ file.
+  assert.equal(check(), null, 'run: node exparsed/build.mjs --write');
+});
+
+test('build.mjs keeps $ patterns literal, catches a tampered region or stray marker, and rejects unsafe source', () => {
+  const page = [...REGIONS, 'ai-calls'].map(n => `    /* @test-begin ${n} */\n    old\n    /* @test-end */`).join('\n');
+  const read = () => "s.replace(x, '$&' + \"$'\");\n";
+  const stamped = stamp(page, 'mem', read);
+  assert.ok(stamped.includes("    s.replace(x, '$&' + \"$'\");\n    /* @test-end */"));
+  assert.equal(check({pages: {mem: stamped}, read}), null);
+  assert.match(check({pages: {mem: stamped.replace("'$&'", () => "'$x'")}, read}), /mem: region providers differs/);
+  assert.match(check({pages: {mem: stamped + '\n    /* @test-begin stray */\n    /* @test-end */'}, read}), /want each of/);
+  for (const [bad, why] of [['a\r\n', /carriage return/], ['</SCRIPT>', /script element/], ['<!-- x', /script element/], ['ok\nx = `a\n', /unmatched backtick on line 2/]])
+    assert.throws(() => validateText('t', bad), why);
 });
 
 test("exparsed's integrity pin on underwriting-sources.json matches the file", () => {

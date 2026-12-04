@@ -8,6 +8,7 @@ Run commands from the repository root unless a command changes directories. Use 
 npm --prefix workbench test
 python3 workbench/tests/policy/test_guide.py
 python3 workbench/underwriting/bundle.py --check
+node exparsed/build.mjs --check
 npm --prefix review-desk test
 node exparsed/tests/run-node.js
 python3 -m unittest discover -s exparsed/underwriting/tests
@@ -49,7 +50,7 @@ For standalone exparsed browser scripts, set `NODE_PATH` to the absolute path of
 
 | Suite | Result |
 | --- | --- |
-| Workbench Node tests | 102 passed |
+| Workbench Node tests | 103 passed |
 | Workbench guide policy | 21 passed |
 | Workbench Chromium | 147 passed |
 | Standalone Desk Node tests | 25 passed |

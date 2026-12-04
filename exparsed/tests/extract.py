@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Pull the pure parsing functions out of exparsed.html so JavaScriptCore can run them.
 
-exparsed.html is one page with no build step and its functions live inside the page script,
-so the tests take every region marked /* @test-begin NAME */ ... /* @test-end */ (no DOM code
+exparsed.html is one page whose functions live inside the page script (exparsed/build.mjs stamps
+src/*.js into it), so the tests take every region marked /* @test-begin NAME */ ... /* @test-end */ (no DOM code
 goes inside one). Writes <out>/lg.js (the regions, in page order) and <out>/all.js (the whole
 page script, for a syntax check).
 """

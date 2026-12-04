@@ -1,23 +1,18 @@
 #!/usr/bin/env node
-// Headless CSV/TSV -> ledger-v1 JSON, run on the page's own shared @test-begin regions (no copy of the parser).
+// Headless CSV/TSV -> ledger-v1 JSON, run on exparsed/src/, the parser source build.mjs stamps into both pages.
 // Usage: node exparsed/cli/parse-ledger.mjs <file.csv|file.tsv> [more files]
 // Exit 0 = JSON on stdout (a ledger that breaks or is untestable is still data), 1 = unreadable or unsupported file, 2 = usage.
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import {fileURLToPath} from 'node:url';
+import {REGIONS, source} from '../build.mjs';
 
-const PAGE = fileURLToPath(new URL('../exparsed.html', import.meta.url));
-
-// Same marker rule as exparsed/tests/extract.py; ai-calls is page-only and stays out.
-export function loadRegions(page = PAGE){
-  const s = fs.readFileSync(page, 'utf8');
-  const begins = s.split('/* @test-begin ').length - 1, ends = s.split('/* @test-end */').length - 1;
-  const found = [...s.matchAll(/\/\* @test-begin ([\w-]+) \*\/\n([\s\S]*?)\n    \/\* @test-end \*\//g)];
-  if(!found.length || begins !== ends || found.length !== begins) throw new Error(`${page}: ${begins} @test-begin, ${ends} @test-end, ${found.length} regions read; markers must pair up`);
+// The shared regions in page order; ai-calls is page-only and has no src/ file.
+export function loadRegions(){
   // derivedKey reads a page checkbox and fileMarkdownFinal a page cache; these are their no-OCR, no-redaction values.
   const ctx = vm.createContext({ console, TextDecoder, derivedKey: () => '1', fileMarkdownFinal: f => f.markdown || '' });
-  vm.runInContext(found.filter(m => m[1] !== 'ai-calls').map(m => m[2]).join('\n'), ctx, {filename: page});
+  vm.runInContext(REGIONS.map(source).join('\n'), ctx, {filename: 'exparsed/src'});
   return ctx;
 }
 
