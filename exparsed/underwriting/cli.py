@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the workbench engine headless, exactly as exparsed does: prints page_run()'s JSON.
 
-python3.13 workbench/underwriting/cli.py LEDGER_V1.json [--judgments J.json] [--owner NAME]...
+python3.13 exparsed/underwriting/cli.py LEDGER_V1.json [--judgments J.json] [--owner NAME]...
 Exit 0 when ok, 1 when not (or a file cannot be read), 2 on a usage error.
 """
 import argparse

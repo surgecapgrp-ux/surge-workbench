@@ -10,6 +10,7 @@ Planted facts the tests assert:
   from JKL HOLDINGS with no financing evidence in bank text. DOC-1 is a funding agreement for it.
 - GUSTO payroll returned R01 on 08/17 and re-presented 08/18; a check on 08/13 overdraws the account.
 - Savings to operating transfers carry the savings last4 and must be stripped.
+- Every monthly statement of both accounts reconciles (verified_periods), so engine 4.1 can count Jun to Sep.
 """
 
 import json
@@ -111,7 +112,8 @@ def build():
 
     order = {"credit": 0, "debit": 1}
     rows.sort(key=lambda r: (r[0], r[1], order[r[2]]))
-    bal = {"OP": Decimal("15000.00"), "SAV": Decimal("40000.00")}
+    opening = {"OP": Decimal("15000.00"), "SAV": Decimal("40000.00")}
+    bal = dict(opening)
     txns = []
     for n, (d, acct, direction, amt, desc) in enumerate(rows, 1):
         bal[acct] += amt if direction == "credit" else -amt
@@ -134,11 +136,25 @@ def build():
         )
         for m in (6, 7, 8, 9)
     ]
+    verified = []
+    for acct in ("OP", "SAV"):
+        closing = opening[acct]
+        for s in stmts:
+            start = closing
+            closing += sum(
+                (amt if direction == "credit" else -amt
+                 for d, a, direction, amt, _ in rows
+                 if a == acct and s["start"] <= d.isoformat() <= s["end"]),
+                Decimal(0),
+            )
+            verified.append(dict(account=acct, **s, opening=str(start), closing=str(closing),
+                                 source=f"{acct}-{s['start'][:7].replace('-', '')}.pdf"))
     return dict(
         schema="uw-ledger/1",
         business_name="Sample Bistro LLC",
         owner_names=["Jane Doe"],
         holidays=HOLIDAYS,
+        verified_periods=verified,
         accounts=[
             dict(
                 account_id="OP",

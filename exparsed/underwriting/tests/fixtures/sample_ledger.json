@@ -9,6 +9,72 @@
   "2026-07-03",
   "2026-09-07"
  ],
+ "verified_periods": [
+  {
+   "account": "OP",
+   "start": "2026-06-01",
+   "end": "2026-06-30",
+   "opening": "15000.00",
+   "closing": "14703.34",
+   "source": "OP-202606.pdf"
+  },
+  {
+   "account": "OP",
+   "start": "2026-07-01",
+   "end": "2026-07-31",
+   "opening": "14703.34",
+   "closing": "64847.28",
+   "source": "OP-202607.pdf"
+  },
+  {
+   "account": "OP",
+   "start": "2026-08-01",
+   "end": "2026-08-31",
+   "opening": "64847.28",
+   "closing": "15282.20",
+   "source": "OP-202608.pdf"
+  },
+  {
+   "account": "OP",
+   "start": "2026-09-01",
+   "end": "2026-09-30",
+   "opening": "15282.20",
+   "closing": "43226.58",
+   "source": "OP-202609.pdf"
+  },
+  {
+   "account": "SAV",
+   "start": "2026-06-01",
+   "end": "2026-06-30",
+   "opening": "40000.00",
+   "closing": "40002.10",
+   "source": "SAV-202606.pdf"
+  },
+  {
+   "account": "SAV",
+   "start": "2026-07-01",
+   "end": "2026-07-31",
+   "opening": "40002.10",
+   "closing": "35004.20",
+   "source": "SAV-202607.pdf"
+  },
+  {
+   "account": "SAV",
+   "start": "2026-08-01",
+   "end": "2026-08-31",
+   "opening": "35004.20",
+   "closing": "20006.30",
+   "source": "SAV-202608.pdf"
+  },
+  {
+   "account": "SAV",
+   "start": "2026-09-01",
+   "end": "2026-09-30",
+   "opening": "20006.30",
+   "closing": "20008.40",
+   "source": "SAV-202609.pdf"
+  }
+ ],
  "accounts": [
   {
    "account_id": "OP",

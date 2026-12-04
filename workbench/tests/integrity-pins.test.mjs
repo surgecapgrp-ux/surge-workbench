@@ -93,9 +93,15 @@ test("exparsed's integrity pin on underwriting-sources.json matches the file", (
   assert.equal(pins[0], 'sha256-' + createHash('sha256').update(file).digest('base64'));
 });
 
-test('underwriting-sources.json is the bundle of workbench/underwriting/ (bundle.py --write)', () => {
+test('underwriting-sources.json is the bundle of exparsed/underwriting/ (bundle.py --write)', () => {
   // PR #28: the engine is edited as .py files; Python's json.dumps separators are ", " and ": ".
   const keys = ['engine/uw.py', 'checker/validate_report.py', 'adapter/exparsed_adapter.py'];
-  const built = '{' + keys.map(k => JSON.stringify(k) + ': ' + JSON.stringify(read('../underwriting/' + k))).join(', ') + '}';
+  const built = '{' + keys.map(k => JSON.stringify(k) + ': ' + JSON.stringify(read('../../exparsed/underwriting/' + k))).join(', ') + '}';
   assert.ok(read('../exparsed/underwriting-sources.json') === built, 'run: python3.13 workbench/underwriting/bundle.py --write');
+});
+
+test("the Workbench's judge prompt is exparsed/underwriting/prompts/judge.md", () => {
+  const embedded = exparsed.match(/<script type="text\/plain" id="uw-src-judge" data-uw-path="prompts\/judge\.md">([\s\S]*?)<\/script>/)?.[1];
+  assert.ok(embedded, '#uw-src-judge found');
+  assert.ok(embedded === read('../../exparsed/underwriting/prompts/judge.md'), 'the two judge prompt copies differ');
 });

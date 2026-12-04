@@ -9,7 +9,7 @@ const sha = 'c'.repeat(64), dash = '—';
 const text = html => html.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 
 // The engine's table layout, read from SPEC in uw.py (the checker holds the engine to it). The Workbench runs the copy
-// bundled in exparsed/underwriting-sources.json; exparsed/underwriting/engine/uw.py is the standalone copy.
+// bundled in exparsed/underwriting-sources.json, built from exparsed/underwriting/engine/uw.py.
 const bundled = JSON.parse(readFileSync(new URL('../exparsed/underwriting-sources.json', import.meta.url), 'utf8'))['engine/uw.py'];
 const standalone = readFileSync(new URL('../../exparsed/underwriting/engine/uw.py', import.meta.url), 'utf8');
 function engineSpec(src) {

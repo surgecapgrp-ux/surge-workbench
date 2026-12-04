@@ -38,8 +38,12 @@ T('A6 JSON read from fenced or wrapped text', aiJsonFromText('```json\n{"a":1}\n
 // A7 page schema matches underwriting/schemas/judgments.schema.json property names
 var file=JSON.parse(readFile(TESTS+'/../underwriting/schemas/judgments.schema.json'));
 function keys(o){ return Object.keys(o).sort().join(','); }
-T('A7 page judgments schema has the same fields as the engine schema',
-  keys(UW_JUDGMENTS_SCHEMA.properties)===keys(file.properties) && keys(UW_JUDGMENTS_SCHEMA.properties.answers.items.properties)===keys(file.properties.answers.items.properties)
+// answered_by, reviewer_reason and prior_model are provenance the review queue writes; the model's schema leaves them out.
+var REVIEW_ONLY=['answered_by','reviewer_reason','prior_model'];
+function answerKeys(o){ return Object.keys(o).filter(function(k){ return REVIEW_ONLY.indexOf(k)<0; }).sort().join(','); }
+T('A7 page judgments schema has the same fields as the engine schema, less review-queue provenance',
+  keys(UW_JUDGMENTS_SCHEMA.properties)===keys(file.properties) && keys(UW_JUDGMENTS_SCHEMA.properties.answers.items.properties)===answerKeys(file.properties.answers.items.properties)
+  && REVIEW_ONLY.every(function(k){ return k in file.properties.answers.items.properties; })
   && keys(UW_EVIDENCE_SCHEMA.properties)===keys(file.$defs.evidence.properties)
   && JSON.stringify(UW_EVIDENCE_SCHEMA.properties.kind['enum'])===JSON.stringify(file.$defs.evidence.properties.kind['enum']));
 
@@ -215,13 +219,13 @@ T('A17 queue lists only open questions, with the tags the engine accepts',
   && queue[0].lines[0]==='09/01/26 $30,000.00 WIRE IN JKL', queue);
 var prev={ ledger_sha256:'abc', answers:[{ question_id:'Q-debit-1', tag:'OTHER' }, { question_id:'Q-debit-2', tag:'OTHER' }] };
 var merged=uwReviewJudgments(prev, 'abc', [
-  { question_id:'Q-debit-1', tag:'MCA', funder:'BlueOak' },
+  { question_id:'Q-debit-1', tag:'MCA', funder:'BlueOak', quote:'BLUEOAK ADV ACH DEBIT' },
   { question_id:'Q-credit-1', tag:'STRIP_FUNDING', quote:'WIRE IN JKL' },
   { question_id:'Q-core-1', text:'Restaurant' },
   { question_id:'Q-credit-9', tag:'' } ]);
-T('A18 underwriter picks replace model answers; blank picks are dropped',
+T('A18 underwriter picks replace model answers; blank picks are dropped; an MCA pick carries its quote (engine 4.1)',
   merged.ledger_sha256==='abc' && merged.answers.length===4
-  && JSON.stringify(merged.answers.filter(function(a){ return a.question_id==='Q-debit-1'; })[0])==='{"question_id":"Q-debit-1","answered_by":"reviewer","tag":"MCA","funder":"BlueOak","reason":"underwriter"}'
+  && JSON.stringify(merged.answers.filter(function(a){ return a.question_id==='Q-debit-1'; })[0])==='{"question_id":"Q-debit-1","answered_by":"reviewer","tag":"MCA","funder":"BlueOak","evidence":{"kind":"bank_text","quote":"BLUEOAK ADV ACH DEBIT"},"reason":"underwriter"}'
   && merged.answers.filter(function(a){ return a.question_id==='Q-credit-1'; })[0].evidence.kind==='bank_text'
   && merged.answers.filter(function(a){ return a.question_id==='Q-core-1'; })[0].text==='Restaurant'
   && prev.answers[0].tag==='OTHER', merged);
@@ -264,6 +268,7 @@ T('A20 uwModelAnswers stamps "model", drops a claimed answered_by and an exact "
   && mx[5]===null && mx[6]==='x' && mx[7]===7, mx);
 T('A20b uwModelAnswers copies each answer: the objects it was given are not changed',
   JSON.stringify(spoofA)===spoofSnap && mx[0]!==spoofA[0] && spoofA[0].answered_by==='reviewer' && spoofA[1].reason==='  Underwriter \n', spoofA);
+T('A20c uwModelAnswers drops a claimed reviewer_reason and prior_model', (function(a){ return !('reviewer_reason' in a) && !('prior_model' in a) && a.answered_by==='model'; })(uwModelAnswers({ answers:[{ question_id:'Q-debit-1', tag:'OTHER', reviewer_reason:'r', prior_model:{ tag:'MCA' } }] }).answers[0]));
 
 var spoofText=JSON.stringify({ ledger_sha256:'abc', answers:[{ question_id:'Q-debit-1', tag:'OTHER', reason:'Underwriter', answered_by:'reviewer' }] });
 var w400=[];

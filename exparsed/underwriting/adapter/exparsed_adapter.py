@@ -43,6 +43,9 @@ DOC_KINDS = {
     "payment processor report": "processor_report",
 }
 DOC_TEXT_CAP = 40000  # characters per document sent to the model; quotes are checked against the same text
+HOLIDAY_RULE = "fed-v1 (Sun->Mon, Sat not observed)"
+
+
 def fed_holidays(year):
     """Federal Reserve holidays: a fixed date on Sunday moves to Monday; on Saturday the Fed does not observe it."""
     def nth(month, weekday, n):  # n-th weekday of the month; n=-1 is the last
@@ -79,7 +82,9 @@ def period(f):
 @functools.lru_cache(maxsize=2)
 def normalized(ledger_text, owners=()):
     """ledger-v1 text -> engine ledger bytes. Cached: the page calls page_run twice per Run."""
-    return json.dumps(convert(json.loads(ledger_text), list(owners))).encode()
+    import uw
+
+    return uw.canonical_ledger_bytes(convert(json.loads(ledger_text), list(owners)))
 
 
 def page_run(ledger_text, judgments_text=None, owners=()):
@@ -91,7 +96,9 @@ def page_run(ledger_text, judgments_text=None, owners=()):
     try:
         r = uw.underwrite(normalized(ledger_text, tuple(owners)), json.loads(judgments_text) if judgments_text else None)
         return json.dumps(
-            dict(ok=True, status=r.status, open_questions=r.open_questions, questions=r.questions, report=r.report, audit=r.audit),
+            dict(ok=True, status=r.status, open_questions=r.open_questions, questions=r.questions, report=r.report, audit=r.audit,
+                 tables=[dict(title=title, columns=headers, rows=[[uw.cell(v) for v in row] for row in rows])
+                         for (title, headers), rows in zip(uw.SPEC, uw.tables(r.audit))]),
             default=uw.jsonable,
         )
     except (uw.UWError, SystemExit) as err:
@@ -127,7 +134,7 @@ def convert(src, owners):
                 documents.append(dict(doc_id=doc_id, kind=DOC_KINDS[f["docKind"]], text=text[:DOC_TEXT_CAP],
                                       truncated=len(text) > DOC_TEXT_CAP))
             continue
-        if not f.get("rows") or f.get("status") in ("needs-ocr", "unparsed"):
+        if (not f.get("rows") and not (f.get("status") == "verified" and f.get("class") == "statement" and f.get("period") and f.get("summary"))) or f.get("status") in ("needs-ocr", "unparsed"):
             unread.append(dict(name=f["name"], reason=f"Exparsed status {f.get('status', 'no rows')}", statement=True))
             continue
         # Group on accountKey, the page's account identity: two different account numbers that end
@@ -135,18 +142,24 @@ def convert(src, owners):
         # before accountKey existed fall back to it. No printed account number: the file stands
         # alone as its own account.
         by_acct[f.get("accountKey") or f.get("accountLast4") or f"file {f['name']}"].append(f)
+    verified_periods = []
     accounts, txns, pending_rows, same_key = [], [], [], defaultdict(list)
     for last4, files in by_acct.items():
         verdicts = [STATUS.get(f["status"], "Unverified") for f in files]
         worst = next(v for v in uw.WORST_ORDER if v in verdicts)
         notes, pending, zero, seen = [], 0, 0, Counter()
         for f in files:
-            failed = [
-                c["check"] for c in f.get("checks", []) if c.get("result") != "pass"
-            ]
+            # A check that could not run, or that asks for review, is not a failure: name each kind apart
+            # so Table 1 never reports an untested check as failed.
+            checks = f.get("checks", [])
+            failed = [c["check"] for c in checks if c.get("result") == "break"]
+            not_run = [c["check"] for c in checks if c.get("result") == "untestable"]
+            review = [c["check"] for c in checks if c.get("result") not in ("pass", "break", "untestable")]
             notes.append(
                 f"{f['name']}: Exparsed {f['status']}"
                 + (f", failed: {', '.join(failed)}" if failed else "")
+                + (f", not testable: {', '.join(not_run)}" if not_run else "")
+                + (f", to review: {', '.join(review)}" if review else "")
                 + (
                     f", flags: {', '.join(f['provenance']['flags'])}"
                     if (f.get("provenance") or {}).get("flags")
@@ -166,6 +179,19 @@ def convert(src, owners):
                 if len(cols) == 7 and "|" in desc:  # lgRowStr drops an empty type; it maps "|" in descriptions to "/"
                     desc = desc.rsplit("|", 1)[0]
                 rows.append(dict(zip(cols[:5], head[:5]), description=desc, row=n))
+            summary = f.get("summary") or {}
+            span = f.get("period") or {}
+            posted = [r for r in rows if r["date"] != "PENDING"]
+            if (f.get("class") == "statement" and f["status"] == "verified" and span
+                and not any(f.get(k) for k in ("rowsOmitted", "unclaimedLines", "reviewPages", "accountUnresolved", "coverageFlags"))
+                and all(span["start"] <= r["date"] <= span["end"] for r in posted)
+                and all(summary.get(k) is not None for k in ("beginning", "ending"))):
+                opening = Decimal(str(summary["beginning"]))
+                closing = Decimal(str(summary["ending"]))
+                difference = opening + sum((Decimal(r["amount"]) for r in posted), Decimal(0)) - closing
+                rec["balance_difference"] = str(difference)
+                if abs(difference) <= Decimal("0.05"):
+                    verified_periods.append(dict(account=last4, **span, opening=str(opening), closing=str(closing), source=f["name"]))
             dated = [r["date"] for r in rows if r["date"] != "PENDING"]
             if dated and dated[0] > dated[-1]:
                 rows.reverse()  # printouts list newest first; the engine wants posting order
@@ -235,6 +261,8 @@ def convert(src, owners):
         schema="uw-ledger/1",
         owner_names=owners,
         holidays=[h for y in range(min(years) - 1, max(years) + 2) for h in fed_holidays(y)],
+        holiday_rule=HOLIDAY_RULE,
+        verified_periods=verified_periods,
         sources_unread=unread,
         accounts=accounts,
         transactions=txns,
@@ -259,5 +287,7 @@ if __name__ == "__main__":
     ap.add_argument("ledger")
     ap.add_argument("--owner", action="append", default=[])
     args = ap.parse_args()
+    import uw
+
     with open(args.ledger, encoding="utf-8") as fh:
-        json.dump(convert(json.load(fh), args.owner), sys.stdout, indent=1)
+        sys.stdout.buffer.write(uw.canonical_ledger_bytes(convert(json.load(fh), args.owner)))

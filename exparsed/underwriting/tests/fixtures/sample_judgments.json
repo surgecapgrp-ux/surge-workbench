@@ -1,5 +1,5 @@
 {
- "ledger_sha256": "df5f028ae65143ede30e4afe5f3c57a2b1f37852f9ca14cbd2985af4d1080542",
+ "ledger_sha256": "164d47a2b09879e8c866f26f8dccb313733e3800052744f19609cb2b994a0c26",
  "answers": [
   {
    "question_id": "Q-credit-8cb193e121",
@@ -7,7 +7,7 @@
    "evidence": {
     "kind": "document",
     "doc_id": "DOC-1",
-    "quote": "disbursed by wire on 09/01/2026 via JKL Holdings"
+    "quote": "Merchant cash advance agreement between CFG Merchant Solutions and Sample Bistro LLC. Purchase price $30,000.00 disbursed by wire on 09/01/2026 via JKL Holdings"
    },
    "reason": "DOC-1 funding agreement names this wire and amount."
   },
@@ -15,24 +15,40 @@
    "question_id": "Q-debit-9a8452dee1",
    "tag": "MCA",
    "funder": "CFG Merchant Solutions",
+   "evidence": {
+    "kind": "bank_text",
+    "quote": "CFG MERCHANT SOLUTIONS ACH DEBIT"
+   },
    "reason": "Fixed weekly remittance; DOC-1 is its MCA agreement."
   },
   {
    "question_id": "Q-debit-8caf1d6083",
    "tag": "MCA",
    "funder": "RapidFund LLC",
+   "evidence": {
+    "kind": "bank_text",
+    "quote": "RAPIDFUND LLC ACH DEBIT"
+   },
    "reason": "Fixed daily debit to a funder name."
   },
   {
    "question_id": "Q-debit-d638642e78",
    "tag": "MCA",
    "funder": "BlueOak ADV",
+   "evidence": {
+    "kind": "bank_text",
+    "quote": "BLUEOAK ADV ACH DEBIT"
+   },
    "reason": "Fixed weekly debit after BLUEOAK funding credit."
   },
   {
    "question_id": "Q-debit-94b61a9c43",
    "tag": "MCA",
    "funder": "SunCap Funding",
+   "evidence": {
+    "kind": "bank_text",
+    "quote": "SUNCAP FUNDING DEBIT"
+   },
    "reason": "Fixed daily debit; stopped 06/26."
   },
   {
@@ -46,7 +62,7 @@
    "reason": "Card payment; underlying spend unknown."
   },
   {
-   "question_id": "Q-core-d6ff743dda",
+   "question_id": "Q-core-308c19f817",
    "text": "Restaurant earning mostly card sales through Square, plus a weekly wholesale customer (Acme Distributing)."
   }
  ]

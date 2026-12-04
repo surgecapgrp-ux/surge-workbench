@@ -16,7 +16,7 @@ python3 exparsed/tests/test_mac_ocr_server.py
 
 Use your Python 3.10+ executable in place of `python3.12` if needed. The OCR endpoint tests use a fake Vision worker on a loopback port. The standalone schema test uses the optional Python package `jsonschema`.
 
-Use the headless CLIs with `node exparsed/cli/parse-ledger.mjs <file.csv|file.tsv>` and `python3 workbench/underwriting/cli.py <LEDGER_V1.json>`.
+Use the headless CLIs with `node exparsed/cli/parse-ledger.mjs <file.csv|file.tsv>` and `python3 exparsed/underwriting/cli.py <LEDGER_V1.json>`.
 
 ## Chromium tests
 
@@ -49,12 +49,12 @@ For standalone exparsed browser scripts, set `NODE_PATH` to the absolute path of
 
 | Suite | Result |
 | --- | --- |
-| Workbench Node tests | 101 passed |
+| Workbench Node tests | 102 passed |
 | Workbench guide policy | 21 passed |
 | Workbench Chromium | 147 passed |
 | Standalone Desk Node tests | 25 passed |
-| Standalone exparsed parser | 531 passed |
-| Standalone exparsed underwriting | 136 run: 135 passed, 1 skipped (no jsonschema) |
+| Standalone exparsed parser | 532 passed |
+| Standalone exparsed underwriting | 104 run: 103 passed, 1 skipped (no jsonschema) |
 | Standalone exparsed sample ledgers | 0 worse, 0 changed against `samples-baseline.jsonl` |
 | Standalone exparsed browser scripts | 9 of 9 pass, including `pinned-downloads.js` |
 | Mac OCR endpoints | 17 passed with fake Vision workers (with and without the `caps` command) |
