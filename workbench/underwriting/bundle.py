@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build workbench/exparsed/underwriting-sources.json, the bundle exparsed loads into Pyodide, from the files here.
+"""Build workbench/exparsed/underwriting-sources.json, the bundle exparsed loads into Pyodide, from exparsed/underwriting/.
 
 python3.13 workbench/underwriting/bundle.py --write   # rewrite the bundle and print its SRI hash for index.html
 python3.13 workbench/underwriting/bundle.py --check   # exit 1 unless the bundle matches these files byte for byte
@@ -11,12 +11,13 @@ import json
 import sys
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-BUNDLE = HERE.parent / "exparsed" / "underwriting-sources.json"
+WORKBENCH = Path(__file__).resolve().parents[1]
+SRC = WORKBENCH.parent / "exparsed" / "underwriting"  # the one engine source; the Workbench only bundles it
+BUNDLE = WORKBENCH / "exparsed" / "underwriting-sources.json"
 KEYS = ("engine/uw.py", "checker/validate_report.py", "adapter/exparsed_adapter.py")
 
 
-def build(root=HERE):
+def build(root=SRC):
     d = {}
     for k in KEYS:
         text = (root / k).read_bytes().decode("utf-8")  # strict: invalid UTF-8 (and so a lone surrogate) raises
@@ -31,7 +32,7 @@ def sri(data):
     return "sha256-" + base64.b64encode(hashlib.sha256(data).digest()).decode()
 
 
-def check(root=HERE, bundle=BUNDLE):
+def check(root=SRC, bundle=BUNDLE):
     """None when the bundle matches; otherwise what differs."""
     want, have = build(root), bundle.read_bytes()
     if want == have:

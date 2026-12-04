@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""MCA capacity underwriting engine. Policy V1.7 (batches 1 to 3 over the V2.2 engine), engine V3.3.
+"""MCA capacity underwriting engine. Policy V1.7 (batches 1 to 3 over the V2.2 engine), engine 4.1-workbench.
 
 V1.7 batch 1 (docs/V1_7_MATRIX.md): unanswered candidate credits are STRIP_UNRESOLVED;
 Table 4 status is Y/N/U and only closure evidence makes N; material U positions block YES and
-unresolved credits block only a NO they could reverse (sign-off B2); weeks and biweeks per month are 4 and 2 (engine 4.0, owner decision 2026-11-09; was 52/12 and 26/12);
+unresolved credits block only a NO they could reverse (sign-off B2); a month is 21.67 business days, 52/12 weeks and 26/12 biweeks;
 Pre-file needs evidence, so the engine no longer infers it.
 
 V1.7 batch 2: debit-first sweep (D1 name/ID, D2 cadence, D3 same amount under another
@@ -45,18 +45,18 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 
 D = Decimal
-ENGINE_VERSION = "4.0"
-POLICY_VERSION = "V1.8b11"
+ENGINE_VERSION = "4.1-workbench"
+POLICY_VERSION = "Workbench guide revision 1"
 
 # Policy parameters (V2.2 values with the V1.7 changes marked). Changing any value is a policy change: bump POLICY_VERSION.
-BUSINESS_DAYS_PER_MONTH = D(20)
-WEEKS_PER_MONTH = D(4)  # engine 4.0: owner convention, 4 weeks and 20 business days per month
-BIWEEKS_PER_MONTH = D(2)
+BUSINESS_DAYS_PER_MONTH = D("21.67")
+WEEKS_PER_MONTH = D(52) / 12
+BIWEEKS_PER_MONTH = D(26) / 12
 FULL_MONTH_DAYS = 18
 LIVE_WINDOW_BD = 10
 PROLONGED_SILENCE_BD = 30  # V1.7: covered business days without collections before Y becomes U
 MATERIAL_SHARE = D("0.05")  # V1.7: an uncertainty is material at >=5% of BASIS (operational policy)
-FUNDING_WINDOW_BD = 7
+FUNDING_WINDOW_BD = 10
 UNATTACHED_WINDOW_CAL = 14
 EXPANDED_WINDOW_CAL = 30  # V1.7: investigation only, never attaches funding
 SERIES_MIN_DEBITS = 3
@@ -206,7 +206,7 @@ EXPLICIT_FIN = rx(
     "LOAN",
     "MCA",
     "FINANCING",
-    r"DISBURSE\w*",
+    r"LOAN DISBURSE\w*",
     r"(?:CASH|MERCHANT) ADVANCE",
     r"ADVANCE (?:FUNDING|PROCEEDS|DISB\w*)",
 )
@@ -365,7 +365,7 @@ T1 = rx(
     "R07",
     "R08",
     "R10",
-    "R29",
+    "R29", "R16",
 )
 RETURN_CODE = re.compile(r"\bR\d\d\b")
 # V1.8 R1: return-word scan. Other R-codes count only next to ACH or RETURN wording.
@@ -395,6 +395,20 @@ def policy_hash():
 
 
 POLICY_HASH = policy_hash()
+
+
+def policy_parameters():
+    """The engine's numeric policy globals (numbers and number tuples) for audit["policy"]; Decimals as exact strings."""
+    def num(v):
+        return isinstance(v, (Decimal, int)) and not isinstance(v, bool) or isinstance(v, tuple) and v and all(map(num, v))
+    def out(v):
+        return [out(x) for x in v] if isinstance(v, tuple) else str(v) if isinstance(v, Decimal) else v
+    return {k: out(v) for k, v in sorted(globals().items()) if k.isupper() and num(v)}
+
+
+def canonical_ledger_bytes(obj):
+    """The bytes ledger_sha256 hashes: one serialization for any formatting of the same ledger."""
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
 class UWError(Exception):
@@ -524,15 +538,15 @@ class Position:
 
 def usd(x):
     if x is None:
-        return "—"
-    q = x.quantize(D(1), ROUND_HALF_UP)
+        return "UNAVAILABLE"
+    q = D(x).quantize(D("0.01"), ROUND_HALF_UP)
     if q == 0:
-        return "$0"
+        return "$0.00"
     return f"-${-q:,}" if q < 0 else f"${q:,}"
 
 
 def pct(x):
-    return "—" if x is None else f"{(x * 100).quantize(D('0.1'), ROUND_HALF_UP)}%"
+    return "—" if x is None else f"{(x * 100).quantize(D('0.01'), ROUND_HALF_UP)}%"
 
 
 def mdy(d):
@@ -608,11 +622,14 @@ def split_concurrent(ts):
 
 class _Engine:
     def __init__(self, raw: bytes, judgments=None):
-        self.sha = hashlib.sha256(raw).hexdigest()
         try:
             led = json.loads(raw)
         except json.JSONDecodeError as e:
             raise UWError(f"ledger: invalid JSON ({e})")
+        try:
+            self.sha = hashlib.sha256(canonical_ledger_bytes(led)).hexdigest()
+        except ValueError as e:  # NaN/Infinity or a lone surrogate
+            raise UWError(f"ledger: not canonical JSON ({e})")
         self.notes = defaultdict(list)  # account_id -> Table 1 notes
         self.load(led)
         self.classify()
@@ -624,6 +641,7 @@ class _Engine:
         self.build_positions()
         self.apply_documents()
         self.gate_and_attribute()
+        self.select_scope()
         self.reverse_consolidation_flags()
         self.revenue()
         self.crosscheck_exparsed()
@@ -632,6 +650,7 @@ class _Engine:
         self.account_links()
         self.account_requests()
         self.commingling()
+        self.attribution_check()
         self.capacity()
         self.peak()
         self.returns_log()
@@ -654,6 +673,7 @@ class _Engine:
             "ledger: accounts missing",
         )
         self.cal = Cal(led.get("holidays", []))
+        self.holiday_rule = led.get("holiday_rule")
         self.owners = [o.upper() for o in led.get("owner_names", []) if o.strip()]
         self.owner_rx = rx(*map(re.escape, self.owners)) if self.owners else None
         self.docs = {d["doc_id"]: d for d in led.get("documents", [])}
@@ -758,36 +778,49 @@ class _Engine:
         }
         self.months = sorted(covered)
         self.days = {k: len(covered[k]) for k in self.months}
-        # V1.7 section 1: a month counts only with >=18 covered days on every material account whose
-        # statement span includes it. A union of other accounts cannot stand in for a missing one.
-        credits = Counter()
-        for t in self.txns:
-            if t.dir == "credit":
-                credits[t.acct] += t.amt
-        total = sum(credits.values(), D(0))
-        self.material_accts = [aid for aid in self.accts if total and credits[aid] >= MATERIAL_SHARE * total]
+        self.material_accts = list(self.accts)
+        self.verified_eod = defaultdict(dict)
         self.month_gaps = {}
+        totals = Counter()
+        for t in self.txns:
+            totals[t.acct, t.date] += t.amt if t.dir == "credit" else -t.amt
+        conflicts = set()
+        for span in sorted(led.get("verified_periods", []), key=lambda v: v["start"]):
+            aid = span["account"]
+            d, end = date.fromisoformat(span["start"]), date.fromisoformat(span["end"])
+            opening, closing = D(span["opening"]), D(span["closing"])
+            balances = {}
+            prior = self.verified_eod[aid].get(d-timedelta(1))
+            if prior is not None and abs(prior-opening) > D("0.05"):
+                conflicts.add((aid, d.year, d.month))
+            balance = opening
+            while d <= end:
+                balance += totals[aid, d]
+                balances[d] = balance
+                if d in self.verified_eod[aid]:
+                    conflicts.add((aid, d.year, d.month))
+                d += timedelta(1)
+            if abs(balance-closing) <= D("0.05"):
+                self.verified_eod[aid].update(balances)
+        self.verified_eod = {aid:{d:b for d,b in days.items() if (aid,d.year,d.month) not in conflicts}
+                             for aid,days in self.verified_eod.items()}
+        self.counted = []
+        self.business_days = {}
         for k in self.months:
-            short = []
-            for aid in self.material_accts:
-                st = self.accts[aid]["statements"]
-                lo, hi = st[0][0], st[-1][1]
-                first, last = date(k[0], k[1], 1), date(k[0] + k[1] // 12, k[1] % 12 + 1, 1) - timedelta(1)
-                n = len(self.acct_months[aid].get(k, ()))
-                if lo <= last and hi >= first and n < FULL_MONTH_DAYS:
-                    short.append(f"...{self.accts[aid]['last4']} {n} days")
-            if short:
-                self.month_gaps[k] = short
-        self.counted = [
-            k
-            for k in self.months
-            if self.days[k] >= FULL_MONTH_DAYS and k not in flagged and k not in self.month_gaps
-        ]
-        for k in self.months:
-            if self.days[k] >= FULL_MONTH_DAYS and k in self.month_gaps:
-                self.notes[self.material_accts[0]].append(
-                    f"{mon(k)} not counted: " + ", ".join(self.month_gaps[k]) + " covered"
-                )
+            start = date(*k, 1)
+            end = date(k[0]+k[1]//12, k[1]%12+1, 1)
+            dates = [start+timedelta(i) for i in range((end-start).days)]
+            supported = [d for d in dates if all(d in self.verified_eod.get(a,{}) for a in self.accts)]
+            self.business_days[k] = sum(self.cal.is_bd(d) for d in supported)
+            reasons = []
+            if len(self.accts) != 1:
+                reasons.append("joint operating scope or primary servicing account unverified")
+            if len(supported) != len(dates) or self.business_days[k] < FULL_MONTH_DAYS or k in flagged:
+                reasons.append("full reconciled calendar month and 18 covered business days required")
+            if reasons:
+                self.month_gaps[k] = reasons
+            else:
+                self.counted.append(k)
         # V1.7 section 1: supplied files the extraction could not read stay in the inventory.
         self.unread = led.get("sources_unread", [])
         # V1.7 S3: pending rows are reported as observations and never enter totals.
@@ -825,9 +858,10 @@ class _Engine:
             return "STRIP_RECREDIT"
         if REFUND.search(u):
             return "STRIP_REFUND"
+        if PROCESSOR.search(u) and not (OD_XFER.search(u) or re.search(r"\b(?:OWN ACCOUNT|INTERNAL TRANSFER)\b", u)):
+            return "REV_PROCESSOR"
         if TRANSFER.search(u) or OD_XFER.search(u):
-            if any(l4 in u for l4 in other_last4):
-                return "STRIP_TRANSFER"
+            # An account suffix alone cannot establish an internal transfer.
             t.flags.append("unclear_transfer")
             return "REV_DEPOSIT"
         if self.owner_rx and self.owner_rx.search(u):
@@ -869,14 +903,17 @@ class _Engine:
                 and t.tag != "FEE_NSF_OD"
             ]
             if cands:
-                d = max(
-                    cands,
-                    key=lambda t: (
-                        len(set(t.norm.split()) & set(c.norm.split())),
-                        t.date,
-                        t.seq,
-                    ),
-                )
+                identifiers = {v for v in (c.orig_id,c.trace_id) if v}
+                common = {"ACH","DEBIT","PAYMENT","RETURN","CREDIT","CHECK","REVERSAL","BANK"}
+                def link_score(t):
+                    strong = bool(identifiers.intersection((t.orig_id,t.trace_id)))
+                    words = (set(t.norm.split()) & set(c.norm.split())) - common
+                    return (strong, len([w for w in words if len(w)>2 and w.isalpha()]))
+                best = max(map(link_score,cands))
+                candidates = [t for t in cands if link_score(t)==best and (t.date,t.seq)<(c.date,c.seq)]
+                if best==(False,0) or len(candidates)!=1:
+                    continue
+                d = candidates[0]
                 d.returned_by, c.returns = c.id, d.id
 
     # ---- 3. debit groups and questions ------------------------------------------------------------
@@ -915,7 +952,8 @@ class _Engine:
                 and word
                 and cleared[-1].date >= self.live_start
             )
-            default_mca = (regular and (word or cadence == "daily")) or early
+            purpose = any(EXPLICIT_FIN.search(t.desc.upper()) or re.search(r"\bREMITTANCE\b", t.desc, re.I) for t in ts)
+            default_mca = word and purpose and (regular or early)
             passes = (["D1 finance word in payee"] if word else []) + (
                 [f"D2 {cadence} cadence, {len(cleared)} cleared"] if regular else []
             ) + (
@@ -1031,10 +1069,6 @@ class _Engine:
         m = EXPLICIT_FIN.search(u)
         if m:
             return {"kind": "bank_text", "quote": m.group(0), "by": "rule"}
-        if t.norm not in self.established:
-            for f, toks in tokens.items():
-                if has_token(u, toks):
-                    return {"kind": "named_funder_series", "quote": f, "by": "rule"}
         return None
 
     def make_questions(self):
@@ -1206,7 +1240,7 @@ class _Engine:
             if q["type"] == "credit":
                 require(tag in CREDIT_TAGS, f"{what}: tag {tag!r} not a credit tag")
                 ans = dict(tag=tag, reason=str(a.get("reason", ""))[:300])
-                if tag in ("STRIP_FUNDING", "STRIP_TRANSFER", "STRIP_OWNER"):
+                if tag in ("STRIP_FUNDING", "STRIP_TRANSFER", "STRIP_OWNER", "STRIP_REFUND", "STRIP_RECREDIT"):
                     kinds = (
                         ("bank_text", "sender_identified", "document")
                         if tag == "STRIP_FUNDING"
@@ -1218,12 +1252,13 @@ class _Engine:
                         f"{what}: {tag} needs evidence kind in {kinds}",
                     )
                     ans["evidence"] = self.verify_quote(ev, texts, what)
+                    if tag == "STRIP_FUNDING" and ev["kind"] in ("bank_text","document"):
+                        require(EXPLICIT_FIN.search(ev["quote"].upper()), f"{what}: quote lacks financing purpose")
                     if tag == "STRIP_FUNDING" and ev["kind"] == "document":
-                        doc = self.docs[ev["doc_id"]]["text"].replace(",", "")
                         for i in q["txn_ids"]:
                             amt = self.by_id[i].amt
                             require(
-                                str(amt) in doc or str(amt.quantize(D(1))) in doc,
+                                states_amount(ev["quote"], amt),
                                 f"{what}: document does not state amount {amt}",
                             )
                 out[q["question_id"]] = ans
@@ -1238,12 +1273,19 @@ class _Engine:
                         r"[^A-Za-z0-9 &.\-]", "", str(a.get("funder", ""))
                     ).strip()[:40]
                     require(funder, f"{what}: MCA answer needs funder")
+                    ev = a.get("evidence") or {}
+                    require(ev.get("kind") in ("bank_text","document"), f"{what}: MCA needs transaction or document evidence")
+                    ans["evidence"] = self.verify_quote(ev, texts, what)
                     ans["funder"] = funder
                 if a.get("terminated"):
                     ev = dict(
                         a["terminated"], kind=a["terminated"].get("kind", "bank_text")
                     )
+                    require(re.search(r"\b(PAID IN FULL|ZERO BALANCE|SETTLED IN FULL|OBLIGATION EXTINGUISHED|FINAL PAYOFF RECEIVED)\b",
+                                      str(ev.get("quote","")), re.I), f"{what}: quote does not establish extinguishment")
                     if ev["kind"] == "document":
+                        require(has_token(ev["quote"], funder_tokens(ans.get("funder") or q["descriptor"])),
+                                f"{what}: closure quote must identify the position")
                         ans["terminated"] = self.verify_quote(ev, [], what)
                     else:
                         # V1.7 L6: closure text must sit on one transaction of this payee or one naming its funder.
@@ -1282,6 +1324,10 @@ class _Engine:
         if tag in ("CONTRACT", "HOLDBACK"):
             freq = terms.get("frequency")
             require(freq in CADENCE_FACTOR, f"{what}: terms.frequency must be one of {tuple(CADENCE_FACTOR)}")
+            terms_words = {"daily":r"daily|each business day","weekly":r"weekly|each week",
+                           "biweekly":r"biweekly|bi-weekly|every (?:two|2) weeks","monthly":r"monthly|each month"}
+            require(re.search(r"\b(?:"+terms_words[freq]+r")\b", ev["quote"], re.I),
+                    f"{what}: quoted terms do not support the frequency")
             ans.update(frequency=freq, monthly=amt * CADENCE_FACTOR[freq])
         elif terms.get("good_through"):
             try:
@@ -1474,17 +1520,9 @@ class _Engine:
         self.positions.sort(key=lambda p: (rank[p.live_status], -p.cost, p.pid))
 
     def same_position(self, cluster, g):
-        """V1.7: same judged funder plus a shared originator ID, sequential continuity, or open cadence slots."""
-        dates = {t.date for _, m in cluster for t in m["cleared"]}
-        last = max(dates) if dates else None
-        first = min(dates) if dates else None
-        mine = [t.date for t in g["cleared"]]
-        if any(m["orig_ids"] & g["orig_ids"] for _, m in cluster):
+        """Require a shared originator identity across descriptors of the same funder."""
+        if any(any(not oid.startswith("*") for oid in m["orig_ids"] & g["orig_ids"]) for _, m in cluster):
             why = "shared originator ID"
-        elif mine and last and last < mine[0] and self.cal.diff(last, mine[0]) <= REFI_GAP_BD:
-            why = "sequential continuity"
-        elif mine and first and first <= mine[0] and mine[-1] <= last and not dates & set(mine):
-            why = "debits fill open slots of the same funder's series"
         else:
             return False
         self.join_basis[next(n for n, x in self.groups.items() if x is g)] = why
@@ -1522,7 +1560,7 @@ class _Engine:
             # Share-of-sales remittance: cost is the cleared debits of 20 business days, not a level x factor.
             # The window ends at coverage end while collections are current, else at the last debit.
             w_end = end if observed else c[-1].date
-            lo = self.cal.add(w_end, -int(BUSINESS_DAYS_PER_MONTH))
+            lo = self.cal.add(w_end, -20)
             recent = [t.amt for t in c if t.date > lo]
             p.cadence, p.status = "VARIABLE", "CONFIRMED"
             p.level = sum(recent, D(0)) / len(recent) if recent else D(0)
@@ -1530,7 +1568,7 @@ class _Engine:
             p.notes.append(f"Variable remittance: cost = cleared debits in the 20 bd to {mdy(w_end)}")
             # V1.7 D11: a separate adverse scenario, the highest 20 bd of cleared debits in the series.
             p.adverse = max(
-                sum((x.amt for x in c if self.cal.add(t.date, -int(BUSINESS_DAYS_PER_MONTH)) < x.date <= t.date), D(0))
+                sum((x.amt for x in c if self.cal.add(t.date, -20) < x.date <= t.date), D(0))
                 for t in c
             )
             if p.adverse > p.cost:
@@ -1623,7 +1661,7 @@ class _Engine:
             p.cost = p.level * BUSINESS_DAYS_PER_MONTH
             p.status = "PROBABLE"
             p.notes.append(
-                f"Provisional cadence: {len(c)} cleared debit(s); stress cost = max debit x20"
+                f"Provisional cadence: {len(c)} cleared debit(s); stress scenario = max debit x21.67"
             )
         self.set_status(p, end, observed)
         p.events.sort(key=lambda e: e["date"])
@@ -1648,13 +1686,17 @@ class _Engine:
         elif not c:
             st, basis = "U", "No cleared collection"
         elif p.cadence == "PROVISIONAL":
-            st, basis = "U", f"Cadence unverified ({len(c)} cleared); STRESS scenario = max debit x20"
+            st, basis = "U", f"Cadence unverified ({len(c)} cleared); STRESS scenario = max debit x21.67"
+        elif any(d not in self.verified_eod.get(c[-1].acct,{}) for d in
+                 (end-timedelta(i) for i in range((end-min(c[-1].date,self.cal.add(end,1-LIVE_WINDOW_BD))).days+1))
+                 if self.cal.is_bd(d)):
+            st, basis = "U", "Collection interval lacks reconciled coverage"
         elif observed:
             st, basis = "Y", f"Observed: cleared collection within {LIVE_WINDOW_BD} bd of coverage end"
-        elif (silent := self.covered_bd(c[-1].acct, c[-1].date, end)) <= PROLONGED_SILENCE_BD:
+        elif (silent := self.covered_bd(c[-1].acct, c[-1].date, end)) <= PROLONGED_SILENCE_BD and p.contract:
             st, basis = "Y", f"Assumed open; collections absent {silent} covered bd; last sustained cost carried"
         else:
-            st, basis = "U", f"Collections absent {silent} covered bd; no closure evidence"
+            st, basis = "U", f"Collections absent {silent} covered bd; outstanding obligation or closure unverified"
         if after:
             basis += f"; closure text {mdy(p.terminated_date)} ignored: {len(after)} cleared debit(s) after it"
         p.live_status, p.status_basis, p.live = st, basis, st == "Y"
@@ -1686,7 +1728,7 @@ class _Engine:
             for i in q["txn_ids"]:
                 t = self.by_id[i]
                 if not a:  # V1.7: unanswered candidate credits stay out of revenue, from UNRESOLVED_FLOOR up (B1)
-                    if t.amt >= UNRESOLVED_FLOOR:
+                    if t.tag not in ("REV_PROCESSOR","REV_PAYER") and t.norm not in self.established:
                         t.tag, t.tag_source = "STRIP_UNRESOLVED", "default"
                     continue
                 t.tag, t.tag_source = a["tag"], "judgment"
@@ -1699,7 +1741,7 @@ class _Engine:
         for i in cand:
             t = self.by_id[i]
             g = self.auto_gate(t, tokens)
-            if g:
+            if g and not (t.tag_source=="judgment" and t.tag.startswith("REV_")):
                 self.gate[i] = g
         for i, g in self.gate.items():
             t = self.by_id[i]
@@ -1778,6 +1820,16 @@ class _Engine:
                     f"best candidate {best['txn_id']} fails financing-evidence gate"
                 )
                 continue
+            candidate = self.by_id[best["txn_id"]]
+            position = pos[tr["position"]]
+            evidence = self.gate[candidate.id]
+            shared_id = candidate.orig_id and not candidate.orig_id.startswith("*") and any(
+                t.orig_id == candidate.orig_id for t in position.txns)
+            names_position = has_token(candidate.desc, funder_tokens(position.funder))
+            documented = evidence.get("kind") == "document" and has_token(evidence["quote"], funder_tokens(position.funder))
+            if position.watch or not (shared_id or names_position or documented):
+                s["outcome"] = "AMBIGUOUS: "+candidate.id+" financing purpose supported; position identity unverified"
+                continue
             proposal[tr["trigger_id"]] = best
         by_credit = defaultdict(list)
         for tid, best in proposal.items():
@@ -1847,11 +1899,10 @@ class _Engine:
                     c.date <= tr["date"] <= c.date + timedelta(UNATTACHED_WINDOW_CAL)
                     for tr in triggers
                 )
-                disposition = "STRIP_FUNDING, unattached" + (
-                    "" if near else " (Unattached funding)"
-                )
+                full = all(c.date+timedelta(i) in self.verified_eod.get(c.acct,{}) for i in range(1, UNATTACHED_WINDOW_CAL+1))
+                disposition = "STRIP_FUNDING, unattached" if full else "STRIP_FUNDING, follow-up incomplete"
                 self.notes[c.acct].append(
-                    f"{'Unattached funding' if not near else 'Funding not attached'}: "
+                    f"{disposition}: "
                     f"{mdy(c.date)} {usd(c.amt)} stripped on {self.gate[cid]['kind']}"
                 )
             elif cid in self.gate:
@@ -1896,7 +1947,10 @@ class _Engine:
         if outcome == "Attached":
             return "ATTACHED"
         if c.id in self.gate:
-            return "FINANCING_UNATTACHED" if outcome != "Competing/ambiguous" else "COMPETING"
+            if outcome == "Competing/ambiguous":
+                return "COMPETING"
+            full = all(c.date+timedelta(i) in self.verified_eod.get(c.acct,{}) for i in range(1, UNATTACHED_WINDOW_CAL+1))
+            return "FINANCING_UNATTACHED" if full else "UNRESOLVED"
         if outcome == "Competing/ambiguous":
             return "COMPETING"
         if c.tag == "STRIP_UNRESOLVED":
@@ -1954,10 +2008,33 @@ class _Engine:
         )
 
     # ---- 7. revenue -------------------------------------------------------------------------------
+    def select_scope(self):
+        servicing = {t.acct for p in self.positions if not p.watch for t in p.cleared}
+        self.primary = next(iter(self.accts)) if len(self.accts)==1 else next(iter(servicing)) if len(servicing)==1 else None
+        self.scope_txns = [t for t in self.txns if t.acct==self.primary] if self.primary else self.txns
+        if not self.primary:
+            self.notes[next(iter(self.accts))].append("All supplied activity shown for inventory; primary account unverified, no months qualify.")
+            return
+        self.notes[self.primary].append("Primary account; capacity uses its reconciled months and qualifying receipts.")
+        days = self.verified_eod.get(self.primary,{})
+        self.counted = []
+        self.month_gaps = {}
+        for k in self.months:
+            start = date(*k,1)
+            end = date(k[0]+k[1]//12,k[1]%12+1,1)
+            covered = [d for d in days if start <= d < end]
+            self.business_days[k] = sum(self.cal.is_bd(d) for d in covered)
+            self.days[k] = len(covered)
+            if (len(covered)==(end-start).days and self.business_days[k]>=FULL_MONTH_DAYS
+                    and k not in self.accts[self.primary]["flagged_months"]):
+                self.counted.append(k)
+            else:
+                self.month_gaps[k] = ["full reconciled calendar coverage or 18 verified business days missing"]
+
     def revenue(self):
         self.month_rows = {}
         for k in self.months:
-            cs = [t for t in self.txns if t.dir == "credit" and self.month_key(t) == k]
+            cs = [t for t in self.scope_txns if t.dir == "credit" and self.month_key(t) == k]
             gross = sum((t.amt for t in cs), D(0))
             strips = defaultdict(D)
             for t in cs:
@@ -2010,8 +2087,8 @@ class _Engine:
 
     def streams(self):
         groups = defaultdict(list)
-        for t in self.txns:
-            if t.dir == "credit" and t.tag.startswith("REV_"):
+        for t in self.scope_txns:
+            if t.dir == "credit" and t.tag.startswith("REV_") and self.month_key(t) in self.counted:
                 groups[(t.tag, t.norm)].append(t)
         ranked = sorted(groups.items(), key=lambda kv: -sum(t.amt for t in kv[1]))
         top, rest = ranked[:TOP_STREAMS], ranked[TOP_STREAMS:]
@@ -2028,13 +2105,13 @@ class _Engine:
             amt = sum((t.amt for t in ts), D(0))
             per_month = [
                 sum((t.amt for t in ts if self.month_key(t) == k), D(0))
-                for k in self.months
+                for k in self.counted
             ]
             m = mean(per_month)
             cv = (
-                (D(statistics.pstdev(per_month)) / m).quantize(D("0.01")) if m else None
+                (D(statistics.pstdev(per_month)) / m).quantize(D("0.01")) if m and len(per_month) >= 2 else None
             )
-            per = D(len(ts)) / max(1, len(self.months))
+            per = D(len(ts)) / max(1, len(self.counted))
             cadence = (
                 "daily" if per >= STREAM_DAILY_PER_MONTH else "weekly" if per >= STREAM_WEEKLY_PER_MONTH else "irregular"
             )
@@ -2057,7 +2134,7 @@ class _Engine:
         n = len(self.counted)
         debits = [
             t
-            for t in self.txns
+            for t in self.scope_txns
             if t.dir == "debit"
             and not t.returned_by
             and self.month_key(t) in self.counted
@@ -2073,7 +2150,7 @@ class _Engine:
             basis = (
                 ", ".join(f"{nm} {c / n:.1f}/mo" for nm, c in names)
                 if ts and n
-                else "none observed"
+                else "NONE OBSERVED" if n else "UNAVAILABLE"
             )
             if tag == "OWNER_DRAW":
                 basis = f"{basis}; excluded from total"
@@ -2160,13 +2237,9 @@ class _Engine:
 
     def commingling(self):
         """V1.7 section 9: confirmed personal items per account-month, possible items reported apart."""
-        gross = Counter()
-        for t in self.txns:
-            if t.dir == "credit":
-                gross[(t.acct, t.month)] += t.amt
         conf, poss = defaultdict(list), []
         for t in self.txns:
-            if t.returned_by:
+            if t.returned_by or t.month not in self.counted or t.acct != self.primary:
                 continue
             if t.tag in ("OWNER_DRAW", "STRIP_OWNER"):
                 conf[(t.acct, t.month)].append(t)
@@ -2185,14 +2258,15 @@ class _Engine:
         rows = []
         for (aid, k), items in sorted(conf.items()):
             amt = sum((t.amt for t in items), D(0))
-            share = amt / gross[(aid, k)] if gross[(aid, k)] else None
+            revenue = self.month_rows[k]["true"]
+            share = amt / revenue if revenue > 0 else None
             rows.append(dict(account=aid, month=mkey(k), count=len(items), amount=amt, share=share,
                              severity=severity(items, share)))
         order = ["Low", "Moderate", "High"]
         worst = max(rows, key=lambda r: (order.index(r["severity"]), r["amount"]), default=None)
         self.comm = dict(
             rows=rows,
-            status=f"Present — {worst['severity']}" if worst else "None",
+            status=f"Present — {worst['severity']}" if worst else ("NONE OBSERVED" if self.counted else "INDETERMINATE"),
             confirmed=sum(r["count"] for r in rows),
             confirmed_amount=sum((r["amount"] for r in rows), D(0)),
             worst=worst,
@@ -2212,6 +2286,25 @@ class _Engine:
         headline = max(D(0), min(r["B"], r["C"])) if None not in (r["B"], r["C"]) else None
         conservative = max(D(0), min(r["C"], r["D"])) if None not in (r["C"], r["D"]) else None
         return r, headline, conservative
+
+    def attribution_check(self):
+        triggers = {tr["trigger_id"] for p in self.positions for tr in p.triggers}
+        require({s["anchor"] for s in self.searches} == triggers, "Missing trigger search")
+        require({s["anchor"] for s in self.forward} == set(self.cand), "Missing candidate credit search")
+        blocked = []
+        for search in self.searches + self.forward:
+            start, end = search["window"]
+            if any(any(start+timedelta(i) not in self.verified_eod.get(a,{})
+                       for i in range((end-start).days+1)) for a in self.accts):
+                blocked.append(search["anchor"])
+        material = [s["anchor"] for s in self.forward if s["v17_disposition"] in ("UNRESOLVED","COMPETING")
+                    and (self.basis is None or self.by_id[s["anchor"]].amt >= self.basis*MATERIAL_SHARE)]
+        self.attribution = dict(result="INCOMPLETE" if blocked or self.coverage_block else "PASS",
+                                credits=len(self.cand),triggers=len(triggers),material=material,blocked=blocked)
+        if set(material).intersection(blocked):
+            self.coverage_block.append("coverage blocks a material credit comparison")
+        if self.crosscheck["mismatches"]:
+            self.coverage_block.append("gross credits differ from exparsed arithmetic")
 
     def capacity(self):
         self.stack = sum((p.cost for p in self.positions if p.live), D(0)) + sum((o["monthly"] for o in self.offbank), D(0))
@@ -2234,6 +2327,8 @@ class _Engine:
             # V1.7 V10: Room C if C<=D, else Room D and the worst month.
             lim = "Room C" if r["C"] <= r["D"] else f"Room D (worst month {mon(self.worst_month)})"
             self.binding += f"; CONSERVATIVE: {lim}" + (" <= 0" if self.conservative == 0 else "")
+        if self.headline is not None:
+            self.binding += f"; B {usd(r['B'])}, C {usd(r['C'])}, D {usd(r['D'])}"
         self.readiness()
         if self.uncertain_block:
             self.binding += "; material uncertainty: " + "; ".join(self.uncertain_block)
@@ -2243,7 +2338,7 @@ class _Engine:
         # which lower HEADLINE, so it blocks YES and leaves a NO standing (V1.7 section 9).
         status = (
             "INSUFFICIENT DATA"
-            if len(self.counted) < 2 or self.uncertain_block or (self.coverage_block and self.headline > 0)
+            if len(self.counted) < 2 or self.uncertain_block or self.coverage_block or self.worst in ("Break", "Unverified")
             else "YES" if self.headline > 0 else "NO"
         )
         self.status = status + SUFFIX[self.worst]
@@ -2269,7 +2364,7 @@ class _Engine:
         u = [p for p in self.positions if p.live_status == "U"]
         for p in u:
             flips, hl = view(self.basis, w, self.stack + p.scenario)
-            p.material = p.scenario >= five or flips != base
+            p.material = p.cadence=="PROVISIONAL" or p.scenario >= five or flips != base
             self.uncertain.append(
                 dict(kind="U position", ref=p.display, monthly=p.scenario, headline_if=hl, material=p.material)
             )
@@ -2284,6 +2379,9 @@ class _Engine:
                 dict(kind="unresolved credits", ref="STRIP_UNRESOLVED", amount=unres, basis_if=b2, headline_if=hl,
                      material=material, reverses_no=not base[0] and flips[0])
             )
+        excluded = sum((r["avg"] for r in self.ob_rows if r["avg"] and (r["ambiguous"] or r["tag"]=="OWNER_DRAW")), D(0))
+        if base[0] and self.room["C"]-excluded <= 0:
+            self.coverage_block.append(f"excluded outflows {usd(excluded)} could eliminate Room C")
         if base[0]:
             # Sign-off B2 (2026-11-02): unresolved credits are already out of BASIS, so adding them back can
             # only raise capacity. They never block YES; material U positions do.
@@ -2297,34 +2395,19 @@ class _Engine:
 
     # ---- 9. peak load -----------------------------------------------------------------------------
     def peak(self):
-        # V1.7 K2: eligible weeks need 5 covered business days on the accounts that carry MCA collections.
-        coll = {t.acct for p in self.positions if not p.watch for t in p.cleared} or set(self.accts)
-        covered = set()
-        for aid in coll:
-            for s, e in self.accts[aid]["statements"]:
-                covered |= {s + timedelta(i) for i in range((e - s).days + 1)}
-        weeks = defaultdict(list)
+        collected = defaultdict(dict)
         for p in self.positions:
-            if p.watch:  # identity unproved: not an observed MCA collection
+            if p.watch:
                 continue
             for t in p.cleared:
-                weeks[t.date - timedelta(t.date.weekday())].append((t, p))
-        eligible = {
-            m: v
-            for m, v in weeks.items()
-            if sum(self.cal.is_bd(d := m + timedelta(i)) and d in covered for i in range(7)) >= 5
-        }
-        self.peak_week = None
-        if eligible:
-            m = max(eligible, key=lambda m: (sum(t.amt for t, _ in eligible[m]), m))
-            funders = sorted({p.display for _, p in eligible[m]})
-            self.peak_week = dict(
-                monday=m,
-                weekly=sum((t.amt for t, _ in eligible[m]), D(0)),
-                funders=funders,
-                latest=m == max(eligible),
-            )
-        self.cur_weekly = self.stack / WEEKS_PER_MONTH
+                if t.acct == self.primary and t.month in self.counted:
+                    collected[t.month][t.id] = (t.amt, p.pid)
+        self.peak_month = None
+        if collected:
+            k = max(collected, key=lambda month: sum(v[0] for v in collected[month].values()))
+            rows = collected[k]
+            self.peak_month = dict(month=mkey(k), amount=sum(v[0] for v in rows.values()),
+                                   positions=sorted({v[1] for v in rows.values()}), txn_ids=sorted(rows))
 
     # ---- 10. returns and liquidity ----------------------------------------------------------------
     def returns_log(self):
@@ -2336,8 +2419,9 @@ class _Engine:
                 (
                     c
                     for c in chains
-                    if c[-1].norm == t.norm
+                    if c[-1].acct == t.acct and c[-1].norm == t.norm
                     and c[-1].amt == t.amt
+                    and re.search(r"\b(RETRY|REDEBIT|RE[- ]?PRESENTMENT)\b", t.desc, re.I)
                     and self.cal.diff(c[-1].date, t.date) <= CHAIN_GAP_BD
                 ),
                 None,
@@ -2351,26 +2435,35 @@ class _Engine:
             finance = first.tag.startswith("MCA_") or first.tag == "DEBT_SERVICE"
             essential = first.tag in ("PAYROLL", "RENT", "TAX", "INSURANCE")
             # V1.8 R3: T1 needs a stop/block code on an actual finance collection.
-            # A stop/block code on payroll, rent, tax or insurance has an unclear initiator: tier n/a.
+            # A stop/block code on payroll, rent, tax or insurance has an unclear initiator: tier UNKNOWN.
             # A vendor or discretionary item is T3 whatever the code.
-            if T1.search(codes):
-                tier = "T1" if finance else "n/a" if essential else "T3"
-            elif finance or essential:
+            technical = bool(re.search(r"\bR0[34]\b", codes))
+            insufficient = bool(re.search(r"\b(?:R0[19]|NSF)\b|INSUFFICIENT FUNDS|UNCOLLECTED", codes))
+            if technical:
+                tier = "T3"
+            elif T1.search(codes):
+                tier = "T1" if finance else "UNKNOWN" if essential else "T3"
+            elif (finance or essential) and insufficient:
                 tier = "T2"  # involuntary essential return, R01/R09 included
             else:
-                tier = "T3"
+                tier = "T3" if first.tag not in ("OTHER","TRANSFER_OUT") and not (finance or essential) else "UNKNOWN"
             hi = self.cal.add(rc.date, CURE_WINDOW_BD)
             later = [
                 t
                 for t in self.txns
                 if t.dir == "debit"
                 and not t.returned_by
-                and t.norm == first.norm
+                and t.acct == first.acct and (t.norm == first.norm or (first.orig_id and first.orig_id==t.orig_id))
                 and rc.date <= t.date <= hi
                 and (t.date, t.seq) > (rc.date, rc.seq)
             ]
             p = pos_of.get(first.id)
-            if p and p.cadence == "daily":
+            explicit = [t for t in later if t.amt >= first.amt and
+                        (re.search(r"\b(RETRY|RE[- ]?PRESENT(?:MENT)?|REDEBIT)\b", t.desc, re.I) or
+                         (first.trace_id and first.trace_id == t.trace_id))]
+            if explicit:
+                cure = explicit[0]
+            elif p and p.cadence == "daily":
                 # Sign-off 2026-11-08 (V1.8 R4, "extra pull"): a daily payee's next scheduled pull is not a cure.
                 # Only a pull beyond the schedule counts: a second pull on one day, or one pull that covers
                 # the regular level plus the returned amount.
@@ -2379,32 +2472,28 @@ class _Engine:
                     (t for t in later if t.amt >= p.level + first.amt), None)
             else:
                 # Weekly and slower payees have no regular pull inside 2 bd, so any matching debit is extra.
-                cure = next((t for t in later if t.amt >= first.amt), None)
+                cure = next((t for t in later if t.amt >= first.amt and
+                             (re.search(r"\b(RETRY|RE[- ]?PRESENT(?:MENT)?|REDEBIT)\b", t.desc, re.I) or
+                              (first.trace_id and first.trace_id == t.trace_id))), None)
             # V1.8 R4: Y needs a cleared re-presentment within 2 bd with funds available (EOD >= 0).
             # UNKNOWN when the balance or the 2 bd follow-up window is missing from the statements.
-            if tier == "T1":
-                cured = "N (MCA/loan stop-pay)"
-            elif cure and cure.bal is not None and cure.bal >= 0:
-                cured = f"Y (re-presented {cure.date:%m/%d} cleared)"
-            elif cure and cure.bal is not None:
-                cured = f"N (re-presented {cure.date:%m/%d} into overdraft)"
-            elif cure:
-                cured = "UNKNOWN (re-presented; balance unknown)"
-            elif self.acct_end[rc.acct] < hi:
+            if cure and cure.date in self.verified_eod.get(cure.acct,{}):
+                cured = f"Y (linked cleared retry {cure.id} on {mdy(cure.date)})"
+            elif any(t.amt >= first.amt for t in later):
+                cured = "UNKNOWN (possible retry; linkage unverified)"
+            elif any(rc.date+timedelta(i) not in self.verified_eod.get(rc.acct,{})
+                     for i in range((hi-rc.date).days+1)):
                 cured = "UNKNOWN (follow-up not covered)"
             else:
-                cured = (
-                    "N (returned "
-                    + ", ".join(mdy(self.by_id[t.returned_by].date) for t in ch)
-                    + ")"
-                )
+                cured = "N (full two-business-day window covered)"
             code = RETURN_CODE.search(codes)
             self.t7.append(
                 dict(
-                    date=first.date,
+                    date=rc.date,
+                    return_id=rc.id, retry_id=cure.id if cure else None,
                     who=first.norm,
                     amt=first.amt,
-                    cls="A",
+                    cls="A" if tier in ("T1","T2") else "B" if tier=="T3" else "UNKNOWN",
                     tier=tier,
                     desc=f"ACH Rev {code.group(0)}" if code else "Return",
                     cured=cured,
@@ -2424,21 +2513,21 @@ class _Engine:
                         date=t.date,
                         who=t.norm,
                         amt=t.amt,
-                        cls="B",
-                        tier="n/a",
+                        cls="N/A (OD-only)",
+                        tier="N/A",
                         desc="Paid into overdraft",
-                        cured="n/a (paid by OD)",
+                        cured="N/A (paid by OD)",
                         attempts=[t.id],
                     )
                 )
         # Sign-off B21 (2026-11-07): a return credit with no matching debit is a Class A return.
-        # V1.8 R3/R4: the debit is unknown, so the item category and its follow-up are unknown: tier n/a, cure UNKNOWN.
+        # V1.8 R3/R4: the debit is unknown, so the item category and its follow-up are unknown: tier UNKNOWN, cure UNKNOWN.
         for c in self.txns:
             u = c.desc.upper()
             if c.dir == "credit" and c.tag == "STRIP_RECREDIT" and not c.returns and (RETURN_CODE.search(u) or "RETURN" in u):
                 code = RETURN_CODE.search(u)
                 self.t7.append(
-                    dict(date=c.date, who=c.norm, amt=c.amt, cls="A", tier="n/a",
+                    dict(date=c.date, who=c.norm, amt=c.amt, cls="UNKNOWN", tier="UNKNOWN",
                          desc=(f"ACH Rev {code.group(0)}; " if code else "") + "return credit, debit not found",
                          cured="UNKNOWN (debit not found)", attempts=[c.id])
                 )
@@ -2455,7 +2544,7 @@ class _Engine:
         self.scan = []
         for t in self.txns:
             u = t.desc.upper()
-            m = RETURN_SCAN.search(u) or (RETURN_CODE.search(u) if ("ACH" in u or "RETURN" in u) else None)
+            m = RETURN_SCAN.search(u) or RETURN_CODE.search(u)
             if not m and t.tag != "STRIP_RECREDIT":  # every recredit gets a record, whatever its wording
                 continue
             if t.id in event:
@@ -2475,42 +2564,24 @@ class _Engine:
                                   disposition=disp, reason=why))
 
     def liquidity(self):
-        eod = defaultdict(dict)  # account -> date -> end-of-day balance
-        for t in self.txns:
-            if t.bal is not None:
-                eod[t.acct][t.date] = t.bal
-        self.eod = eod
-        self.od_days = {d for a in eod.values() for d, b in a.items() if b < 0}
-        self.od_days |= {
-            t.date
-            for t in self.txns
-            if (t.tag == "FEE_NSF_OD" and "OVERDRAFT" in t.desc.upper())
-            or OD_XFER.search(t.desc.upper())
-        }
-        self.fees = [t for t in self.txns if t.tag == "FEE_NSF_OD"]
-        self.thin = THIN_BALANCE_DAYS * (self.stack / BUSINESS_DAYS_PER_MONTH)
-        self.combined = {}
-        if all(eod.get(a) for a in self.accts):
-            start = max(min(eod[a]) for a in self.accts)
-            d, last = start, {}
-            while d <= self.end:
-                for a in self.accts:
-                    if d in eod[a]:
-                        last[a] = eod[a][d]
-                if self.cal.is_bd(d) and len(last) == len(self.accts):
-                    self.combined[d] = sum(last.values(), D(0))
-                d += timedelta(1)
+        self.eod = self.verified_eod
+        self.combined = self.eod.get(self.primary, {})
+        self.od_days = {d for d,b in self.combined.items() if b < 0}
+        self.fees = [t for t in self.scope_txns if t.tag == "FEE_NSF_OD"]
+        unknown_stack = any(p.live_status=="U" for p in self.positions) and not self.stack
+        self.thin = None if unknown_stack else THIN_BALANCE_DAYS*self.stack/BUSINESS_DAYS_PER_MONTH if self.stack else D(1000)
         self.flights, used = [], set()
         for c in self.txns:
             # P15 sign-off 2026-11-08: every external credit of 3x median deposit or more.
-            if not is_external_credit(c) or not self.median or c.amt < 3 * self.median:
+            if c.acct != self.primary or c.tag != "STRIP_FUNDING" or c.id not in self.gate:
                 continue
             outs = [
                 t
                 for t in self.txns
                 if t.dir == "debit"
                 and t.acct == c.acct
-                and t.id not in used
+                and t.id not in used and not t.returned_by
+                and (t.tag in ("OWNER_DRAW", "OTHER") or AMBIGUOUS_RE.match(t.tag))
                 and (t.date, t.seq) > (c.date, c.seq)
                 and t.date <= c.date + timedelta(FLIGHT_DAYS)
             ]
@@ -2518,14 +2589,15 @@ class _Engine:
             if out > FLIGHT_SHARE * c.amt:
                 used |= {t.id for t in outs}
                 self.flights.append(
-                    dict(date=c.date, inflow=c.amt, outflow=out, credit=c.id)
+                    dict(date=c.date, inflow=c.amt, outflow=out, credit=c.id, outflow_ids=[t.id for t in outs],
+                         destinations=[t.norm for t in outs], timing="approximate two-day screen")
                 )
 
     # ---- 10b. V1.8 character evidence (audit only; labels come later from the judge) ---------------
     def character_evidence(self):
         """V1.8 B1 to B3 evidence. Code lists facts; it never labels intent or changes capacity."""
         covered = {a: [(s, e) for s, e in v["statements"]] for a, v in self.accts.items()}
-        cov = lambda a, d: any(s <= d <= e for s, e in covered[a])
+        cov = lambda a, d: d in self.verified_eod.get(a,{})
         finance = is_finance
         essential = ("PAYROLL", "RENT", "TAX", "INSURANCE", "DIRECT_COST", "UTILITIES")
         # B1: expected versus observed pulls inside each position's observed servicing interval.
@@ -2544,7 +2616,7 @@ class _Engine:
                 row["basis"] = f"not computed: cadence {p.cadence}"
             elif any(e["kind"] not in ("DESCRIPTOR CHANGE", "STOPPED") for e in p.events):
                 row["basis"] = "not computed: payment or schedule changed inside the interval"
-            elif p.cadence != "daily" and not all(cov(acct, d) for d in days):
+            elif not all(cov(acct, d) for d in days):
                 row["basis"] = "not computed: statement gap inside the interval"
             else:
                 span = (tried[-1] - tried[0]).days
@@ -2620,7 +2692,7 @@ class _Engine:
         t1_open = [e for e in f_ev if e["tier"] == "T1" and not e["cured"].startswith("Y")]
         facts = dict(
             class_a_returns=len(a_ev), finance_returns=len(f_ev), finance_t1=sum(e["tier"] == "T1" for e in f_ev),
-            uncured=sum(e["cured"].startswith("N") for e in a_ev),
+            uncured=sum(e["cured"].split(" ")[0] == "N" for e in a_ev),
             cure_unknown=sum(e["cured"].startswith("UNKNOWN") for e in a_ev),
             overdraft_days=len(self.od_days),
             returns=[dict(date=e["date"].isoformat(), item=e["who"], amount=str(e["amt"]), tier=e["tier"],
@@ -2641,7 +2713,7 @@ class _Engine:
         )
         allowed = dict(
             character=[x for x in CHARACTER_LABELS
-                       if not (x == "LOW" and (self.coverage_block or t1_open))
+                       if not (x == "LOW" and (not self.counted or self.coverage_block or t1_open))
                        and not (x == "HIGH" and not (facts["finance_t1"] or len(self.sweeps) >= 2))],
             failure_mode=[x for x in FAILURE_MODES if f_ev or x not in ("POSSIBLE VOLITIONAL", "MIXED")],
         )
@@ -2666,7 +2738,7 @@ class _Engine:
     def narrative(self):
         a_events = [e for e in self.t7 if e["cls"] == "A"]
         tiers = Counter(e["tier"] for e in a_events)
-        uncured = sum(1 for e in a_events if e["cured"].startswith("N"))
+        uncured = sum(1 for e in a_events if e["cured"].split(" ")[0] == "N")
         unknown = sum(1 for e in a_events if e["cured"].startswith("UNKNOWN"))
         mca_ret = sum(
             1 for e in a_events if self.by_id[e["attempts"][0]].tag.startswith("MCA_")
@@ -2675,8 +2747,9 @@ class _Engine:
             1 for t in self.txns if t.dir == "debit" and LEVY.search(t.desc.upper())
         )
         will = (
-            f"{len(a_events)} Class A return chain(s) (T1 {tiers['T1']}, T2 {tiers['T2']}, T3 {tiers['T3']}, n/a {tiers['n/a']}), "
-            f"{uncured} uncured, {unknown} cure unknown; {mca_ret} MCA payment return(s); {len(self.od_days)} overdraft day(s)."
+            f"{len(a_events)} Class A return chain(s) (T1 {tiers['T1']}, T2 {tiers['T2']}), "
+            f"{uncured} uncured, {unknown} cure unknown; {mca_ret} MCA payment return(s). "
+            + (f"{len(self.od_days)} overdraft day(s) within verified EOD coverage." if self.combined else "Verified EOD unavailable.")
         )
         if levies:
             will += f" {levies} levy/lien/garnishment debit(s) in bank text."
@@ -2689,12 +2762,10 @@ class _Engine:
                     f"evidence; capacity verdict independent). {ca['text']} Counts: {will}")
         else:
             will = f"Character INDETERMINATE; failure-mode evidence INDETERMINATE (not assessed). Counts: {will}"
-        pw = self.peak_week
-        if pw and pw["weekly"] >= self.cur_weekly:
-            pk = f"Peak weekly {usd(pw['weekly'])} in week of {mdy(pw['monday'])} vs current weekly {usd(self.cur_weekly)}."
-        else:
-            seen = f"observed peak {usd(pw['weekly'])} in week of {mdy(pw['monday'])}" if pw else "no fully covered week"
-            pk = f"Peak weekly {usd(self.cur_weekly)} is the modeled current floor ({seen}); current weekly {usd(self.cur_weekly)}."
+        peak = self.peak_month
+        pk = (f"Observed {usd(peak['amount'])} in {peak['month']}, equivalent to {usd(peak['amount']/WEEKS_PER_MONTH)} weekly."
+              if peak else "Observed complete-month peak UNAVAILABLE.")
+        pk += f" Current modeled weekly stack {usd(self.stack/WEEKS_PER_MONTH)}."
         s, o, b = self.stack, self.total_ob, self.basis
         if len(self.counted) < 2:
             flip = f"Supply statements for at least 2 counted months (have {len(self.counted)})."
@@ -2731,15 +2802,15 @@ class _Engine:
             core = (
                 f"Largest revenue stream is {top['name']} at {pct(top['share'])} of included revenue."
                 if top
-                else "No included revenue observed."
+                else "UNVERIFIED — no qualifying revenue evidence."
             )
         c = self.comm
         comm = f"Commingling Status: {c['status']}; " + (
             f"{c['confirmed']} confirmed item(s), {usd(c['confirmed_amount'])}; worst {kmon(c['worst']['month'])} "
             f"{c['worst']['count']} item(s) {usd(c['worst']['amount'])}"
-            + (f" ({pct(c['worst']['share'])} of gross credits)" if c["worst"]["share"] is not None else "")
+            + (f" ({pct(c['worst']['share'])} of qualifying true revenue)" if c["worst"]["share"] is not None else "")
             if c["worst"]
-            else "0 confirmed items in the supplied accounts"
+            else "no confirmed items in qualifying months"
         ) + f"; possible: {c['possible']} P2P or consumer item(s), {usd(c['possible_amount'])}; not proof of personal use."
         if self.requests:
             kinds = {r["kind"] for r in self.requests}
@@ -2818,9 +2889,9 @@ class _Engine:
             ),
         )
         ok(
-            "streams total = sum of true revenue over all months",
+            "streams total = sum of true revenue over qualifying months",
             sum((r["total"] for r in self.stream_rows), D(0))
-            == sum((r["true"] for r in self.month_rows.values()), D(0)),
+            == sum((self.month_rows[k]["true"] for k in self.counted), D(0)),
         )
         ok(
             "every STRIP_FUNDING credit passed the evidence gate",
@@ -2847,7 +2918,7 @@ class _Engine:
             len(self.attached) == len(set(self.attached.values())),
         )
         ok(
-            "attached credits are inside the 7 business-day window",
+            "attached credits are inside the 10 business-day window",
             all(
                 self.cal.add(self.by_id[f["credit"]].date, FUNDING_WINDOW_BD)
                 >= f["trigger"]["date"]
@@ -2914,8 +2985,8 @@ class _Engine:
             all((self.by_id[a].returned_by or a) in scanned for e in self.t7 if e["cls"] == "A" for a in e["attempts"]),
         )
         ok(
-            "Class B events have tier n/a",
-            all(e["tier"] == "n/a" for e in self.t7 if e["cls"] == "B"),
+            "Class B events have tier T3",
+            all(e["tier"] == "T3" for e in self.t7 if e["cls"] == "B"),
         )
         self.checks = checks
 
@@ -3087,12 +3158,13 @@ class _Engine:
             )
 
         low = min(
-            ((b, d, a) for a, days in self.eod.items() for d, b in days.items()),
+            ((b, d, a) for a, days in self.eod.items() if a==self.primary for d, b in days.items()),
             default=None,
         )
         return dict(
             engine_version=ENGINE_VERSION,
             policy_version=POLICY_VERSION,
+            primary_account=self.primary,
             ledger_sha256=self.sha,
             data_end=self.end,
             live_window_start=self.live_start,
@@ -3117,7 +3189,7 @@ class _Engine:
                 dict(
                     key=mkey(k),
                     month=mon(k),
-                    days=self.days[k],
+                    days=self.days[k], business_days=self.business_days[k], exclusion=self.month_gaps.get(k, []),
                     counted=k in self.counted,
                     **self.month_rows[k],
                 )
@@ -3149,19 +3221,19 @@ class _Engine:
             exceptions=exceptions,
             stages=self.stages(exceptions),
             credit_dispositions=self.credit_dispositions,
-            peak_week=self.peak_week,
+            attribution_gate=self.attribution, peak_month=self.peak_month,
             obligations=self.ob_rows,
             returns=self.t7,
             return_scan=self.scan,
             character_evidence=dict(collections=self.collections, thin_days=self.thin_days, sweeps=self.sweeps),
             flights=self.flights,
             liquidity=dict(
-                od_days=sorted(self.od_days),
+                od_days=sorted(self.od_days), eod_dates=len(self.combined),
                 fees=[dict(txn_id=t.id, date=t.date, amount=t.amt) for t in self.fees],
                 thin=self.thin,
                 days_below_thin=(
                     sum(v < self.thin for v in self.combined.values())
-                    if self.combined
+                    if self.combined and self.thin is not None
                     else None
                 ),
                 lowest=(
@@ -3264,7 +3336,7 @@ SPEC = [
     ),
     ("Table 4b — Peak MCA Load", ["Metric", "Monthly", "Weekly", "Daily", "Detail"]),
     (
-        "Table 5 — Obligations",
+        "Table 5 — Non-MCA Obligations",
         ["Category", "Monthly Avg", "Basis (Counterparty/Evidence)", "Ambiguous?"],
     ),
     (
@@ -3354,7 +3426,7 @@ def tables(a):
     for i, acct in enumerate(a["accounts"]):
         ks = [m["key"] for m in acct["months"]]
         cov = f"{kmon(ks[0])} to {kmon(ks[-1])} ({len(ks)})" if ks else dash
-        cnt = [k for k in ks if k in counted]
+        cnt = [k for k in ks if k in counted and acct["account_id"]==a["primary_account"]]
         partial = [
             f"{kmon(m['key'])} ({m['days']} days)"
             for m in acct["months"]
@@ -3391,9 +3463,14 @@ def tables(a):
                 for n in p["notes"]
                 if n.startswith("Provisional")
             ]
+        if acct["account_id"] == a["primary_account"] or (not a["primary_account"] and i==0):
+            gate = a["attribution_gate"]
+            notes.append(f"Attribution gate: {gate['result']}; candidate credits reviewed: {gate['credits']}/{gate['credits']}; "
+                         f"triggers reviewed: {gate['triggers']}/{gate['triggers']}; material unresolved links: {len(gate['material'])}; "
+                         f"blocked comparisons: {', '.join(gate['blocked']) or 'NONE'}")
         t1.append(
             [
-                f"{acct['name']} ...{acct['last4']}",
+                f"{acct['name']} ...{acct['last4']}" + (" (Primary)" if acct["account_id"]==a["primary_account"] else ""),
                 cov,
                 f"{len(cnt)}: " + (", ".join(map(kmon, cnt)) if cnt else "None"),
                 "Partial: " + ", ".join(partial) if partial else "None",
@@ -3404,13 +3481,13 @@ def tables(a):
     t2 = [
         [
             m["month"],
-            str(m["days"]),
+            f"{m['days']} calendar / {m['business_days']} verified business",
             usd(m["gross"]),
             (f"{usd(m['stripped'])} ({m['top_strip']}" + (f"; unresolved {usd(m['unresolved'])}" if m["unresolved"] and m["top_strip"] != "STRIP_UNRESOLVED" else "") + ")")
             if m["top_strip"]
             else usd(m["stripped"]),
             usd(m["true"]),
-            "Yes" if m["counted"] else "No",
+            "Yes" if m["counted"] else "No: " + "; ".join(m["exclusion"]),
         ]
         for m in months
     ]
@@ -3424,11 +3501,11 @@ def tables(a):
             r["name"],
             r["cadence"],
             f"{r['count']} items, avg {usd(r['avg'])}",
-            usd(r["total"]) + (f" (CV {r['cv']})" if r["cv"] is not None else ""),
-            f"{pct(r['share'])} of included revenue; in {r['present']} of {len(months)} months",
+            usd(r["total"]) + (f" (CV {r['cv']})" if r["cv"] is not None else " (CV N/A)"),
+            f"{pct(r['share'])} of included revenue; in {r['present']} of {len(counted)} qualifying months",
         ]
         for r in a["streams"]
-    ] or [["None", dash, dash, dash, dash]]
+    ] or [["NONE OBSERVED" if counted else "UNAVAILABLE", dash, dash, dash, dash]]
     t4 = []
     coll = {r["pid"]: r for r in a["character_evidence"]["collections"]}
     for p in positions:
@@ -3470,9 +3547,10 @@ def tables(a):
             notes.append(f"Collections {c['cleared_days']} of {c['expected']} expected {c['cadence']} pulls "
                          f"{mdy(c['first'])} to {mdy(c['last'])}"
                          + (f"; {c['missing']} missing, cause unknown (not a return)" if c["missing"] else ""))
+        notes.append("Cleared transaction IDs: "+(", ".join(p["cleared_ids"]) or "NONE OBSERVED"))
         t4.append(
             [
-                p["display"],
+                p["pid"]+" / "+p["display"],
                 fdate,
                 usd(f["credit_amount"]) if f else dash,
                 f"{p['cadence'].title()} {usd(p['level'])}",
@@ -3483,67 +3561,55 @@ def tables(a):
             ]
         )
         for e in p["events"]:
-            t4.append([f"↳ {mdy(e['date'])} {e['kind']}", dash, dash, e["change"], dash, dash, e["detail"], dash])
+            t4.append([f"↳ {mdy(e['date'])} {e['kind']}", dash, dash, e["change"], dash, dash, e["detail"]+"; "+e["txn_id"], dash])
     at = next((i for i, r in enumerate(t4) if r[5] in ("U", "N")), len(t4))
     t4[at:at] = [[f"{o['funder']} (off-bank)", "Not found", dash, f"{o['frequency'].title()} {usd(o['amount'])}", "Off-bank", "Y",
                   f"Processor holdback per {o['doc_id']}; off-bank collection (D6), not seen as bank debits", usd(o["monthly"])]
                  for o in a.get("offbank", [])]
     if not t4:
-        t4.append(["None"] + [dash] * 7)
+        t4.append(["NONE OBSERVED" if counted else "UNAVAILABLE"] + [dash] * 7)
     stack, basis = cap["live_stack"], cap["basis"]
     hold = stack / basis if basis and basis > 0 else None
     t4 += [
         ["Total Live Stack"] + [dash] * 6 + [usd(stack)],
-        ["Holdback % of Basis"] + [dash] * 6 + [pct(hold)],
+        ["Holdback % of Basis"] + [dash] * 6 + [pct(hold) if hold is not None else "N/A"],
     ]
-    pw = a["peak_week"]
-    cw, cd = stack / WEEKS_PER_MONTH, stack / BUSINESS_DAYS_PER_MONTH
-    current = ["Current Live Stack", usd(stack), usd(cw), usd(cd), f"{sum(p['live'] for p in positions)} Y positions" + (f"; {sum(p['live_status'] == 'U' for p in positions)} U not in stack" if any(p["live_status"] == "U" for p in positions) else "")]
-    # V1.7 K3: Report Peak Weekly = max(Observed Peak Weekly, Modeled Current Weekly).
-    if pw and pw["weekly"] >= cw:
-        pk, mk = pw["weekly"], mkey((pw["monday"].year, pw["monday"].month))
-        detail = f"observed week of {mdy(pw['monday'])}; {len(pw['funders'])} positions; {', '.join(pw['funders'])}"
-        if pw["latest"]:
-            detail += "; Observed peak is latest full week"
-    else:
-        pk, mk = cw, max(counted, default=None)
-        detail = "modeled current floor (stack/4); " + (
-            f"observed peak {usd(pw['weekly'])}/wk in week of {mdy(pw['monday'])}" if pw else "no fully covered week with MCA debits"
-        )
-    pm = pk * WEEKS_PER_MONTH
-    rev = true_by_key.get(mk) if mk in counted else None
-    drop_detail = f"Peak Holdback {pct(pm / rev)} of {kmon(mk)} revenue" if rev else "Peak Holdback unavailable (no counted month)"
+    peak = a["peak_month"]
+    def equivalents(amount):
+        return ([usd(amount), usd(amount/WEEKS_PER_MONTH), usd(amount/BUSINESS_DAYS_PER_MONTH)]
+                if amount is not None else ["UNAVAILABLE"]*3)
+    delta = peak["amount"] - stack if peak else None
+    detail = (peak["month"] + "; positions " + ", ".join(peak["positions"]) + "; " + ", ".join(peak["txn_ids"])
+              if peak else "No verified collections in a qualifying month")
     t4b = [
-        ["Peak Handled", usd(pm), usd(pk), usd(pm / BUSINESS_DAYS_PER_MONTH), detail],
-        current,
-        ["Drop Since Peak", usd(pm - stack), usd(pk - cw), usd(pm / BUSINESS_DAYS_PER_MONTH - cd), drop_detail],
+        ["Peak Handled", *equivalents(peak["amount"] if peak else None), detail],
+        ["Current Live Stack", *equivalents(stack), "Modeled. Weekly = monthly / (52/12). Daily = monthly / 21.67."],
+        ["Drop Since Peak", *equivalents(delta), "Current above observed peak" if delta is not None and delta < 0 else "Observed minus modeled"],
     ]
     t5 = [[r["label"], usd(r["avg"]), r["basis"], "Yes" if r["ambiguous"] else "No"] for r in a["obligations"]]
-    t5 += (
-        [["Total Average Obligations", usd(cap["total_obligations"]), dash, dash]]
-        + [[f"Room {k}", usd(cap["rooms"][k]), dash, dash] for k in "ABC"]
-        + [["Room D", usd(cap["rooms"]["D"]), f"worst month {kmon(cap['worst_month'])}" if cap["worst_month"] else dash, dash]]
-    )
+    t5.append(["Total Average Non-MCA Obligations", usd(cap["total_obligations"]), "Included categories only", dash])
 
     def tier(m):
         if m is None:
-            return [dash] * 4
+            return ["UNAVAILABLE"] * 3 + ["N/A"]
         return [
             usd(m),
             usd(m / WEEKS_PER_MONTH),
             usd(m / BUSINESS_DAYS_PER_MONTH),
-            pct(m / basis) if basis and basis > 0 else dash,
+            pct(m / basis) if basis and basis > 0 else "N/A",
         ]
 
-    t6 = [
-        ["HEADLINE (min B,C)"] + tier(cap["headline"]),
-        ["CONSERVATIVE (min C,D)"] + tier(cap["conservative"]),
+    room_labels = ["Room A — R − S", "Room B — 0.60R − S", "Room C — R − S − O", "Room D — 0.60 × worst full month − S"]
+    t6 = [[label, usd(cap["rooms"][k]) + (f" ({kmon(cap['worst_month'])})" if k=="D" and cap["worst_month"] else ""),
+           dash, dash, dash] for label,k in zip(room_labels,"ABCD")] + [
+        ["HEADLINE (max(0,min(B,C)))"] + tier(cap["headline"]),
+        ["CONSERVATIVE (max(0,min(C,D)))"] + tier(cap["conservative"]),
         ["Binding Constraint", cap["binding"], dash, dash, dash],
     ]
     t7 = [
-        [mdy(e["date"]), e["who"], usd(e["amt"]), e["cls"], e["tier"], e["desc"], e["cured"]]
+        [mdy(e["date"]), e["who"], usd(e["amt"]), e["cls"], e["tier"], e["desc"]+"; "+", ".join(e["attempts"]+([e["return_id"]] if e.get("return_id") else [])), e["cured"]]
         for e in a["returns"]
-    ] or [["None"] + [dash] * 6]
+    ] or [["NONE OBSERVED" if counted else "UNAVAILABLE"] + [dash] * 6]
     h = cap["headline"]
     t8 = [
         [
@@ -3555,26 +3621,26 @@ def tables(a):
         ]
     ]
     liq = a["liquidity"]
-    a_ev = [e for e in a["returns"] if e["cls"] == "A"]
+    a_ev = [e for e in a["returns"] if e["cls"] != "N/A (OD-only)"]
     tiers = Counter(e["tier"] for e in a_ev)
     od, low, flights = liq["od_days"], liq["lowest"], a["flights"]
     big = max(flights, key=lambda f: f["outflow"]) if flights else None
     fee_months = sorted({mon((f["date"].year, f["date"].month)) for f in liq["fees"]})
     t9 = [
-        ["Overdraft days", str(len(od)), ", ".join(map(mdy, od[:6])) + (" ..." if len(od) > 6 else "") or "None"],
-        ["Returned/NSF debit events", str(len(a_ev)), f"Class A: T1 {tiers['T1']}, T2 {tiers['T2']}, T3 {tiers['T3']}, n/a {tiers['n/a']}; "
-         f"cured {sum(e['cured'].startswith('Y') for e in a_ev)}, uncured {sum(e['cured'].startswith('N') for e in a_ev)}, "
+        ["Overdraft days", str(len(od)) if liq["eod_dates"] else "UNAVAILABLE", ", ".join(map(mdy, od[:6])) + (" ..." if len(od) > 6 else "") or "None"],
+        ["Returned/NSF debit events", str(len(a_ev)) if a_ev or counted else "UNAVAILABLE", f"A/T1 {tiers['T1']}, A/T2 {tiers['T2']}, B/T3 {tiers['T3']}; "
+         f"cured {sum(e['cured'].startswith('Y') for e in a_ev)}, uncured {sum(e['cured'].split(' ')[0] == 'N' for e in a_ev)}, "
          f"unknown {sum(e['cured'].startswith('UNKNOWN') for e in a_ev)}; UNKNOWN class {sum(e['cls'] == 'UNKNOWN' for e in a['returns'])}"],
-        ["NSF/OD fees", f"{len(liq['fees'])}, {usd(sum((f['amount'] for f in liq['fees']), D(0)))}", ", ".join(fee_months) or "None"],
+        ["NSF/OD fees", f"{len(liq['fees'])}, {usd(sum((f['amount'] for f in liq['fees']), D(0)))}" if liq["fees"] or counted else "UNAVAILABLE", ", ".join(fee_months) or "None"],
         [
             "Days below THIN_BALANCE",
-            str(liq["days_below_thin"]) if liq["days_below_thin"] is not None else dash,
-            f"threshold {usd(liq['thin'])}; combined end-of-day, business days",
+            str(liq["days_below_thin"]) if liq["days_below_thin"] is not None else "UNAVAILABLE",
+            f"threshold {usd(liq['thin'])}; verified account EOD, covered calendar days",
         ],
-        ["Lowest balance", usd(low["balance"]) if low else dash, f"{mdy(low['date'])}, account ...{low['last4']}" if low else "balances unavailable"],
+        ["Lowest balance", usd(low["balance"]) if low else "UNAVAILABLE", f"{mdy(low['date'])}, account ...{low['last4']}" if low else "balances unavailable"],
         [
             "FLIGHT events",
-            str(len(flights)),
+            str(len(flights)) if flights or counted else "UNAVAILABLE",
             (f"largest: {mdy(big['date'])}, {usd(big['inflow'])} in, {usd(big['outflow'])} out" if big else "None")
             + sweep_detail(a["character_evidence"]["sweeps"]),
         ],
@@ -3645,6 +3711,8 @@ def underwrite(raw, judgments=None):
     last = audit["stages"][-1]["output_hash"]
     audit["stages"].append(dict(stage=11, name=STAGES[10], status="COMPLETE", input_hash=last, policy_hash=POLICY_HASH,
                                 output_hash=stage_hash(report), counts=dict(report_gate=audit["report_gate"]), unresolved=[]))
+    audit["policy"] = dict(engine_version=ENGINE_VERSION, policy_version=POLICY_VERSION, policy_hash=POLICY_HASH,
+                           holiday_rule=e.holiday_rule, parameters=policy_parameters())
     # The character question stays in questions_open (the page asks it) but not in the count: unanswered, WILL-PAY says "not assessed".
     return Result(e.questions_doc(), audit, report, e.status,
                   sum(q["type"] != "character" for q in e.questions if q["question_id"] in audit["questions_open"]))

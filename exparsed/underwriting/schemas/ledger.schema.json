@@ -30,6 +30,26 @@
         "format": "date"
       }
     },
+    "holiday_rule": {
+      "type": "string",
+      "description": "How holidays were derived, for the audit record (audit.policy.holiday_rule)."
+    },
+    "verified_periods": {
+      "type": "array",
+      "description": "Statement periods whose opening balance plus posted rows reaches the closing balance within $0.05. Only days inside a verified period count toward a month, a live window or a balance.",
+      "items": {
+        "type": "object",
+        "required": ["account", "start", "end", "opening", "closing", "source"],
+        "properties": {
+          "account": {"type": "string", "description": "An accounts[].account_id."},
+          "start": {"type": "string", "format": "date"},
+          "end": {"type": "string", "format": "date"},
+          "opening": {"type": "string", "pattern": "^-?[0-9]+(\\.[0-9]+)?$"},
+          "closing": {"type": "string", "pattern": "^-?[0-9]+(\\.[0-9]+)?$"},
+          "source": {"type": "string", "description": "The statement file the balances come from."}
+        }
+      }
+    },
     "accounts": {
       "type": "array",
       "minItems": 1,
@@ -52,7 +72,8 @@
           },
           "last4": {
             "type": "string",
-            "pattern": "^[0-9]{4}$"
+            "pattern": "^([0-9]{4}|----)$",
+            "description": "---- when the statement prints no account number."
           },
           "integrity": {
             "enum": [

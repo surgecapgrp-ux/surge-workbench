@@ -1,4 +1,4 @@
-# UW JUDGMENT PROMPT V3.1 (policy V1.8)
+# UW JUDGMENT PROMPT — Workbench guide revision 1
 
 ## Role
 
@@ -16,11 +16,25 @@ Return one JSON object:
 
 Give at most one answer per `question_id`. Leave a question out, or answer `"tag": "unsure"`, when the evidence does not settle it. The engine then applies its default, which is shown in each question. An unsure answer is better than a guess: the engine discloses open questions in Table 1.
 
+## Evidence decisions
+
+Use supplied descriptions, originator identifiers, and corroborating records to classify purpose.
+Give the strongest competing explanation and cite the transaction or document in the reason.
+Keep supported customer receipts as revenue, even next to a new collection series.
+A name match, cadence, timing, or amount alone cannot establish financing, attachment, or payoff.
+Use an unresolved answer when the supplied records cannot distinguish two explanations.
+Only the engine determines covered dates, totals, payment changes, cure deadlines, position costs,
+room limits, and the capacity verdict. Reported return reasons do not establish intent.
+Character judgments describe the evidence and its limits. They cannot change capacity.
+
 ## Question types
 
 ### `credit`
 
-One credit (a funding candidate) or a group of credits (transfer wording from an account that was not supplied). Pick one tag:
+One credit or one group of credits with common transfer wording.
+A STRIP_REFUND or STRIP_RECREDIT answer also requires a source quote. Give the reason in each answer.
+
+Pick one tag:
 
 `REV_PROCESSOR`, `REV_ACH`, `REV_WIRE`, `REV_DEPOSIT`, `REV_PAYER`, `STRIP_FUNDING`, `STRIP_TRANSFER`, `STRIP_REFUND`, `STRIP_OWNER`, `STRIP_RECREDIT`, `STRIP_UNRESOLVED`, `unsure`.
 
@@ -40,7 +54,10 @@ Never answer `STRIP_FUNDING` because a credit is a wire, is large, or lands near
 
 All debits to one payee. `why` lists the sweep passes that nominated it: D1 finance word, D2 fixed cadence, D3 the same amount as an MCA series under this payee, D4 a new payee soon after a financing credit, D5 a returned attempt. A nominated payee you leave unanswered or `unsure` is reported as a WATCH row (U, identity unproved), and a material WATCH row blocks a YES verdict. Answer a non-MCA tag when the description shows an ordinary payee.
 
-Give the same `funder` to two payees only when they are one funder. The engine still keeps them as separate positions unless they share an originator ID, one starts within 10 business days after the other stops, or one fills open payment slots of the other.
+Give the same `funder` to two payees only when they are one funder. The engine also checks originator identity. A sequential schedule alone cannot establish a shared position.
+
+An MCA answer requires an evidence object with a bank_text or document quote that supports financing purpose.
+A STRIP_REFUND or STRIP_RECREDIT answer also requires a source quote. Give the reason in each answer.
 
 Pick one tag:
 

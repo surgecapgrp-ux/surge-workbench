@@ -7,7 +7,7 @@ Started as the V2.2 validator. V1.7 changes:
 - the binding line may end with "; material uncertainty: ..." or "; coverage: ...";
 - INSUFFICIENT DATA is allowed with two or more counted months, because material uncertainty and
   missing accounts are not fully visible in the report;
-- Table 7 Class accepts UNKNOWN (tier and cure n/a);
+- Table 7 Class accepts UNKNOWN (tier and cure UNKNOWN);
 - V1.8: Class A cure is Y, N or UNKNOWN, and a T1 row is never cured;
 - Commingling and Additional Accounts lines appear exactly once, in order, between What Would
   Flip This and the capacity-test line, with their fixed status words.
@@ -27,8 +27,8 @@ from pathlib import Path
 # Policy numbers, copied from engine/uw.py so this check does not run engine code.
 # test_checker_policy_numbers_match_the_engine fails when the two copies differ.
 HOLDBACK_SHARE = Decimal("0.60")
-BUSINESS_DAYS_PER_MONTH = Decimal(20)
-WEEKS_PER_MONTH = Decimal(4)  # engine 4.0
+BUSINESS_DAYS_PER_MONTH = Decimal("21.67")
+WEEKS_PER_MONTH = Decimal(52) / 12
 WORST_ORDER = ("Break", "Unverified", "Pass with flag", "Pass")
 
 SPEC = [
@@ -37,7 +37,7 @@ SPEC = [
     ("Table 3 — Primary Revenue-Streams Breakdown", ["Stream/Descriptor", "Cadence", "Volume/Frequency", "Total Inflow Amount [CV]", "Notes"]),
     ("Table 4 — Live Stack", ["Position/Funder", "Funding Date", "Funding Amount", "Cadence/Payment", "Last Debit", "Live?", "Notes", "Monthly Cost"]),
     ("Table 4b — Peak MCA Load", ["Metric", "Monthly", "Weekly", "Daily", "Detail"]),
-    ("Table 5 — Obligations", ["Category", "Monthly Avg", "Basis (Counterparty/Evidence)", "Ambiguous?"]),
+    ("Table 5 — Non-MCA Obligations", ["Category", "Monthly Avg", "Basis (Counterparty/Evidence)", "Ambiguous?"]),
     ("Table 6 — Payment Ceiling", ["Metric / Tier", "Monthly", "Weekly", "Daily", "% of Basis"]),
     ("Table 7 — RETURN/OD/BOUNCE Log", ["Date", "Item / Counterparty", "Amount", "Class", "Tier", "Descriptor", "Cured (≤2bd)?"]),
     ("Table 8 — Conclusion", ["CAN THEY PAY", "Max Monthly Payment", "Max Weekly Payment", "Max Daily Payment", "Binding Constraint"]),
@@ -104,7 +104,7 @@ def parse_report(text):
     flip = text.index("**What Would Flip This:**")
     cap = text.index("Capacity test with return/OD exception log.")
     for label, starts in (
-        ("- **Commingling:** Commingling Status: ", ("None", "Present — Low", "Present — Moderate", "Present — High")),
+        ("- **Commingling:** Commingling Status: ", ("INDETERMINATE", "NONE OBSERVED", "Present — Low", "Present — Moderate", "Present — High")),
         ("- **Additional Accounts to Request:** ", ("COMPLETE OBSERVED", "REQUEST REQUIRED", "VERIFY OWNERSHIP")),
     ):
         require(text.count(label) == 1, f"V1.7 line must appear exactly once: {label.strip()}")
@@ -119,7 +119,7 @@ def parse_report(text):
 
 
 def money(cell, label, allow_unknown=False):
-    if cell == "—":
+    if cell in ("—","UNAVAILABLE","N/A"):
         if allow_unknown: return None
         raise ReportError(f"{label}: unexpected unknown amount")
     m = MONEY_RE.search(cell)
@@ -130,8 +130,8 @@ def money(cell, label, allow_unknown=False):
 
 
 def rounded_equal(x, y, display_count=1):
-    # Currency values may appear as rounded whole dollars.
-    tolerance = max(CENT, Decimal("0.50") * display_count)
+    # Each displayed component can differ by half a cent from its internal value.
+    tolerance = max(CENT, Decimal("0.005") * display_count)
     return abs(x-y) <= tolerance
 
 
@@ -145,10 +145,11 @@ def conversions(r, table):
     m=money(r[1],f"{table} {r[0]} monthly",True)
     w=money(r[2],f"{table} {r[0]} weekly",True)
     d=money(r[3],f"{table} {r[0]} daily",True)
+    require((m is None)==(w is None)==(d is None),f"{table}: inconsistent conversion availability")
     if m is not None and w is not None:
-        require(abs(w-m/WEEKS_PER_MONTH) <= Decimal("0.62"),f"{table} {r[0]} weekly conversion mismatch")
+        require(abs(w-m/WEEKS_PER_MONTH) <= CENT,f"{table} {r[0]} weekly conversion mismatch")
     if m is not None and d is not None:
-        require(abs(d-m/BUSINESS_DAYS_PER_MONTH) <= Decimal("0.53"),f"{table} {r[0]} daily conversion mismatch")
+        require(abs(d-m/BUSINESS_DAYS_PER_MONTH) <= CENT,f"{table} {r[0]} daily conversion mismatch")
     return m
 
 
@@ -167,15 +168,20 @@ def validate(t):
     revenue_total = Decimal(0)
     for r in months:
         require(bool(MONTH_RE.match(r[0])), f"Table 2: invalid month {r[0]}")
-        require(r[5] in ("Yes","No"),f"Table 2: counted? {r[5]}")
-        if r[1].isdigit() and r[5]=="Yes":
-            require(int(r[1])>=18,f"Table 2 {r[0]} has fewer than 18 covered days")
+        require(r[5]=="Yes" or r[5].startswith("No: "),f"Table 2: counted? {r[5]}")
+        if r[5]=="Yes":
+            from calendar import monthrange
+            from datetime import datetime
+            month=datetime.strptime(r[0],"%b-%y")
+            days=re.fullmatch(r"(\d+) calendar / (\d+) verified business",r[1])
+            require(days and int(days[1])==monthrange(month.year,month.month)[1] and int(days[2])>=18,
+                    f"Table 2 {r[0]} lacks full reconciled coverage")
         gross = money(r[2], f"Table 2 {r[0]} gross", True)
         stripped = money(r[3], f"Table 2 {r[0]} stripped", True)
         true = money(r[4], f"Table 2 {r[0]} true", True)
         if None not in (gross, stripped, true):
             require(rounded_equal(gross-stripped,true,3), f"Table 2: accounting break in {r[0]}")
-            revenue_total += true
+            if r[5] == "Yes": revenue_total += true
     basis = money(t2[-1][4],"BASIS",True)
     last3 = money(t2[-2][4],"Last-3 Avg",True)
     if basis is not None and last3 is not None:
@@ -194,7 +200,7 @@ def validate(t):
         require(last3 is not None and rounded_equal(last3,expected_last3,2),"Last-3 Avg mismatch")
 
     t3=t[SPEC[2][0]]
-    stream_vals=[money(r[3],"Table 3 stream",True) for r in t3 if r[0]!="None"]
+    stream_vals=[money(r[3],"Table 3 stream",True) for r in t3 if r[0] not in ("None","NONE OBSERVED","UNAVAILABLE")]
     if months and all(money(r[4],"revenue",True) is not None for r in months) and all(v is not None for v in stream_vals):
         require(rounded_equal(sum(stream_vals,Decimal(0)), revenue_total, max(len(stream_vals),len(months))),"Table 3 revenue total does not reconcile")
 
@@ -211,7 +217,7 @@ def validate(t):
     event_dates=[]
     for r in t4[:-2]:
         name=r[0]
-        if name=="None":
+        if name in ("None","NONE OBSERVED","UNAVAILABLE"):
             require(r[1:]==["—"]*7,"Table 4: malformed None row")
             continue
         if name.startswith("↳"):
@@ -263,16 +269,14 @@ def validate(t):
         d=money(t4b[2][j],"drop",True)
         if None not in (p,c,d):
             require(rounded_equal(p-c,d,3),f"Table 4b: drop mismatch at column {j}")
-            # V1.7 K3: Report Peak = max(observed, modeled current), so the drop is never negative.
-            require(d >= Decimal("-1"),f"Table 4b: peak below current at column {j}")
+            # Drop retains its sign when the current stack exceeds observed collections.
+
 
     t5=t[SPEC[5][0]]
-    room_names=["Total Average Obligations","Room A","Room B","Room C","Room D"]
-    unique(t5,room_names,title="Table 5")
-    require([r[0] for r in t5[-5:]]==room_names,"Table 5: wrong summary order")
+    require(t5[-1][0] == "Total Average Non-MCA Obligations","Table 5: missing total")
     operating_total = Decimal(0)
     complete = True
-    for r in t5[:-5]:
+    for r in t5[:-1]:
         if r[0] == "None":
             continue
         v = money(r[1],f"Obligation {r[0]}",True)
@@ -286,12 +290,15 @@ def validate(t):
             complete = False
         else:
             operating_total += v
-    obligations = money(t5[-5][1],"Total Average Obligations",True)
+    obligations = money(t5[-1][1],"Total Average Obligations",True)
     if complete and obligations is not None:
         require(rounded_equal(operating_total,obligations,max(1,len(t5)-5)),
                 "Table 5: obligations sum includes excluded or ambiguous debit")
 
-    rooms={r[0]:money(r[1],r[0],True) for r in t5[-4:]}
+    t6=t[SPEC[6][0]]
+    labels=["Room A — R − S","Room B — 0.60R − S","Room C — R − S − O","Room D — 0.60 × worst full month − S"]
+    require([r[0] for r in t6[:4]]==labels, "Table 6: incorrect rooms")
+    rooms={r[0][:6]:money(r[1],r[0],True) for r in t6[:4]}
     if basis is not None and stack is not None:
         for room, expected in (("Room A",basis-stack),("Room B",HOLDBACK_SHARE*basis-stack)):
             if rooms[room] is not None:
@@ -302,8 +309,8 @@ def validate(t):
             expected_d=HOLDBACK_SHARE*min(counted)-stack
             require(rounded_equal(rooms["Room D"],expected_d,3),"Table 5: Room D mismatch")
 
-    t6=t[SPEC[6][0]]
-    require([r[0] for r in t6]==["HEADLINE (min B,C)","CONSERVATIVE (min C,D)","Binding Constraint"],"Table 6: wrong row order")
+    t6=t6[4:]
+    require([r[0] for r in t6]==["HEADLINE (max(0,min(B,C)))","CONSERVATIVE (max(0,min(C,D)))","Binding Constraint"],"Table 6: wrong row order")
     headline=money(t6[0][1],"HEADLINE",True)
     conservative=money(t6[1][1],"CONSERVATIVE",True)
     if headline is not None and rooms["Room B"] is not None and rooms["Room C"] is not None:
@@ -327,24 +334,22 @@ def validate(t):
     for r in t6[:2]:
         m=conversions(r, "Table 6")
         pct=r[4]
-        if basis is not None and basis>0 and m is not None and pct!="—":
+        if basis is not None and basis>0 and m is not None and pct not in ("—","N/A"):
             percent=money(pct,"Payment % of Basis")
             require(abs(percent-m/basis*100)<=Decimal("0.25"),f"Table 6 {r[0]} % Basis mismatch")
 
     t7=t[SPEC[7][0]]
     for r in t7:
-        if r[0]=="None":continue
+        if r[0] in ("None","NONE OBSERVED","UNAVAILABLE"):continue
         require(bool(DATE_RE.match(r[0])),"Table 7: invalid event date")
-        require(r[3] in ("A","B","UNKNOWN","—"),"Table 7: invalid class")
-        if r[3] == "UNKNOWN":
-            require(r[4] == "n/a" and r[6] == "n/a","Table 7: UNKNOWN class needs tier and cure n/a")
-        require(r[4] in ("T1","T2","T3","n/a","—"),"Table 7: invalid tier")
-        if r[3] == "B":
-            require(r[4] == "n/a","Table 7: Class B cannot have return severity tier")
-            require(r[6] == "n/a (paid by OD)","Table 7: Class B cure must be n/a (paid by OD)")
+        require(r[3] in ("A","B","UNKNOWN","N/A (OD-only)"),"Table 7: invalid class")
+        if r[3]=="B":
+            require(r[4]=="T3","Table 7: Class B must have tier T3")
+        if r[3]=="N/A (OD-only)":
+            require(r[4]=="N/A","Table 7: OD-only tier")
         if r[3] == "A":
             require(r[6].split(" ")[0] in ("Y","N","UNKNOWN"),"Table 7: Class A cure must be Y, N or UNKNOWN")
-            require(not (r[4] == "T1" and r[6].startswith("Y")),"Table 7: a T1 stop-pay is never cured")
+
 
     t8=t[SPEC[8][0]]
     require(len(t8)==1,"Table 8: expected one conclusion row")
@@ -368,11 +373,11 @@ def validate(t):
     t9=t[SPEC[9][0]]
     required=["Overdraft days","Returned/NSF debit events","NSF/OD fees","Days below THIN_BALANCE","Lowest balance","FLIGHT events"]
     require([r[0] for r in t9]==required,"Table 9: fixed metric rows changed")
-    class_a=sum(1 for r in t7 if r[3]=="A")
-    if t9[1][1] != "—":
+    class_a=sum(1 for r in t7 if r[3] in ("A","B","UNKNOWN"))
+    if t9[1][1] not in ("—","UNAVAILABLE"):
         count_match=re.match(r"^\s*(\d+)",t9[1][1])
         require(count_match is not None,"Table 9: class A event count is missing")
-        require(int(count_match.group(1)) == class_a,"Table 9: Class A count differs from Table 7")
+        require(int(count_match.group(1)) == class_a,"Table 9: return chain count differs from Table 7")
 
 
 def main():

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:uw:judgments:1",
   "title": "LLM judgments (engine input)",
-  "description": "The only thing the LLM produces. Use as the structured-output schema for the call made with prompts/judge.md. engine/uw.py re-checks everything here and also verifies evidence quotes against source text.",
+  "description": "Answers to the engine's questions, from the LLM call made with prompts/judge.md or from an underwriter in the review queue. answered_by, reviewer_reason and prior_model record provenance only; the engine does not read them. engine/uw.py re-checks everything else here and verifies evidence quotes against source text.",
   "type": "object",
   "additionalProperties": false,
   "required": ["ledger_sha256", "answers"],
@@ -23,7 +23,10 @@
           "terminated": {"$ref": "#/$defs/evidence"},
           "terms": {"$ref": "#/$defs/terms"},
           "text": {"type": "string", "maxLength": 400, "description": "core_operation: at most 240 characters. character: at most 400."},
-          "reason": {"type": "string", "maxLength": 300}
+          "reason": {"type": "string", "maxLength": 300},
+          "answered_by": {"enum": ["model", "reviewer"]},
+          "reviewer_reason": {"type": "string", "maxLength": 300, "description": "The underwriter's own words for a review-queue answer."},
+          "prior_model": {"type": "object", "description": "The model answer a reviewer replaced, without question_id."}
         }
       }
     }

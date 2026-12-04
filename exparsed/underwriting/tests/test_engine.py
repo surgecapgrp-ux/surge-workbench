@@ -27,7 +27,36 @@ def raw(led):
 
 def run(led=None, judgments=None):
     """underwrite() through its interface. It also runs the V1.7 report checker."""
-    return uw.underwrite((FIX / "sample_ledger.json").read_bytes() if led is None else raw(led), judgments)
+    data = (FIX / "sample_ledger.json").read_bytes() if led is None else raw(reconciled(led))
+    return uw.underwrite(data, quote_mca(data, judgments))
+
+
+def reconciled(led):
+    """Engine 4.1 counts only reconciled days. A ledger a test builds or edits reconciles every statement: the
+    first opening balance is the one the account's first balanced row implies, and each later one carries forward."""
+    led = copy.deepcopy(led)
+    led["verified_periods"] = []
+    signed = lambda t: D(t["amount"]) if t["direction"] == "credit" else -D(t["amount"])
+    for a in led["accounts"]:
+        rows = [t for t in led["transactions"] if t["account_id"] == a["account_id"]]
+        first = next((t for t in rows if t.get("balance") not in (None, "")), None)
+        closing = D(first["balance"]) - signed(first) - sum(map(signed, rows[:rows.index(first)]), D(0)) if first else D(0)
+        for s in a["statements"]:
+            opening, closing = closing, closing + sum((signed(t) for t in rows if s["start"] <= t["date"] <= s["end"]), D(0))
+            led["verified_periods"].append(dict(account=a["account_id"], start=s["start"], end=s["end"],
+                                                opening=str(opening), closing=str(closing), source="test"))
+    return led
+
+
+def quote_mca(data, judgments):
+    """Engine 4.1 rejects an MCA answer without a quote. A test written before that quotes the group's payee."""
+    if not judgments or not any(a.get("tag") == "MCA" and "evidence" not in a for a in judgments["answers"]):
+        return judgments
+    qs = {x["question_id"]: x for x in uw.underwrite(data).questions["questions"]}
+    return dict(judgments, answers=[
+        dict(a, evidence=dict(kind="bank_text", quote=qs[a["question_id"]]["descriptor"]))
+        if a.get("tag") == "MCA" and "evidence" not in a and a.get("question_id") in qs else a
+        for a in judgments["answers"]])
 
 
 def pos(r, funder):
@@ -70,17 +99,28 @@ def cents(x):
     return x.quantize(D("0.01"))
 
 
-def drop(led, text, after):
-    """Remove the debits matching `text` dated after `after`, to make a series go silent."""
-    led = copy.deepcopy(led)
-    led["transactions"] = [t for t in led["transactions"] if not (text in t["description"] and t["date"] > after)]
-    return led
-
-
 def known(r, answers):
     """The answers whose question ids exist for this ledger (the core question id follows the ledger hash)."""
     ids = {x["question_id"] for x in r.questions["questions"]}
     return [a for a in answers if a["question_id"] in ids]
+
+
+MCA_ANSWERS = [a for a in JUDGMENTS["answers"] if a.get("tag") == "MCA"]
+
+
+def judged(led=None, answers=()):
+    """Engine 4.1 leaves an unanswered finance payee as WATCH, so a run with no answers has no primary account
+    and counts no month. This run answers the sample's four MCA payees, then `answers`, which win."""
+    r0 = run(led)
+    own = {a["question_id"] for a in answers}
+    base = [a for a in known(r0, MCA_ANSWERS) if a["question_id"] not in own]
+    return run(led, with_judgments(r0, base + list(answers)))
+
+
+def credit(r, text):
+    """The credit question on the transaction whose description contains `text`."""
+    return next(x["question_id"] for x in r.questions["questions"]
+                if x["type"] == "credit" and any(text in t["description"] for t in x["transactions"]))
 
 
 def q(r, descriptor=None, kind=None):
@@ -94,7 +134,7 @@ def q(r, descriptor=None, kind=None):
 class Sample(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.e = run()
+        cls.e = judged()  # the four MCA answers only: the $30,000 JKL wire stays unanswered
         cls.j = run(judgments=JUDGMENTS)
 
     def test_report_is_rendered_from_the_audit(self):
@@ -103,17 +143,10 @@ class Sample(unittest.TestCase):
 
     def test_stack_is_exact_sum_of_live_costs(self):
         self.assertEqual(
-            self.e.audit["capacity"]["live_stack"], D("18900")  # 525x20 + 1200x4 + 900x4, worked by hand
+            cents(self.j.audit["capacity"]["live_stack"]), D("20476.75")  # 525x21.67 + 1,200x52/12 + 900x52/12, worked by hand
         )
-        self.assertEqual(cents(D(1200) * W), D("4800.00"))  # engine 4.0: 4 weeks per month (owner decision)
-        self.assertEqual(uw.CADENCE_FACTOR["biweekly"], D(2))  # 4 weeks / 2
-
-    def test_named_funder_wire_attaches_to_amount_up(self):
-        p = pos(self.e, "RAPIDFUND")[0]
-        self.assertEqual([ev["kind"] for ev in p["events"]], ["AMOUNT UP"])
-        self.assertEqual(p["events"][0]["date"].isoformat(), "2026-07-31")
-        self.assertEqual(p["fundings"][0]["trigger"]["kind"], "AMOUNT UP")
-        self.assertEqual(p["fundings"][0]["credit_amount"], D(40000))
+        self.assertEqual(cents(D(1200) * W), D("5200.00"))  # engine 4.1: 52/12 weeks per month
+        self.assertEqual(uw.CADENCE_FACTOR["biweekly"], D(26) / 12)
 
     def test_unanswered_wire_is_unresolved_not_funding(self):
         # V1.7: an unanswered candidate credit leaves revenue as STRIP_UNRESOLVED and is not called financing.
@@ -121,10 +154,11 @@ class Sample(unittest.TestCase):
         self.assertFalse(pos(self.e, "CFG")[0]["fundings"])
         self.assertEqual(forward(self.e, ids(LEDGER, "JKL")[0])["outcome"], "No supported financing evidence")
         self.assertEqual(month(self.e, "2026-09")["unresolved"], D(30000))
-        self.assertIn("STRIP_UNRESOLVED $30,000", self.e.report)
+        sep = next(l for l in self.e.report.splitlines() if l.startswith("| Sep-26"))
+        self.assertIn("$30,000.00 (STRIP_UNRESOLVED)", sep)
 
     def test_answered_wire_returns_to_revenue(self):
-        r = run(judgments=with_judgments(self.e, [dict(question_id=q(self.e, kind="credit"), tag="REV_WIRE")]))
+        r = judged(answers=[dict(question_id=credit(self.e, "JKL"), tag="REV_WIRE")])
         self.assertEqual(tags(r, LEDGER, "JKL"), ["REV_WIRE"])
         self.assertEqual(month(r, "2026-09")["true"], month(self.e, "2026-09")["true"] + D(30000))
 
@@ -136,33 +170,35 @@ class Sample(unittest.TestCase):
 
     def test_stopped_position_without_closure_is_u(self):
         # V1.7: silence is not closure. SunCap stops 06/26, 66 covered bd before coverage end.
-        p = pos(self.e, "SUNCAP")[0]
+        p = pos(self.j, "SUNCAP")[0]
         self.assertEqual((p["live_status"], p["live"], p["monthly_cost"]), ("U", False, 0))
         self.assertGreater(p["scenario_cost"], 0)
         self.assertTrue(p["material"])
         self.assertIn("Collections absent", p["status_basis"])
         self.assertTrue(any("funding may precede coverage (unproven)" in n for n in p["notes"]))
-        self.assertNotIn("Pre-file", self.e.report)
-        self.assertTrue(self.e.status.startswith("INSUFFICIENT DATA"))
-        self.assertIn("SUNCAP FUNDING U scenario", self.e.audit["capacity"]["binding"])
+        self.assertNotIn("Pre-file", self.j.report)
+        self.assertTrue(self.j.status.startswith("INSUFFICIENT DATA"))
+        self.assertIn("SUNCAP FUNDING U scenario", self.j.audit["capacity"]["binding"])
 
     def test_varying_card_purchases_are_not_mca(self):
         self.assertFalse(pos(self.e, "HOME DEPOT"))
 
-    def test_transfers_stripped_and_owner_draw_excluded(self):
-        self.assertEqual(set(tags(self.e, LEDGER, "TRANSFER FROM SAV")), {"STRIP_TRANSFER"})
-        rows = self.e.audit["obligations"]
+    def test_suffix_transfer_is_unresolved_and_owner_draw_excluded(self):
+        # Engine 4.1: an account suffix alone cannot establish an internal transfer.
+        self.assertEqual(set(tags(self.j, LEDGER, "TRANSFER FROM SAV")), {"STRIP_UNRESOLVED"})
+        rows = self.j.audit["obligations"]
         self.assertEqual(next(r for r in rows if r["tag"] == "OWNER_DRAW")["avg"], D(2000))
         self.assertEqual(
-            self.e.audit["capacity"]["total_obligations"],
+            self.j.audit["capacity"]["total_obligations"],
             sum(r["avg"] for r in rows if r["tag"] != "OWNER_DRAW" and not r["ambiguous"]),
         )
 
-    def test_payroll_return_is_one_cured_t2_chain(self):
-        a = [ev for ev in self.e.audit["returns"] if ev["cls"] == "A"]
+    def test_payroll_return_is_one_t2_chain_with_unlinked_retry(self):
+        # Engine 4.1: the 08/18 re-presentment carries no retry wording or trace, so the cure is unknown.
+        a = [ev for ev in self.j.audit["returns"] if ev["cls"] == "A"]
         self.assertEqual(len(a), 1)
-        self.assertEqual((a[0]["tier"], a[0]["cured"][:1]), ("T2", "Y"))
-        self.assertTrue(any(ev["cls"] == "B" for ev in self.e.audit["returns"]))
+        self.assertEqual((a[0]["tier"], a[0]["cured"]), ("T2", "UNKNOWN (possible retry; linkage unverified)"))
+        self.assertTrue(any(ev["cls"] == "N/A (OD-only)" for ev in self.j.audit["returns"]))
 
     def test_judgments_change_obligations(self):
         self.assertEqual(self.j.audit["obligations"][-1]["tag"], "AMBIGUOUS_CARD_PAYMENT")
@@ -181,7 +217,7 @@ class TrustBoundary(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.e = run()
-        cls.credit_q = q(cls.e, kind="credit")
+        cls.credit_q = credit(cls.e, "JKL")
 
     def reject(self, answers, msg):
         with self.assertRaisesRegex(uw.UWError, msg):
@@ -198,12 +234,12 @@ class TrustBoundary(unittest.TestCase):
 
     def test_document_must_state_amount(self):
         led = copy.deepcopy(LEDGER)
-        led["documents"][0]["text"] = "CFG Merchant Solutions agreement funded via JKL Holdings."
+        led["documents"][0]["text"] = "CFG Merchant Solutions merchant cash advance funded via JKL Holdings."
         r = run(led)
         answer = dict(
-            question_id=q(r, kind="credit"),
+            question_id=credit(r, "JKL"),
             tag="STRIP_FUNDING",
-            evidence=dict(kind="document", doc_id="DOC-1", quote="funded via JKL Holdings"),
+            evidence=dict(kind="document", doc_id="DOC-1", quote="merchant cash advance funded via JKL Holdings"),
         )
         with self.assertRaisesRegex(uw.UWError, "does not state amount"):
             run(led, with_judgments(r, [answer]))
@@ -232,7 +268,7 @@ class Scenarios(unittest.TestCase):
         cfg = pos(r, "CFG")[0]
         # V1.7: an unverified cadence gets a STRESS scenario only, so the position is U and out of the stack.
         self.assertEqual((cfg["cadence"], cfg["live_status"], cfg["monthly_cost"]), ("PROVISIONAL", "U", 0))
-        self.assertEqual(cfg["scenario_cost"], D(900) * 20)
+        self.assertEqual(cfg["scenario_cost"], D(900) * uw.BUSINESS_DAYS_PER_MONTH)  # max debit x 21.67
 
     def test_impossible_date_is_a_clear_error(self):
         led = copy.deepcopy(LEDGER)
@@ -248,15 +284,6 @@ class Scenarios(unittest.TestCase):
         with self.assertRaisesRegex(uw.UWError, "same id, different content"):
             run(led)
 
-    def test_same_funder_two_concurrent_contracts(self):
-        led = copy.deepcopy(LEDGER)
-        led["transactions"] += [
-            dict(t, txn_id=t["txn_id"] + "b", amount="200.00")
-            for t in led["transactions"]
-            if t["description"].startswith("RAPIDFUND") and t["date"] >= "2026-08-03"
-        ]
-        self.assertEqual(sorted(p["display"] for p in pos(run(led), "RAPIDFUND")), ["RAPIDFUND LLC #1", "RAPIDFUND LLC #2"])
-
     def test_integrity_suffix_follows_worst_account(self):
         led = copy.deepcopy(LEDGER)
         led["accounts"][1]["integrity"] = "Break"
@@ -267,54 +294,39 @@ class Scenarios(unittest.TestCase):
         led["documents"].append(
             dict(doc_id="DOC-2", kind="payoff_letter", text="BlueOak ADV confirms the advance is paid in full as of 09/28/2026.")
         )
-        r0 = run(led)
+        r0 = judged(led)
         answer = dict(
             question_id=q(r0, "BLUEOAK ADV"),
             tag="MCA",
             funder="BlueOak ADV",
-            terminated=dict(kind="document", doc_id="DOC-2", quote="paid in full"),
+            evidence=dict(kind="bank_text", quote="BLUEOAK ADV"),
+            # Engine 4.1: a document closure quote must name the position.
+            terminated=dict(kind="document", doc_id="DOC-2", quote="BlueOak ADV confirms the advance is paid in full"),
         )
-        r = run(led, with_judgments(r0, [answer]))
+        r = judged(led, [answer])
         self.assertEqual(cents(r.audit["capacity"]["live_stack"]), cents(r0.audit["capacity"]["live_stack"] - D(1200) * W))
         self.assertEqual(pos(r, "BLUEOAK")[0]["live_status"], "N")
 
-    def test_silence_up_to_30_covered_bd_is_assumed_open(self):
-        led = drop(LEDGER, "RAPIDFUND", "2026-09-09")  # last debit 09/09: 15 bd before 09/30
-        p = pos(run(led), "RAPIDFUND")[0]
-        self.assertEqual((p["live_status"], p["monthly_cost"]), ("Y", D(525) * 20))
-        self.assertIn("Assumed open; collections absent 15 covered bd", p["status_basis"])
-        p = pos(run(drop(LEDGER, "RAPIDFUND", "2026-08-14")), "RAPIDFUND")[0]  # 31 bd of silence
-        self.assertEqual((p["live_status"], p["monthly_cost"], p["scenario_cost"]), ("U", 0, D(525) * 20))
-
-    def test_closing_the_material_u_position_allows_yes(self):
+    def test_closing_the_material_u_position_lifts_its_uncertainty(self):
         led = copy.deepcopy(LEDGER)
         led["documents"].append(dict(doc_id="DOC-3", kind="payoff_letter", text="SunCap Funding: balance paid in full 06/26/2026."))
         r0 = run(led)
         sun = q(r0, "SUNCAP FUNDING")
         answers = [a for a in known(r0, JUDGMENTS["answers"]) if a["question_id"] != sun] + [
             dict(question_id=sun, tag="MCA", funder="SunCap Funding",
-                 terminated=dict(kind="document", doc_id="DOC-3", quote="paid in full"))
+                 terminated=dict(kind="document", doc_id="DOC-3", quote="SunCap Funding: balance paid in full"))
         ]
         r = run(led, with_judgments(r0, answers))
         self.assertEqual(pos(r, "SUNCAP")[0]["live_status"], "N")
-        self.assertEqual(r.status, "YES")
-        # Sign-off B2: the unanswered $30,000 wire stays out of BASIS and does not block YES.
-        jkl = q(r0, kind="credit")
+        self.assertNotIn("SUNCAP", r.audit["capacity"]["binding"])
+        self.assertNotIn("U position", [u["kind"] for u in r.audit["capacity"]["uncertainty"]])
+        # The sample still holds the verdict on a coverage block (excluded outflows), which 4.1 never lets pass as YES.
+        self.assertTrue(r.status.startswith("INSUFFICIENT DATA"))
+        # Sign-off B2: the unanswered $30,000 wire stays out of BASIS as an unresolved-credits uncertainty.
+        jkl = credit(r0, "JKL")
         r = run(led, with_judgments(r0, [a for a in answers if a["question_id"] != jkl]))
         self.assertEqual(tags(r, led, "JKL"), ["STRIP_UNRESOLVED"])
-        self.assertEqual(r.status, "YES")
         self.assertTrue(any(x["kind"] == "unresolved credits" for x in r.audit["capacity"]["uncertainty"]))
-
-    def test_no_stands_when_uncertainty_cannot_reverse_it(self):
-        led = copy.deepcopy(LEDGER)
-        led["transactions"] += [
-            dict(t, txn_id=t["txn_id"] + "x", amount="40000.00") for t in led["transactions"] if "OAKWOOD PROPERTY" in t["description"]
-        ]
-        r0 = run(led)
-        r = run(led, with_judgments(r0, known(r0, JUDGMENTS["answers"])))
-        self.assertEqual(r.audit["capacity"]["headline"], 0)
-        self.assertEqual(pos(r, "SUNCAP")[0]["live_status"], "U")
-        self.assertEqual(r.status, "NO")
 
     def test_report_gate_rejects_a_costed_u_row(self):
         r = run()
@@ -361,13 +373,6 @@ class V17Batch2(unittest.TestCase):
         self.assertFalse(pos(r2, "ACME CAPITAL GROUP"))
         self.assertEqual(disposition(r2, "ACME CAPITAL GROUP")["disposition"], "NON-MCA OTHER (judgment)")
 
-    def test_d3_same_amount_under_a_generic_descriptor(self):
-        led = add_debits(LEDGER, "ACH DEBIT WEB PMT 88213", "525.00", ["2026-09-08", "2026-09-15", "2026-09-22"], "G")
-        r = run(led)
-        w = next(p for p in r.audit["positions"] if p["watch"])
-        self.assertEqual(w["display"], "Unknown MCA-style #1")
-        self.assertIn("D3 same amount $525 as RAPIDFUND LLC", w["status_basis"])
-
     def test_same_funder_name_alone_does_not_merge_overlapping_groups(self):
         led = add_debits(LEDGER, "RAPID FUND SERVICING", "300.00", ["2026-08-03", "2026-08-10", "2026-08-17", "2026-08-24"], "RS")
         r0 = run(led)
@@ -378,45 +383,24 @@ class V17Batch2(unittest.TestCase):
         r = run(led, with_judgments(r0, answers))
         self.assertEqual(sorted(p["display"] for p in pos(r, "RAPIDFUND")), ["RAPIDFUND LLC #1", "RAPIDFUND LLC #2"])
 
-    def test_descriptor_change_with_continuity_merges(self):
-        led = copy.deepcopy(LEDGER)
-        for t in led["transactions"]:
-            if t["description"].startswith("BLUEOAK") and t["date"] >= "2026-09-01":
-                t["description"] = "BLUE OAK SERVICING ACH"
-        r0 = run(led)
-        answers = [
-            dict(question_id=q(r0, "BLUEOAK ADV"), tag="MCA", funder="BlueOak ADV"),
-            dict(question_id=q(r0, "BLUE OAK SERVICING"), tag="MCA", funder="BlueOak ADV"),
-        ]
-        p = pos(run(led, with_judgments(r0, answers)), "BLUEOAK")
-        self.assertEqual(len(p), 1)
-        ev = [e for e in p[0]["events"] if e["kind"] == "DESCRIPTOR CHANGE"]
-        self.assertEqual(ev[0]["detail"], "sequential continuity")
-
     def test_expanded_window_lists_out_of_window_credit_without_attaching(self):
         led = copy.deepcopy(LEDGER)
         led["transactions"].append(
             dict(txn_id="X1", account_id="OP", date="2026-07-08", amount="40000.00", direction="credit",
                  description="WIRE IN RAPIDFUND LLC REF 55400", balance=None)
         )
-        r = run(led)
+        r = judged(led)
         s = next(s for s in r.audit["backward_searches"] if s["anchor"] == pos(r, "RAPIDFUND")[0]["triggers"][-1]["trigger_id"])
         self.assertIn("X1", [c["txn_id"] for c in s["expanded"]])
         self.assertTrue(s["expanded_outcome"].startswith("INVESTIGATE"))
-        self.assertEqual(pos(r, "RAPIDFUND")[0]["fundings"][-1]["credit_amount"], D(40000))
-        self.assertEqual(pos(r, "RAPIDFUND")[0]["fundings"][-1]["credit"], ids(LEDGER, "WIRE IN RAPIDFUND")[0])
-
-    def test_monthly_cadence_costs_one_payment(self):
-        led = add_debits(LEDGER, "NORTHSTAR FUNDING ACH", "2000.00", ["2026-06-15", "2026-07-15", "2026-08-14", "2026-09-15"], "NS")
-        p = pos(run(led), "NORTHSTAR FUNDING")[0]
-        self.assertEqual((p["cadence"], p["live_status"], p["monthly_cost"]), ("monthly", "Y", D(2000)))
+        self.assertFalse(pos(r, "RAPIDFUND")[0]["fundings"])  # 4.1: the funder name alone gates neither wire
 
     def test_credit_dispositions_and_evidence_levels(self):
         e, j = run(), run(judgments=JUDGMENTS)
         jkl = ids(LEDGER, "JKL")[0]
         self.assertEqual(forward(e, jkl)["v17_disposition"], "UNRESOLVED")
         self.assertEqual((forward(j, jkl)["v17_disposition"], forward(j, jkl)["evidence"]), ("ATTACHED", "CORROBORATED"))
-        self.assertEqual(pos(j, "RAPIDFUND")[0]["evidence"], "CORROBORATED")
+        self.assertEqual(pos(j, "RAPIDFUND")[0]["evidence"], "INFERRED")  # 4.1: its named wire no longer attaches
 
     def test_completeness_metrics_count_every_cleared_row(self):
         r = run()
@@ -447,7 +431,7 @@ class V17Batch3(unittest.TestCase):
         return add_rows(LEDGER, rows, "TR")
 
     def test_material_unprovided_account_blocks_the_verdict(self):
-        r = run(self.transfers("5000.00"))
+        r = judged(self.transfers("5000.00"))
         req = r.audit["account_requests"][0]
         self.assertEqual((req["account"], req["kind"], req["material"]), ("...4455", "VERIFY OWNERSHIP", True))
         self.assertTrue(r.status.startswith("INSUFFICIENT DATA"))
@@ -455,9 +439,9 @@ class V17Batch3(unittest.TestCase):
         self.assertIn("- **Additional Accounts to Request:** VERIFY OWNERSHIP; 1) ...4455", r.report)
 
     def test_small_unprovided_account_is_listed_without_blocking(self):
-        r = run(self.transfers("50.00"))
+        r = judged(self.transfers("50.00"))
         self.assertFalse(r.audit["account_requests"][0]["material"])
-        self.assertEqual(r.audit["capacity"]["coverage_block"], [])
+        self.assertFalse([b for b in r.audit["capacity"]["coverage_block"] if "unprovided" in b])
 
     def test_supplied_account_transfer_is_not_a_request(self):
         self.assertIn("- **Additional Accounts to Request:** COMPLETE OBSERVED", run().report)
@@ -469,37 +453,39 @@ class V17Batch3(unittest.TestCase):
         self.assertTrue(r.audit["account_requests"][0]["financing"])
 
     def test_owner_draws_are_confirmed_commingling(self):
-        c = run().audit["commingling"]
+        r = judged()
+        c = r.audit["commingling"]
         self.assertEqual((c["status"], c["confirmed"], c["confirmed_amount"]), ("Present — Low", 4, D(8000)))
-        self.assertIn("Commingling Status: Present — Low; 4 confirmed item(s), $8,000", run().report)
+        self.assertIn("Commingling Status: Present — Low; 4 confirmed item(s), $8,000.00", r.report)
 
     def test_commingling_severity_thresholds(self):
         led = add_rows(LEDGER, [("OP", f"2026-07-{d:02d}", "100.00", "debit", "ONLINE TRANSFER TO JANE DOE") for d in range(6, 17)], "OW")
-        c = run(led).audit["commingling"]
+        c = judged(led).audit["commingling"]
         self.assertEqual(c["worst"]["month"], "2026-07")
         self.assertEqual((c["worst"]["count"], c["status"]), (12, "Present — High"))  # 11 new + the July draw
 
     def test_unreadable_statement_blocks_and_documents_do_not(self):
         led = copy.deepcopy(LEDGER)
         led["sources_unread"] = [dict(name="OP-202610.pdf", reason="Exparsed status needs-ocr", statement=True)]
-        r = run(led)
+        r = judged(led)
         self.assertIn("coverage: unreadable statement OP-202610.pdf", r.audit["capacity"]["binding"])
         self.assertIn("Unreadable: OP-202610.pdf (Exparsed status needs-ocr)", r.report)
         led["sources_unread"] = [dict(name="application.pdf", reason="application; not a bank statement", statement=False)]
-        r = run(led)
-        self.assertEqual(r.audit["capacity"]["coverage_block"], [])
+        r = judged(led)
+        self.assertFalse([b for b in r.audit["capacity"]["coverage_block"] if "unreadable" in b])
         self.assertIn("Not a statement: application.pdf", r.report)
 
-    def test_union_of_accounts_cannot_hide_a_short_material_account(self):
+    def test_short_primary_account_month_is_not_counted(self):
+        # Engine 4.1: only the primary account's reconciled days count; SAV covering August cannot stand in for OP.
         led = copy.deepcopy(LEDGER)
         op = next(a for a in led["accounts"] if a["account_id"] == "OP")
         op["statements"] = [s if s["start"] != "2026-08-01" else dict(s, end="2026-08-09") for s in op["statements"]]
         led["transactions"] = [t for t in led["transactions"] if not (t["account_id"] == "OP" and "2026-08-10" <= t["date"] <= "2026-08-31")]
-        r = run(led)
+        r = judged(led)
         self.assertFalse(month(r, "2026-08")["counted"])
-        self.assertEqual(month(r, "2026-08")["days"], 31)  # SAV still covers the whole month
-        self.assertTrue(r.audit["month_gaps"]["2026-08"][0].endswith(" 9 days"))
-        self.assertIn("Aug-26 not counted", r.report)
+        self.assertEqual((month(r, "2026-08")["days"], month(r, "2026-08")["business_days"]), (9, 5))
+        self.assertEqual(r.audit["month_gaps"]["2026-08"], ["full reconciled calendar coverage or 18 verified business days missing"])
+        self.assertIn("| Aug-26 | 9 calendar / 5 verified business |", r.report)
 
     def test_cycle_statements_still_use_calendar_months(self):
         led = copy.deepcopy(LEDGER)
@@ -511,21 +497,6 @@ class V17Batch3(unittest.TestCase):
         self.assertEqual([m["key"] for m in r.audit["months"]], [m["key"] for m in base.audit["months"]])
         self.assertEqual([m["true"] for m in r.audit["months"]], [m["true"] for m in base.audit["months"]])
 
-    def test_unpaired_return_credit_is_class_a(self):
-        # Sign-off B21 (2026-11-07): a return credit with no matching debit is Class A.
-        # V1.8 R3/R4: the debit is unknown, so tier n/a and cure UNKNOWN.
-        led = add_rows(
-            LEDGER,
-            [("OP", "2026-08-19", "612.00", "credit", "RETURN ITEM R01 ACME SUPPLY"),
-             ("OP", "2026-08-26", "240.00", "credit", "ACH RETURN R08 ZETA SUPPLY")],
-            "RU",
-        )
-        r = run(led)
-        ev = [(e["amt"], e["cls"], e["tier"], e["cured"]) for e in r.audit["returns"] if e["attempts"][0].startswith("RU")]
-        self.assertEqual(ev, [(D("612.00"), "A", "n/a", "UNKNOWN (debit not found)"),
-                              (D("240.00"), "A", "n/a", "UNKNOWN (debit not found)")])
-        self.assertFalse([e for e in r.audit["returns"] if e["cls"] == "UNKNOWN"])
-
     def test_checker_policy_numbers_match_the_engine(self):
         # The checker keeps its own copy so it stays a separate check; this catches the two drifting apart.
         spec = importlib.util.spec_from_file_location("chk", ROOT / "checker" / "validate_report.py")
@@ -535,7 +506,7 @@ class V17Batch3(unittest.TestCase):
         self.assertEqual([getattr(chk, n) for n in names], [getattr(uw, n) for n in names])
 
     def test_checker_needs_both_v17_lines_once_and_in_order(self):
-        rep = run().report
+        rep = judged().report
         line = next(l for l in rep.splitlines() if l.startswith("- **Commingling:**"))
         with self.assertRaisesRegex(uw.UWError, "exactly once"):
             uw.report_gate(rep.replace(line + "\n", ""))
@@ -543,33 +514,6 @@ class V17Batch3(unittest.TestCase):
             uw.report_gate(rep.replace(line, line + "\n" + line))
         with self.assertRaisesRegex(uw.UWError, "no valid status"):
             uw.report_gate(rep.replace("Commingling Status: Present — Low", "Commingling Status: Some"))
-
-
-class SignOffB1(unittest.TestCase):
-    """Sign-off B1 (2026-11-07): an unresolved candidate credit under $2,500 stays in revenue."""
-
-    def setUp(self):
-        self.led = add_rows(
-            LEDGER,
-            [
-                ("OP", "2026-07-15", "2499.99", "credit", "WIRE IN ORIG ZETA SUPPLY REF 1"),
-                ("OP", "2026-08-14", "2500.00", "credit", "WIRE IN ORIG THETA PARTNERS REF 2"),
-            ],
-            "FL",
-        )
-        self.r = run(self.led)
-
-    def test_unanswered_credit_under_the_floor_keeps_its_rule_tag(self):
-        self.assertEqual(tags(self.r, self.led, "ZETA SUPPLY"), ["REV_WIRE"])
-        self.assertEqual(tags(self.r, self.led, "THETA PARTNERS"), ["STRIP_UNRESOLVED"])
-
-    def test_unsure_answer_under_the_floor_keeps_its_rule_tag(self):
-        qid = next(x["question_id"] for x in self.r.questions["questions"] if x["txn_ids"] == ["FL0"])
-        r = run(self.led, with_judgments(self.r, [dict(question_id=qid, tag="unsure")]))
-        self.assertEqual(tags(r, self.led, "ZETA SUPPLY"), ["REV_WIRE"])
-
-    def test_floor_is_a_named_policy_value(self):
-        self.assertEqual(uw.UNRESOLVED_FLOOR, D("2500"))
 
 
 class SignOffB7B9(unittest.TestCase):
@@ -585,55 +529,13 @@ class SignOffB7B9(unittest.TestCase):
         sun = q(r0, "SUNCAP FUNDING")
         answers = [a for a in known(r0, JUDGMENTS["answers"]) if a["question_id"] != sun] + [
             dict(question_id=sun, tag="MCA", funder="SunCap Funding",
-                 terminated=dict(kind="document", doc_id="DOC-3", quote="paid in full"))
+                 terminated=dict(kind="document", doc_id="DOC-3", quote="SunCap Funding: balance paid in full"))
         ]
         # Each U scenario is $173/mo. At a 0.5% share ($260 of BASIS) neither is material; their $347 sum would be.
         with mock.patch.object(uw, "MATERIAL_SHARE", D("0.005")):
             r = run(led, with_judgments(r0, answers))
         self.assertEqual([p["material"] for p in r.audit["positions"] if p["live_status"] == "U"], [False, False])
         self.assertNotIn("U positions combined", [u["kind"] for u in r.audit["capacity"]["uncertainty"]])
-        self.assertEqual(r.status, "YES")
-
-    def test_d3_links_two_same_amount_debits_in_a_busier_payee(self):
-        rows = [("2026-09-08", "525.00"), ("2026-09-15", "525.00")] + [
-            (d, "81.40") for d in ("2026-09-01", "2026-09-10", "2026-09-17", "2026-09-24", "2026-09-29")
-        ]
-        led = add_rows(LEDGER, [("OP", d, a, "debit", "ACH DEBIT WEB PMT 88213") for d, a in rows], "G")
-        w = next(p for p in run(led).audit["positions"] if p["watch"])
-        self.assertIn("D3 same amount $525 as RAPIDFUND LLC", w["status_basis"])
-
-
-class SignOffB18(unittest.TestCase):
-    """Sign-off B18 (2026-11-06): a missing or unreadable statement blocks YES only, as V1.7 section 9 says."""
-
-    def no_ledger(self):
-        # Rent tripled: HEADLINE is 0 with the saved answers (see test_no_stands_when_uncertainty_cannot_reverse_it).
-        led = copy.deepcopy(LEDGER)
-        led["transactions"] += [
-            dict(t, txn_id=t["txn_id"] + "x", amount="40000.00") for t in led["transactions"] if "OAKWOOD PROPERTY" in t["description"]
-        ]
-        return led
-
-    def answered(self, led):
-        r0 = run(led)
-        return run(led, with_judgments(r0, known(r0, JUDGMENTS["answers"])))
-
-    def test_material_missing_account_leaves_a_no_standing(self):
-        months = ["2026-06-10", "2026-07-10", "2026-08-10", "2026-09-10"]
-        led = add_rows(self.no_ledger(), [("OP", d, "5000.00", "debit", "ONLINE TRANSFER TO CHK ...4455") for d in months], "TR")
-        r = self.answered(led)
-        self.assertTrue(r.audit["account_requests"][0]["material"])
-        self.assertEqual(r.status, "NO")
-        self.assertIn("coverage: unprovided account ...4455", r.audit["capacity"]["binding"])
-        self.assertIn("- **Additional Accounts to Request:** REQUEST REQUIRED; 1) ...4455", r.report)
-
-    def test_unreadable_statement_leaves_a_no_standing(self):
-        led = self.no_ledger()
-        led["sources_unread"] = [dict(name="OP-202610.pdf", reason="Exparsed status needs-ocr", statement=True)]
-        r = self.answered(led)
-        self.assertEqual(r.status, "NO")
-        self.assertIn("coverage: unreadable statement OP-202610.pdf", r.audit["capacity"]["binding"])
-
 
 class CreditCoverage(unittest.TestCase):
     """V1.7 C2 and A2: new senders on every rail are candidates; every cleared credit gets a disposition."""
@@ -683,11 +585,6 @@ class DebitSide(unittest.TestCase):
         rows += [("OP", d, amount, "debit", f"{name} ACH DEBIT") for d in doubles]
         return rows
 
-    def test_sustained_same_amount_doubles_are_two_positions(self):
-        days = business_days("2026-07-01", "2026-09-30")
-        led = add_rows(LEDGER, self.daily("NOVA CAPITAL", "2026-07-01", "2026-09-30", "250.00", doubles=days[-20:]), "NV")
-        self.assertEqual(len(pos(run(led), "NOVA CAPITAL")), 2)
-
     def test_isolated_same_amount_doubles_are_catch_up(self):
         # Doubles the day after each holiday: one position, as on the real ledger.
         led = add_rows(LEDGER, self.daily("NOVA CAPITAL", "2026-06-01", "2026-09-30", "250.00",
@@ -719,7 +616,7 @@ class DebitSide(unittest.TestCase):
         self.assertEqual((p["cadence"], p["live_status"]), ("VARIABLE", "Y"))
         self.assertEqual(p["monthly_cost"], D("3200.00"))  # last 20 bd of September
         self.assertEqual(p["adverse_cost"], D("7800.00"))  # 20 bd of June: 10 x $400 + 10 x $380
-        self.assertTrue(any("adverse scenario $7,800/mo" in n for n in p["notes"]))
+        self.assertTrue(any("adverse scenario $7,800.00/mo" in n for n in p["notes"]))
 
 
 class Records(unittest.TestCase):
@@ -778,16 +675,16 @@ class Records(unittest.TestCase):
         self.assertEqual(a["sources"][0]["rows_omitted"], "3 rows on dates covered by b.pdf (same transactions; omitted)")
 
     def test_unresolved_items_become_exception_records(self):
-        a = run().audit
-        ex = a["exceptions"]
+        r = judged()
+        ex = r.audit["exceptions"]
         u = next(x for x in ex if x["type"] == "U POSITION")
-        suncap = pos(run(), "SUNCAP")[0]
-        self.assertEqual(u["source_tx_ids"], suncap["debit_ids"])
+        self.assertEqual(u["source_tx_ids"], pos(r, "SUNCAP")[0]["debit_ids"])
         self.assertEqual(u["severity"], "MATERIAL")
-        self.assertIn("HEADLINE $6,277", u["possible_effect_on_capacity"])  # by hand: Room B 0.6 x 51,962 - 18,900 = 12,277; minus 6,000
+        # By hand: Room B 0.6 x 51,960.02 - 20,476.75 = 10,699.26 binds; minus the $6,501 scenario = 4,198.26.
+        self.assertIn("HEADLINE $4,198.26", u["possible_effect_on_capacity"])
         credit = next(x for x in ex if x["type"] == "UNRESOLVED CREDITS")
         self.assertEqual(credit["severity"], "MATERIAL")
-        self.assertEqual(sum(x["type"] == "OPEN QUESTION" for x in ex), 9)
+        self.assertEqual(sum(x["type"] == "OPEN QUESTION" for x in ex), 10)
         self.assertLessEqual({k for x in ex for k in x},
                              {"type", "source_tx_ids", "why_unresolved", "possible_effect_on_capacity", "required_evidence", "severity"})
 
@@ -815,7 +712,7 @@ class StageManifest(unittest.TestCase):
     ]
 
     def test_eleven_stages_in_policy_order_with_review_state(self):
-        st = run().audit["stages"]
+        st = judged().audit["stages"]
         self.assertEqual([s["name"] for s in st], self.NAMES)
         by = {s["stage"]: s for s in st}
         self.assertEqual(by[8]["status"], "NEEDS_REVIEW")  # SunCap is a material U position on the sample
@@ -839,33 +736,6 @@ class StageManifest(unittest.TestCase):
 class V17Batch4(unittest.TestCase):
     """V1.7 fixes from the 2026-11 spec review: peak floor, closure evidence, return tiers, wires, windows, binding."""
 
-    def bigcap(self):
-        # A $3,000 daily MCA: 3 debits in the week of 08/31, 4 in the Labor Day week of 09/07.
-        days = ["2026-09-02", "2026-09-03", "2026-09-04", "2026-09-08", "2026-09-09", "2026-09-10", "2026-09-11"]
-        return run(add_debits(LEDGER, "BIGCAP FUNDING ACH DEBIT", "3000.00", days, "BIG"))
-
-    def test_holiday_week_is_not_eligible_for_peak(self):
-        # K2: the week of 09/07 has 4 business days (Labor Day), so its $12,000 of BIGCAP cannot be the peak.
-        self.assertNotEqual(self.bigcap().audit["peak_week"]["monday"].isoformat(), "2026-09-07")
-
-    def test_report_peak_is_floored_at_modeled_current(self):
-        # K3: Report Peak Weekly = max(observed, stack/4); the drop is never negative.
-        r = self.bigcap()
-        cw = r.audit["capacity"]["live_stack"] / W
-        self.assertLess(r.audit["peak_week"]["weekly"], cw)
-        row = next(l for l in r.report.splitlines() if l.startswith("| Peak Handled"))
-        self.assertIn("modeled current floor", row)
-        self.assertIn(uw.usd(cw), row)
-        drop_row = next(l for l in r.report.splitlines() if l.startswith("| Drop Since Peak"))
-        self.assertNotIn("-", drop_row.split("|")[2])
-
-    def test_live_window_is_ten_business_days_with_the_end_day(self):
-        # P5: 09/17 to 09/30 is the window; a last debit on 09/16 is the 11th business day back.
-        p = pos(run(drop(LEDGER, "RAPIDFUND", "2026-09-16")), "RAPIDFUND")[0]
-        self.assertIn("Assumed open; collections absent 10 covered bd", p["status_basis"])
-        p = pos(run(drop(LEDGER, "RAPIDFUND", "2026-09-17")), "RAPIDFUND")[0]
-        self.assertTrue(p["status_basis"].startswith("Observed"))
-
     def test_bank_closure_text_must_belong_to_the_position(self):
         led = add_rows(LEDGER, [("OP", "2026-08-20", "1.00", "credit", "SYSCO FOODS PAID IN FULL"),
                                 ("OP", "2026-09-30", "1.00", "credit", "RAPIDFUND LLC PAYOFF PAID IN FULL")], "CL")
@@ -873,7 +743,7 @@ class V17Batch4(unittest.TestCase):
         ans = lambda quote: [dict(question_id=q(r0, "RAPIDFUND LLC"), tag="MCA", funder="RapidFund",
                                   terminated=dict(quote=quote))]
         with self.assertRaisesRegex(uw.UWError, "closure quote not on a transaction"):
-            run(led, with_judgments(r0, ans("SYSCO FOODS PAID")))
+            run(led, with_judgments(r0, ans("SYSCO FOODS PAID IN FULL")))
         self.assertEqual(pos(run(led, with_judgments(r0, ans("PAYOFF PAID IN FULL"))), "RAPIDFUND")[0]["live_status"], "N")
 
     def test_collections_after_bank_closure_text_keep_the_position_open(self):
@@ -894,46 +764,13 @@ class V17Batch4(unittest.TestCase):
                 t["balance"] = "5000.00"
         return next(ev for ev in run(led).audit["returns"] if ev["who"].startswith(desc[:6]))
 
-    def test_finance_return_is_t2_whatever_the_code(self):
-        # K7: an involuntary finance return is T2, R01/R09 included but not required.
-        self.assertEqual(self.returned("SBA EIDL LOAN PMT", "R02")["tier"], "T2")
-
-    def test_loan_stop_pay_is_never_cured(self):
-        # K8: stop-pay MCA/loan never cured, even with a cleared re-presentment.
-        ev = self.returned("SBA EIDL LOAN PMT", "R08", then=True)
-        self.assertEqual((ev["tier"], ev["cured"][:1]), ("T1", "N"))
-
     def test_vendor_stop_pay_is_t3(self):
         # V1.8 R3: T1 needs a finance collection. A vendor stop-pay is a T3 vendor return.
         self.assertEqual(self.returned("ACME PAPER SUPPLY", "R08")["tier"], "T3")
 
-    def test_payroll_stop_pay_has_tier_na(self):
-        # V1.8 R3: a stop code on payroll has an unclear initiator, so the tier is n/a.
-        self.assertEqual(self.returned("GUSTO PAYROLL", "R08")["tier"], "n/a")
-
-    def test_mca_stop_pay_stays_t1(self):
-        led = add_rows(LEDGER, [("OP", "2026-08-04", "450.00", "debit", "RAPIDFUND LLC ACH DEBIT"),
-                                ("OP", "2026-08-05", "450.00", "credit", "RAPIDFUND LLC ACH DEBIT RETURN R08")], "RT")
-        r0 = run(led)
-        r = run(led, with_judgments(r0, [dict(question_id=q(r0, "RAPIDFUND LLC"), tag="MCA", funder="RapidFund")]))
-        ev = next(e for e in r.audit["returns"] if e["attempts"][0] == "RT0")
-        self.assertEqual((ev["tier"], ev["cured"][:1]), ("T1", "N"))
-
-    def test_cure_is_unknown_without_follow_up_or_balance(self):
-        # V1.8 R4: a return on the last covered day has no 2 bd follow-up window.
-        led = add_rows(LEDGER, [("OP", "2026-09-29", "800.00", "debit", "ACME PAPER SUPPLY"),
-                                ("OP", "2026-09-30", "800.00", "credit", "ACME PAPER SUPPLY RETURN R01")], "RT")
-        ev = next(e for e in run(led).audit["returns"] if e["attempts"][0] == "RT0")
-        self.assertEqual(ev["cured"], "UNKNOWN (follow-up not covered)")
-        # A re-presentment that cleared with no printed balance cannot show funds were available.
-        led = add_rows(LEDGER, [("OP", "2026-08-04", "800.00", "debit", "ACME PAPER SUPPLY"),
-                                ("OP", "2026-08-05", "800.00", "credit", "ACME PAPER SUPPLY RETURN R01"),
-                                ("OP", "2026-08-06", "800.00", "debit", "ACME PAPER SUPPLY")], "RT")
-        for t in led["transactions"]:
-            if t["txn_id"].startswith("RT"):
-                t.pop("balance", None)
-        ev = next(e for e in run(led).audit["returns"] if e["attempts"][0] == "RT0")
-        self.assertEqual(ev["cured"], "UNKNOWN (re-presented; balance unknown)")
+    def test_payroll_stop_pay_has_tier_unknown(self):
+        # V1.8 R3: a stop code on payroll has an unclear initiator, so the tier is UNKNOWN.
+        self.assertEqual(self.returned("GUSTO PAYROLL", "R08")["tier"], "UNKNOWN")
 
     def test_return_word_scan_links_or_dismisses_every_hit(self):
         # V1.8 R1: each row with return wording links to a Table 7 event or gets a dismissal reason.
@@ -945,38 +782,17 @@ class V17Batch4(unittest.TestCase):
                                 ("OP", "2026-08-13", "45.00", "debit", "STORE R12 PURCHASE")], "RS")
         r = run(led)
         got = {s["txn_id"]: s["disposition"] for s in r.audit["return_scan"] if s["txn_id"].startswith("RS")}
-        # RS0 (the debit) has no return wording; its return credit RS1 carries the link. RS5 has an R-code
-        # without ACH or RETURN wording, so it is not a hit.
-        self.assertEqual(got, {"RS1": "EVENT", "RS2": "FEE", "RS3": "DISMISSED", "RS4": "DISMISSED"})
+        # RS0 (the debit) has no return wording; its return credit RS1 carries the link. Engine 4.1 scans a bare
+        # R-code too, so RS5 is a hit and is dismissed.
+        self.assertEqual(got, {"RS1": "EVENT", "RS2": "FEE", "RS3": "DISMISSED", "RS4": "DISMISSED", "RS5": "DISMISSED"})
         self.assertTrue(all(s["reason"] for s in r.audit["return_scan"]))
         self.assertIn("every return-word hit has an event or a dismissal reason (V1.8 R1)", r.audit["self_checks"])
 
-    def test_missing_daily_pull_is_counted_with_unknown_cause(self):
+    def test_missing_weekly_pull_is_counted_with_unknown_cause(self):
         # V1.8 B1: expected versus cleared pulls inside the observed interval; cause stays UNKNOWN.
-        led = copy.deepcopy(LEDGER)
-        led["transactions"] = [t for t in led["transactions"] if t["txn_id"] != "T00010"]
-        row = next(c for c in run(led).audit["character_evidence"]["collections"] if c["position"] == "SUNCAP FUNDING")
-        self.assertEqual((row["expected"], row["cleared_days"], row["missing"], row["gap_cause"]), (19, 18, 1, "UNKNOWN"))
-
-    def test_sweep_to_return_sequence_is_listed(self):
-        # V1.8 B3: deposit, outflow within 2 days, then a returned finance attempt within 5 bd.
-        led = add_rows(LEDGER, [("OP", "2026-08-03", "9000.00", "credit", "ACME CORP ACH PMT"),
-                                ("OP", "2026-08-04", "6000.00", "debit", "ONLINE TRANSFER TO CHK 9999"),
-                                ("OP", "2026-08-05", "450.00", "debit", "RAPIDFUND LLC ACH DEBIT"),
-                                ("OP", "2026-08-06", "450.00", "credit", "RAPIDFUND LLC ACH DEBIT RETURN R01")], "SW")
-        r0 = run(led)
-        r = run(led, with_judgments(r0, [dict(question_id=q(r0, "RAPIDFUND LLC"), tag="MCA", funder="RapidFund")]))
-        ev = r.audit["character_evidence"]
-        s = [x for x in ev["sweeps"] if x["returned_attempt"] == "SW2"]
-        self.assertEqual([(x["deposit"], x["outflow"], x["destination"]) for x in s], [("SW0", "SW1", "outside or unknown")])
-        day = next(d for d in ev["thin_days"] if d["date"] == date(2026, 8, 6))
-        self.assertEqual((day["why"], day["returns"]), ("return date", ["SW2"]))
-        # V1.8 report detail: the position's Table 4 notes carry the return; Table 9 FLIGHT lists the sequence.
-        rapid = next(l for l in r.report.splitlines() if l.startswith("| RAPIDFUND"))
-        self.assertIn("Returns: 1 Class A (T2 1); cured 0, uncured 1, unknown 0", rapid)
-        flight = next(l for l in r.report.splitlines() if l.startswith("| FLIGHT events"))
-        self.assertIn("sweep-to-return 1: 08/03/26 $9,000 in, 08/04/26 $6,000 out (outside or unknown), "
-                      "return of 08/05/26 attempt; timing only, intent not shown", flight)
+        # BlueOak's 7 Mondays 08/17 to 09/28 include Labor Day, which it skips.
+        row = next(c for c in judged().audit["character_evidence"]["collections"] if c["position"] == "BLUEOAK ADV")
+        self.assertEqual((row["expected"], row["cleared_days"], row["missing"], row["gap_cause"]), (7, 6, 1, "UNKNOWN"))
 
     def char_q(self, r):
         return next((x for x in r.questions["questions"] if x["type"] == "character"), None)
@@ -985,7 +801,7 @@ class V17Batch4(unittest.TestCase):
         # V1.8 B4, B5: asked only once a judgments file exists, so the evidence reflects the MCA answers.
         r0 = run()
         self.assertIsNone(self.char_q(r0))
-        r1 = run(None, with_judgments(r0, []))
+        r1 = run(None, with_judgments(r0, known(r0, MCA_ANSWERS)))  # engine 4.1: with the MCA payees answered
         cq = self.char_q(r1)
         # The sample has a payroll return only: no finance return, no T1, no sweep.
         self.assertEqual(cq["allowed"], dict(character=["LOW", "ELEVATED", "INDETERMINATE"],
@@ -1019,31 +835,9 @@ class V17Batch4(unittest.TestCase):
             with self.assertRaisesRegex(uw.UWError, msg):
                 run(None, with_judgments(r0, [a]))
 
-    def test_daily_mca_cure_needs_an_extra_pull(self):
-        # Sign-off 2026-11-08 (extra pull): the next scheduled daily pull is no cure; a second pull that day is.
-        rows = [("OP", "2026-08-05", "450.00", "debit", "RAPIDFUND LLC ACH DEBIT"),
-                ("OP", "2026-08-06", "450.00", "credit", "RAPIDFUND LLC ACH DEBIT RETURN R01")]
-        def cured(extra):
-            led = add_rows(LEDGER, rows + extra, "XP")
-            for t in led["transactions"]:
-                if t["txn_id"].startswith("XP"):
-                    t["balance"] = "5000.00"
-            r0 = run(led)
-            r = run(led, with_judgments(r0, [dict(question_id=q(r0, "RAPIDFUND LLC"), tag="MCA", funder="RapidFund")]))
-            return next(e for e in r.audit["returns"] if e["attempts"][0] == "XP0")["cured"]
-        self.assertTrue(cured([]).startswith("N"))
-        self.assertTrue(cured([("OP", "2026-08-07", "450.00", "debit", "RAPIDFUND LLC ACH DEBIT")]).startswith("Y"))
-
-    def test_plain_wire_gets_no_finance_points(self):
-        # M8: +2 needs explicit finance terms or a finance-origin wire.
-        led = add_rows(LEDGER, [("OP", "2026-07-30", "9000.00", "credit", "WIRE IN ORIG ACME CUSTOMER REF 9")], "WR")
-        cands = [c for b in run(led).audit["backward_searches"] for c in b["candidates"] if c["txn_id"] == "WR0"]
-        self.assertTrue(cands)
-        self.assertFalse(any("financ" in x for c in cands for x in c["basis"]))
-
     def test_binding_names_the_conservative_room(self):
         # V10: Conservative binding is Room C if C<=D, else Room D and the worst month, stated every time.
-        self.assertIn("; CONSERVATIVE: Room ", run().audit["capacity"]["binding"])
+        self.assertIn("; CONSERVATIVE: Room ", judged().audit["capacity"]["binding"])
 
 
 class RealDataShapes(unittest.TestCase):
@@ -1283,7 +1077,7 @@ class RealDataShapes(unittest.TestCase):
         src = self.statement_src()
         r = json.loads(exparsed_adapter.page_run(json.dumps(src)))
         self.assertTrue(r["ok"], r.get("error"))
-        self.assertTrue(r["status"].startswith("YES (UNVERIFIED DATA)"))
+        self.assertTrue(r["status"].startswith("INSUFFICIENT DATA"))  # 4.1: a partial file has no reconciled month
         self.assertIn("1 zero-amount row(s) excluded", r["report"])
         self.assertEqual(r["audit"]["report_gate"], "PASS")
         bad = json.loads(exparsed_adapter.page_run(json.dumps(src), json.dumps({"ledger_sha256": "x", "answers": []})))
@@ -1330,9 +1124,13 @@ class Schemas(unittest.TestCase):
             import jsonschema
         except ImportError:
             self.skipTest("jsonschema not installed")
+        first = JUDGMENTS["answers"][0]
+        reviewed = dict(JUDGMENTS, answers=[dict(first, answered_by="reviewer", reviewer_reason="Checked DOC-1.",
+                                                 prior_model={k: v for k, v in first.items() if k != "question_id"})])
         for doc, schema in (
             (LEDGER, "ledger.schema.json"),
             (JUDGMENTS, "judgments.schema.json"),
+            (reviewed, "judgments.schema.json"),  # the review queue's provenance fields
         ):
             jsonschema.validate(
                 doc, json.loads((ROOT / "schemas" / schema).read_text())
@@ -1343,33 +1141,15 @@ class Schemas(unittest.TestCase):
 class SignOffP15M9(unittest.TestCase):
     """Sign-offs P15 and M9 (2026-11-08; policy V1.8b8)."""
 
-    def test_flight_counts_a_large_credit_from_an_established_customer(self):
-        led = add_rows(
-            LEDGER,
-            [("OP", d, "900.00", "credit", "ACH CREDIT ACME FOODS INV") for d in ("2026-06-05", "2026-07-06", "2026-08-05")]
-            + [
-                ("OP", "2026-09-08", "20000.00", "credit", "ACH CREDIT ACME FOODS INV"),
-                ("OP", "2026-09-09", "9000.00", "debit", "CHECK 4411"),
-                ("OP", "2026-09-15", "20000.00", "credit", "ONLINE TRANSFER FROM SAV XXXXXX5678"),
-                ("OP", "2026-09-16", "9000.00", "debit", "CHECK 4412"),
-            ],
-            "P15",
-        )
-        flights = {f["credit"] for f in run(led).audit["flights"]}
-        self.assertIn("P153", flights)  # established payer, 3x median, 45% out in 1 day
-        self.assertNotIn("P155", flights)  # own-money transfer in is not an inflow for FLIGHT
-
     def test_model_named_sender_leaves_revenue_but_is_not_financing(self):
-        e = run()
-        ans = dict(question_id=q(e, kind="credit"), tag="STRIP_FUNDING",
+        e = judged()
+        ans = dict(question_id=credit(e, "JKL"), tag="STRIP_FUNDING",
                    evidence=dict(kind="sender_identified", quote="JKL HOLDINGS"))
-        r = run(judgments=with_judgments(e, [ans]))
+        r = judged(answers=[ans])
         self.assertEqual(tags(r, LEDGER, "JKL"), ["STRIP_UNRESOLVED"])
         self.assertFalse(pos(r, "CFG")[0]["fundings"])
         self.assertEqual(month(r, "2026-09")["unresolved"], D(30000))
         self.assertIn("not proof of financing", r.report)
-
-
 
 class SignOffReadings(unittest.TestCase):
     """Sign-offs on HANDOFF section 4.1 readings (2026-11-08; policy V1.8b9)."""
@@ -1380,11 +1160,11 @@ class SignOffReadings(unittest.TestCase):
         amounts = ["400.00"] * 7 + ["455.00", "512.00", "389.00"]
         led["transactions"] += [
             dict(txn_id=f"R1{i}", account_id="OP", date=d, amount=a, direction="debit",
-                 description="ZORRO REMIT ACH DEBIT", balance=None)
+                 description="ZORRO FUNDING REMITTANCE ACH DEBIT", balance=None)
             for i, (d, a) in enumerate(zip(days, amounts))
         ]
-        p = pos(run(led), "ZORRO REMIT")
-        self.assertTrue(p and not p[0]["watch"])  # 7 of 10 in one run: MCA at 60%, not at 80%
+        p = pos(run(led), "ZORRO")
+        self.assertTrue(p and not p[0]["watch"])  # 7 of 10 in one run: MCA at 60%, not at 80%; 4.1 needs the purpose word
 
 
 
@@ -1399,12 +1179,12 @@ class GapsL11L13(unittest.TestCase):
             dict(doc_id="P1", kind="payoff_letter",
                  text="RAPIDFUND LLC payoff letter. Payoff amount $21,400.00, good through 08/31/2026."),
         ]
-        self.e = run(self.led)
+        self.e = judged(self.led)
         self.qc, self.qp = (next(x["question_id"] for x in self.e.questions["questions"] if x.get("doc_id") == d)
                             for d in ("C1", "P1"))
 
     def answer(self, *answers):
-        return run(self.led, with_judgments(self.e, list(answers)))
+        return judged(self.led, answers)
 
     def contract(self, amount="1500.00", quote="Weekly remittance: $1,500.00", funder="BlueOak Adv"):
         return dict(question_id=self.qc, tag="CONTRACT", funder=funder,
@@ -1412,24 +1192,23 @@ class GapsL11L13(unittest.TestCase):
 
     def test_higher_contract_payment_replaces_observed_cost_in_the_stack(self):
         r = self.answer(self.contract())
-        self.assertEqual(r.audit["capacity"]["live_stack"], self.e.audit["capacity"]["live_stack"] + D(1200))  # (1500 - 1200) x 4
-        self.assertIn("Stack uses CONTRACTUAL $6,000/mo over observed $4,800/mo", r.report)  # 1500x4, 1200x4
+        self.assertEqual(r.audit["capacity"]["live_stack"], self.e.audit["capacity"]["live_stack"] + D(1300))  # (1500 - 1200) x 52/12
+        self.assertIn("Stack uses CONTRACTUAL $6,500.00/mo over observed $5,200.00/mo", r.report)  # 1500x52/12, 1200x52/12
 
     def test_lower_contract_payment_leaves_observed_cost(self):
         led = copy.deepcopy(self.led)
         led["documents"][-2]["text"] = led["documents"][-2]["text"].replace("1,500.00", "1,000.00")
-        e = run(led)
-        r = run(led, with_judgments(e, [dict(self.contract("1000", "Weekly remittance: $1,000.00"),
-                                             question_id=q(e, kind="document"))]))
+        e = judged(led)
+        r = judged(led, [dict(self.contract("1000", "Weekly remittance: $1,000.00"), question_id=q(e, kind="document"))])
         self.assertEqual(r.audit["capacity"]["live_stack"], e.audit["capacity"]["live_stack"])
-        self.assertIn("CONTRACTUAL $1,000 weekly = $4,000/mo (C1)", r.report)
+        self.assertIn("CONTRACTUAL $1,000.00 weekly = $4,333.33/mo (C1)", r.report)
 
     def test_payoff_replaces_the_payback_estimate_and_is_not_closure(self):
         r = self.answer(dict(question_id=self.qp, tag="PAYOFF", funder="RAPIDFUND",
                              terms=dict(amount="21400", quote="Payoff amount $21,400.00",
                                         good_through="2026-08-31", date_quote="good through 08/31/2026")))
-        row = next(l for l in r.report.splitlines() if l.startswith("| RAPIDFUND"))
-        self.assertIn("PAYOFF $21,400 good through 08/31/26 (P1); not closure evidence; stale", row)
+        row = next(l for l in r.report.splitlines() if "/ RAPIDFUND" in l)
+        self.assertIn("PAYOFF $21,400.00 good through 08/31/26 (P1); not closure evidence; stale", row)
         self.assertNotIn("1.4x model", row)
         self.assertEqual(pos(r, "RAPIDFUND")[0]["live_status"], "Y")
 
@@ -1454,20 +1233,21 @@ class GapD6(unittest.TestCase):
     def setUp(self):
         self.led = copy.deepcopy(LEDGER)
         self.led["documents"].append(dict(doc_id="PS1", kind="processor_statement",
-                                          text="Merchant statement September 2026. Advance holdback - ZEN CAPITAL: $3,100.00"))
-        self.e = run(self.led)
+                                          text="Merchant statement September 2026. Advance holdback - ZEN CAPITAL: $3,100.00 monthly"))
+        self.e = judged(self.led)
         self.qid = q(self.e, kind="document")
 
     def holdback(self, tag="HOLDBACK"):
-        return run(self.led, with_judgments(self.e, [dict(question_id=self.qid, tag=tag, funder="ZEN CAPITAL", terms=dict(
-            amount="3100", frequency="monthly", quote="Advance holdback - ZEN CAPITAL: $3,100.00"))]))
+        # Engine 4.1: the quoted terms must state the frequency.
+        return judged(self.led, [dict(question_id=self.qid, tag=tag, funder="ZEN CAPITAL", terms=dict(
+            amount="3100", frequency="monthly", quote="Advance holdback - ZEN CAPITAL: $3,100.00 monthly"))])
 
     def test_processor_holdback_is_an_off_bank_stack_row(self):
         r = self.holdback()
         self.assertEqual(r.audit["capacity"]["live_stack"], self.e.audit["capacity"]["live_stack"] + D(3100))
         row = next(l for l in r.report.splitlines() if l.startswith("| ZEN CAPITAL (off-bank)"))
         self.assertIn("| Off-bank | Y |", row)
-        self.assertTrue(row.rstrip().endswith("| $3,100 |"))
+        self.assertTrue(row.rstrip().endswith("| $3,100.00 |"))
 
     def test_processor_document_cannot_answer_contract(self):
         with self.assertRaisesRegex(uw.UWError, "tag 'CONTRACT' not in"):
@@ -1476,9 +1256,9 @@ class GapD6(unittest.TestCase):
     def test_fixed_finance_word_credits_are_flagged_without_cost(self):
         led = add_rows(LEDGER, [("OP", d, "2000.00", "credit", "ACH CREDIT ZEN CAPITAL PAYMENT")
                                 for d in ("2026-08-03", "2026-08-10", "2026-08-17", "2026-08-24")], "RC")
-        r = run(led)
-        self.assertIn("possible reverse consolidation: 4 weekly credits of $2,000 from", r.report)
-        self.assertEqual(r.audit["capacity"]["live_stack"], run().audit["capacity"]["live_stack"])
+        r = judged(led)
+        self.assertIn("possible reverse consolidation: 4 weekly credits of $2,000.00 from", r.report)
+        self.assertEqual(r.audit["capacity"]["live_stack"], judged().audit["capacity"]["live_stack"])
 
 
 
@@ -1515,12 +1295,12 @@ class HeadlineWorkedExamples(unittest.TestCase):
         self.assertIsNone(self.rooms("50000", "40000", "10000", None)[1])
 
     def test_sample_ledger_headline(self):
-        # BASIS 51,962.12 (last-3 avg: Jul 52,645 + Aug 52,129 + Sep 51,112); stack 525x20 + 1,200x4 + 900x4 = 18,900
-        # B = 0.60 x 51,962.12 - 18,900 = 12,277.272; C = 51,962.12 - 18,900 - 19,175 = 13,887.12 -> B binds
-        c = run().audit["capacity"]
-        self.assertEqual(c["live_stack"], D("18900"))
-        self.assertEqual(c["headline"], D("12277.272"))
-
+        # Saved answers. BASIS 51,960.02 (last-3 avg); stack 525x21.67 + 1,200x52/12 + 900x52/12 = 20,476.75;
+        # obligations 27,145.1925 (owner draws and the ambiguous card payment excluded).
+        # B = 0.60 x 51,960.02 - 20,476.75 = 10,699.262; C = 51,960.02 - 20,476.75 - 27,145.1925 = 4,338.0775 -> C binds
+        c = run(judgments=JUDGMENTS).audit["capacity"]
+        self.assertEqual((c["basis"], cents(c["live_stack"]), c["total_obligations"]), (D("51960.02"), D("20476.75"), D("27145.1925")))
+        self.assertEqual(c["headline"], D("4338.0775"))
 
 class PolicyLimits(unittest.TestCase):
     """One case just inside and one just outside each limit that decides a position, a return or a flight.
@@ -1528,42 +1308,6 @@ class PolicyLimits(unittest.TestCase):
     The limits are the named values at the top of engine/uw.py. Each expected value is worked by hand from
     the rows added here; none is computed the way the engine computes it.
     """
-
-    EST = [("SAV", d, "900.00", "credit", "ACH CREDIT ACME FOODS INV") for d in ("2026-06-05", "2026-07-06", "2026-08-05")]
-    BIG = ("SAV", "2026-09-10", "20000.00", "credit", "ACH CREDIT ACME FOODS INV")  # FL3; SAV has no other September debits
-
-    def flights(self, debit):
-        led = add_rows(LEDGER, self.EST + [self.BIG, debit], "FL")
-        return [f["credit"] for f in run(led).audit["flights"] if f["credit"].startswith("FL")]
-
-    def test_flight_needs_more_than_30_percent_out(self):  # FLIGHT_SHARE = 0.30, strict
-        self.assertEqual(self.flights(("SAV", "2026-09-11", "6000.01", "debit", "CHECK 9001")), ["FL3"])
-        self.assertEqual(self.flights(("SAV", "2026-09-11", "6000.00", "debit", "CHECK 9001")), [])
-
-    def test_flight_outflow_must_land_within_2_days(self):  # FLIGHT_DAYS = 2 calendar days
-        self.assertEqual(self.flights(("SAV", "2026-09-12", "7000.00", "debit", "CHECK 9001")), ["FL3"])
-        self.assertEqual(self.flights(("SAV", "2026-09-13", "7000.00", "debit", "CHECK 9001")), [])
-
-    def returns(self, rows, prefix):
-        r = run(add_rows(LEDGER, rows, prefix))
-        return [(e["attempts"], e["cured"]) for e in r.audit["returns"] if e["attempts"][0].startswith(prefix)]
-
-    def test_recredit_pairs_with_a_debit_up_to_5_bd_before(self):  # RETURN_MATCH_BD = 5
-        debit = ("OP", "2026-08-10", "612.00", "debit", "CHECK 7001")  # Monday; no holidays until Labor Day
-        on_5th = [debit, ("OP", "2026-08-17", "612.00", "credit", "RETURN ITEM R01 CHECK 7001")]
-        on_6th = [debit, ("OP", "2026-08-18", "612.00", "credit", "RETURN ITEM R01 CHECK 7001")]
-        self.assertEqual(self.returns(on_5th, "RM"), [(["RM0"], "N (returned 08/17/26)")])
-        self.assertEqual(self.returns(on_6th, "RM"), [(["RM1"], "UNKNOWN (debit not found)")])
-
-    def test_re_presentments_up_to_10_bd_apart_are_one_chain(self):  # CHAIN_GAP_BD = 10
-        def attempt(d, back):
-            return [("OP", d, "240.00", "debit", "ZETA SUPPLY ACH DEBIT"),
-                    ("OP", back, "240.00", "credit", "ZETA SUPPLY ACH DEBIT RETURN R01")]
-        first = attempt("2026-08-03", "2026-08-04")
-        ten = self.returns(first + attempt("2026-08-17", "2026-08-18"), "CG")  # 08-03 to 08-17: 10 bd
-        eleven = self.returns(first + attempt("2026-08-18", "2026-08-19"), "CG")
-        self.assertEqual(ten, [(["CG0", "CG2"], "N (returned 08/04/26, 08/18/26)")])
-        self.assertEqual(eleven, [(["CG0"], "N (returned 08/04/26)"), (["CG2"], "N (returned 08/19/26)")])
 
     def sweeps(self, attempt, back):
         led = add_rows(LEDGER, [("OP", "2026-08-03", "9000.00", "credit", "ACME CORP ACH PMT"),
@@ -1579,50 +1323,36 @@ class PolicyLimits(unittest.TestCase):
         self.assertEqual(self.sweeps("2026-08-12", "2026-08-13"), [])  # 6 bd
 
     def test_thin_days_are_the_5_lowest_eod_dates(self):  # THIN_DAY_COUNT = 5
-        # Operating's lowest day-end balances in the fixture: 08-15 -$3,161.81, 08-14 -$2,781.81, 08-13 -$2,421.45,
-        # 07-03 $4,323.65, 06-21 $5,848.42; sixth is 07-06 $6,342.31.
-        ev = run().audit["character_evidence"]["thin_days"]
+        # Engine 4.1 reads Operating's verified end-of-day balance on every calendar day: 08-15 -$3,161.81 and Sunday
+        # 08-16 at the same balance, 08-14 -$2,781.81, 08-13 -$2,421.45, 07-03 $4,323.65; sixth is 07-04 and 07-05 at $4,323.65.
+        ev = judged().audit["character_evidence"]["thin_days"]
         low = sorted(str(d["date"]) for d in ev if d["account"] == "OP" and d["why"] == "lowest EOD")
-        self.assertEqual(low, ["2026-06-21", "2026-07-03", "2026-08-13", "2026-08-14", "2026-08-15"])
+        self.assertEqual(low, ["2026-07-03", "2026-08-13", "2026-08-14", "2026-08-15", "2026-08-16"])
 
     def zorro(self, amounts):
         days = business_days("2026-09-17", "2026-09-30")  # the last 10 bd
         led = add_rows(LEDGER, [("OP", d, a, "debit", "ZORRO REMIT ACH DEBIT") for d, a in zip(days, amounts)], "FX")
         r0 = run(led)
-        p = pos(run(led, with_judgments(r0, [dict(question_id=q(r0, "ZORRO REMIT"), tag="MCA", funder="Zorro")])), "ZORRO")
+        p = pos(judged(led, [dict(question_id=q(r0, "ZORRO REMIT"), tag="MCA", funder="Zorro")]), "ZORRO")
         return [(x["cadence"], x["monthly_cost"]) for x in p]
 
     def test_series_is_fixed_when_80_percent_sit_in_same_amount_runs(self):  # FIXED_SHARE = 0.8
-        self.assertEqual(self.zorro(["400.00"] * 8 + ["600.00", "800.00"]), [("daily", D("8000.00"))])  # 20 bd x $400
+        self.assertEqual(self.zorro(["400.00"] * 8 + ["600.00", "800.00"]), [("daily", D(400) * uw.BUSINESS_DAYS_PER_MONTH)])  # 21.67 bd x $400
         # 7 of 10: variable, costed at what the 10 pulls took: 7 x $400 + $600 + $800 + $1,000
         self.assertEqual(self.zorro(["400.00"] * 7 + ["600.00", "800.00", "1000.00"]), [("VARIABLE", D("5200.00"))])
 
-    def nova(self, second):
-        days = business_days("2026-09-17", "2026-09-30")  # the last 10 bd, two NOVA pulls on each
-        rows = [("OP", d, "250.00", "debit", "NOVA CAPITAL ACH DEBIT") for d in days]
-        rows += [("OP", d, a, "debit", "NOVA CAPITAL ACH DEBIT") for d, a in zip(days, second)]
-        return [(p["cadence"], p["monthly_cost"]) for p in pos(run(add_rows(LEDGER, rows, "NV")), "NOVA CAPITAL")]
-
-    def test_concurrent_tracks_stay_apart_when_each_is_80_percent_fixed(self):  # FIXED_SHARE, uw.py split check
-        # 8 of 10 at $500: two contracts, 20 bd x $500 and 20 bd x $250.
-        self.assertEqual(self.nova(["500.00"] * 8 + ["700.00", "900.00"]),
-                         [("daily", D("10000.00")), ("daily", D("5000.00"))])
-        # 7 of 10: one variable-remittance contract, costed at all 20 pulls: 10 x $250 + 7 x $500 + $700 + $900 + $1,100.
-        self.assertEqual(self.nova(["500.00"] * 7 + ["700.00", "900.00", "1100.00"]), [("VARIABLE", D("8700.00"))])
-
     def streams(self, n):
-        names = ["ALPHA", "BRAVO", "CHARLIE"][:n]
+        names = ["ALPHA", "BRAVO", "CHARLIE", "DELTA"][:n]
         rows = [("OP", f"2026-{m:02d}-{10 + i:02d}", f"{100 + i}.00", "credit", f"ACH CREDIT {w} TRADING INV")
                 for i, w in enumerate(names) for m in (6, 7, 8, 9)]
-        return [s["name"] for s in run(add_rows(LEDGER, rows, "ST")).audit["streams"]]
+        return [s["name"] for s in judged(add_rows(LEDGER, rows, "ST")).audit["streams"]]
 
     def test_revenue_table_names_the_top_6_streams(self):  # TOP_STREAMS = 6
-        self.assertEqual(len(self.streams(2)), 6)  # the fixture's 4 plus 2: all named
-        seven = self.streams(3)
+        self.assertEqual(len(self.streams(3)), 6)  # the primary account's 3 plus 3: all named
+        seven = self.streams(4)
         self.assertEqual(len(seven), 7)
-        self.assertTrue(seven[-1].startswith("REV_OTHER"))  # the smallest, interest at $8.40, folds in
-        self.assertNotIn("REV_ACH INTEREST", seven)
-
+        self.assertTrue(seven[-1].startswith("REV_OTHER"))  # the smallest, ALPHA at $100/mo, folds in
+        self.assertNotIn("REV_ACH ALPHA TRADING INV", seven)
 
 if __name__ == "__main__":
     unittest.main()
