@@ -27,6 +27,22 @@ const brk = { ...base, status: "breaks", rows: 90 }, up = { allowImproved: true 
 check("promote: breaks -> verified with new rows passes", { ...base }, 0, brk, up);
 check("promote: verified with changed rows still fails", { ...base, rows: 99 }, 1, base, up);
 check("without promote: breaks -> verified with new rows fails", { ...base }, 1, brk);
+// One file can print the same ledger name twice: each repeat is compared, none silently dropped.
+// --counts prints tallies and counts, never a file or ledger name.
+{
+  const A = { ...base, ledger: "dup" }, B = { ...A, rows: 7 }, out = [];
+  console.log = (...x) => out.push(x.join(" "));
+  const got = [
+    compare(write("old.jsonl", [A, B]), write("new.jsonl", [A, B]), { counts: true }),
+    compare(write("old.jsonl", [A, B]), write("new.jsonl", [{ ...A, rows: 1 }, B]), { counts: true }),  // used to collapse to B and pass
+    compare(write("old.jsonl", [A, B]), write("new.jsonl", [A]), { counts: true }),
+  ];
+  console.log = log;
+  const text = out.join("\n"), want = [0, 1, 1];
+  const ok = JSON.stringify(got) === JSON.stringify(want) && /1 ledgers with changed/.test(text) && /1 ledgers missing/.test(text) && !/a\.csv|dup/.test(text);
+  if (!ok) fails++;
+  log((ok ? "PASS " : "FAIL ") + "compare: repeated keys numbered, --counts names nothing" + (ok ? "" : `   exits ${got}, want ${want}\n${text}`));
+}
 fs.rmSync(dir, { recursive: true });
 log(fails ? `${fails} failed` : "compare: all pass");
 process.exit(fails ? 1 : 0);

@@ -1116,3 +1116,10 @@ print((r10.length===2 && r10[0].cents===263887 && r10[0].desc==='1056' && r10[1]
   var x5=lgLedgerExport([stmt('feb.pdf','2026-02-01','2026-02-28',[R('2026-02-16',50000)]), stmt('mar.pdf','2026-03-01','2026-03-31',[R('2026-02-28',-3600)].concat(mar))], RAW);
   eq('E44f a row dated before its own period stays with its statement', pick(x5,'mar.pdf'), [4, null, []]);
 })();
+// E45: a workbook with no transaction table (an underwriting or scrubber workbook) says so, instead of an empty unparsed note.
+(function(){
+  var md='## Sheet: Summary\n\n| Item | Value |\n| --- | --- |\n| Revenue | 5 |';
+  var W3=lgFileLedger({ name:'uw.xlsx', type:'spreadsheet', sheetCount:3, markdown:md, pages:[] }), W1=lgFileLedger({ name:'one.xlsx', type:'spreadsheet', sheetCount:1, markdown:md, pages:[] });
+  var got=JSON.stringify([W3.status, W3.note, W1.note]), want=JSON.stringify(['unparsed', 'no transaction table found in 3 sheets', 'no transaction table found in 1 sheet']);
+  print((got===want?'PASS ':'FAIL ')+'E45 workbook with no transaction table gets a note  '+got);
+})();
