@@ -1,3 +1,8 @@
+function makeRec(name, size, blob){
+  return { id:nextId++, name:name, size:size, blob:blob||null, status:'busy', type:null, pages:[], scanned:0, error:null, markdown:null,
+           rowCount:0, sheetCount:0, mergeCount:0, delim:null, nodeCount:0, xmlError:false, ocrMarkdown:null, ocrStatus:null, ocrSecs:null,
+           ocrUsage:null, ocrLive:'', ocrErrorFull:null, ocrProvider:null, redactHeaderLines:null, redactHits:null, redactBoundaryFound:null, rev:0 };
+}
 // A file's content: everything read from its bytes (type, pages, text, a ledger it carries, the
 // files or accounts it holds) and nothing about its row in the list (status, OCR progress,
 // selection). readFileContent(file) gives a Promise of it; the Promise rejects when the file cannot
@@ -58,3 +63,4 @@ async function batchReport(name, file, opts){
   recs.forEach(function(p){ report(p[0], p[1], 'text'); });
   return out;
 }
+function recFromContent(name, size, content){ var r=makeRec(name, size, null); Object.assign(r, content); r._content=content; r.status='done'; return r; }
