@@ -27,6 +27,11 @@ const brk = { ...base, status: "breaks", rows: 90 }, up = { allowImproved: true 
 check("promote: breaks -> verified with new rows passes", { ...base }, 0, brk, up);
 check("promote: verified with changed rows still fails", { ...base, rows: 99 }, 1, base, up);
 check("without promote: breaks -> verified with new rows fails", { ...base }, 1, brk);
+// docKind and the failed-check names are pinned too; the order of the names is not.
+const kb = { ...base, status: "breaks", docKind: "", failed: ["total debits vs summary", "running-balance chain (row level)"] };
+check("failed checks in another order pass", { ...kb, failed: [...kb.failed].reverse() }, 0, kb);
+check("a different failed check fails", { ...kb, failed: ["total debits vs summary"] }, 1, kb);
+check("a changed docKind fails", { ...kb, docKind: "application" }, 1, kb);
 // One file can print the same ledger name twice: each repeat is compared, none silently dropped.
 // --counts prints tallies and counts, never a file or ledger name.
 {

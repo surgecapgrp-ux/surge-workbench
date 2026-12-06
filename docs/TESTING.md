@@ -54,7 +54,7 @@ For standalone exparsed browser scripts, set `NODE_PATH` to the absolute path of
 | Workbench guide policy | 21 passed |
 | Workbench Chromium | 147 passed |
 | Standalone Desk Node tests | 25 passed |
-| Standalone exparsed parser | 563 passed |
+| Standalone exparsed parser | 566 passed |
 | Standalone exparsed underwriting | 104 run: 103 passed, 1 skipped (no jsonschema) |
 | Standalone exparsed sample ledgers | 0 worse, 0 changed against `samples-baseline.jsonl` |
 | Standalone exparsed browser scripts | 9 of 9 pass, including `pinned-downloads.js` |

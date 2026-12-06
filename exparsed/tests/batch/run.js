@@ -41,7 +41,9 @@ const rank = (s) => RANK[s] ?? 0;
 // The extracted data each baseline line pins, besides status: row count and the credit and debit
 // totals in cents. A ledger that keeps its status but loses rows or changes amounts is a
 // regression too (2026-11-09 review, finding 4: 100 rows -> 1, both "verified", used to pass).
-const DATA = ["rows", "credits", "debits"];
+// Also the document kind and the set of failed check names (order-free); old baselines without them are not checked on them.
+const DATA = ["rows", "credits", "debits", "docKind", "failed"];
+const val = (r, d) => (Array.isArray(r[d]) ? [...r[d]].sort().join(" | ") : r[d]);
 
 function load(f) {
   const m = new Map();
@@ -72,10 +74,10 @@ function compare(a, b, opts = {}) {
     const o = old.get(k);
     if (o === undefined) continue;
     // Pinned in the baseline but missing from the run counts as a change, not a pass.
-    const diff = DATA.filter((d) => d in o && r[d] !== o[d]);
+    const diff = DATA.filter((d) => d in o && val(r, d) !== val(o, d));
     const improved = rank(r.status) > rank(o.status);
     if (diff.length && !(opts.allowImproved && improved))
-      changed.push(`${k}: ` + diff.map((d) => `${d} ${o[d]} -> ${r[d]}`).join(", "));
+      changed.push(`${k}: ` + diff.map((d) => `${d} ${val(o, d)} -> ${val(r, d)}`).join(", "));
     if (o.status === r.status) continue;
     (improved ? better : worse).push(`${k}: ${o.status} -> ${r.status}`);
   }
@@ -86,45 +88,16 @@ function compare(a, b, opts = {}) {
   if (!opts.counts) better.forEach((l) => console.log("  " + l));
   console.log(`${gone.length} ledgers missing from the new run`);
   if (!opts.counts) gone.forEach((l) => console.log("  " + l));
-  console.log(`${changed.length} ledgers with changed rows or totals (if intended, update the baseline)`);
+  console.log(`${changed.length} ledgers with changed rows, totals, docKind or failed checks (if intended, update the baseline)`);
   if (!opts.counts) changed.forEach((l) => console.log("  " + l));
   return worse.length || gone.length || changed.length ? 1 : 0; // a ledger that disappeared is a regression too
 }
 
-// The page keeps its functions inside one closure; this exposes the ones the run needs.
+// The page keeps its functions inside one closure; this exposes batchReport (exparsed/src/read-file.js).
 const HOOK = `
-    window.__exparsed=async function(name, b64, ocr){
+    window.__exparsed=function(name, b64, ocr){
       var bytes=Uint8Array.from(atob(b64), function(ch){ return ch.charCodeAt(0); });
-      var file=new File([bytes], name), out=[];
-      function report(rec, ledger, via){
-        var L=lgFileLedger(rec);
-        var posted=(L.rows||[]).filter(function(r){ return r.date && r.date!=='PENDING'; });
-        out.push({ ledger:ledger, status:L.status, note:L.note||'', docKind:L.docKind||'', type:c.type, pages:(c.pages||[]).length, scanned:c.scanned||0, suspect:!!c.suspectText, rows:(L.rows||[]).length,
-          credits:posted.reduce(function(t,r){ return t+(r.signed>0?r.signed:0); },0), debits:posted.reduce(function(t,r){ return t+(r.signed<0?-r.signed:0); },0), via:via,
-          failed:(L.checks||[]).filter(function(k){ return k.result==='break'; }).map(function(k){ return k.check; }) });
-      }
-      var c;
-      try{ c=await readFileContent(file); }
-      catch(e){ return [{ ledger:name, status:'error', note:String(e&&e.message||e), via:'text' }]; }
-      var rec=recFromContent(name, file.size, c); rec.blob=file;
-      var recs=c.children ? c.children.map(function(k){ return [recFromContent(k.name, file.size, k.content), k.name]; }) : [[rec, name]];
-      var needsOcr=ocr && !c.children && lgFileLedger(rec).status==='needs-ocr';
-      var fallback=ocr && !c.children && !needsOcr && !!fileOcrNeed(rec).fallbackOcr;
-      if(needsOcr || fallback){
-        var r=await doOcrMac(rec);
-        if(!r || !r.ok){
-          // a fallback keeps its text reading: OCR failing does not make a read file unread
-          if(fallback){ report(rec, name, 'text'); out[0].note=(out[0].note?out[0].note+'; ':'')+'OCR failed: '+(r&&r.message||'no result'); return out; }
-          return [{ ledger:name, status:'needs-ocr', note:'OCR failed: '+(r&&r.message||'no result'), via:'ocr' }];
-        }
-        Object.assign(rec, { ocrMarkdown:r.text, ocrPages:r.pages||null, ocrSecs:r.secs, ocrStatus:'done', ocrProvider:'Mac OCR' });
-        var kids=r.pages && lgAccountChildren(c, name, r.pages, { ocrStatus:'done', ocrProvider:'Mac OCR', ocrSecs:r.secs });
-        recs=kids ? kids.map(function(k){ return [recFromContent(k.name, file.size, k.content), k.name]; }) : [[rec, name]];
-        recs.forEach(function(p){ report(p[0], p[1], 'ocr'); });
-        return out;
-      }
-      recs.forEach(function(p){ report(p[0], p[1], 'text'); });
-      return out;
+      return batchReport(name, new File([bytes], name), { ocr: ocr ? doOcrMac : null });
     };
   })();
   </script>`;
