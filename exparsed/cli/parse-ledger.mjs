@@ -9,9 +9,10 @@ import {fileURLToPath} from 'node:url';
 import {REGIONS, source} from '../build.mjs';
 
 // The shared regions in page order; ai-calls is page-only and has no src/ file.
-export function loadRegions(){
+// host: more page globals for the regions to call (cli/batch-node.mjs passes the file readers' loaders).
+export function loadRegions(host = {}){
   // derivedKey reads a page checkbox and fileMarkdownFinal a page cache; these are their no-OCR, no-redaction values.
-  const ctx = vm.createContext({ console, TextDecoder, derivedKey: () => '1', fileMarkdownFinal: f => f.markdown || '' });
+  const ctx = vm.createContext({ console, TextDecoder, derivedKey: () => '1', fileMarkdownFinal: f => f.markdown || '', ...host });
   vm.runInContext(REGIONS.map(source).join('\n'), ctx, {filename: 'exparsed/src'});
   return ctx;
 }

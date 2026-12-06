@@ -1,12 +1,13 @@
 // Batch run: reads every statement in a folder through the page's real path (readFileContent, the
 // account/statement split, lgFileLedger) in headless Chrome and appends one JSON line per ledger.
-//   node tests/batch/run.js <dir> <out.jsonl> [--ocr] [--workers 4] [--only list.txt]
+//   node tests/batch/run.js <dir> <out.jsonl> [--ocr | --node] [--workers 4] [--only list.txt]
+//   --node reads in this process on exparsed/src/ with exparsed/vendor/ (no browser, no OCR).
 //   node tests/batch/run.js compare <old.jsonl> <new.jsonl> [--counts]   (--counts: tallies only, no file names)
 // --ocr sends needs-ocr PDFs to the Mac OCR server (python3 mac_ocr_server.py) first, and PDFs whose
 // text layer reads but does not reconcile (fileOcrNeed().fallbackOcr) after their text reading. The
 // page is then served from an ephemeral 127.0.0.1 port: the server refuses file:// (Origin: null).
 // Reruns skip files already in out.jsonl, so a stopped run picks up where it left off.
-// Needs Playwright: npm i playwright (uses the installed Chrome, else Playwright's Chromium).
+// Needs Playwright: npm i playwright (uses the installed Chrome, else Playwright's Chromium). --node needs neither.
 //
 // Weekly loop (results in tests/batch/results/, git-ignored: they hold customer file names):
 //   node tests/batch/run.js inbox     test the inbox of new failing files; one FAIL line per ledger
@@ -151,7 +152,7 @@ function servePage(file) {
 }
 
 async function run(dir, outFile, opts) {
-  const { chromium } = require("playwright");
+  const { chromium } = opts.node ? {} : require("playwright");
   const html = fs.readFileSync(PAGE, "utf8");
   const end = html.lastIndexOf("\n  })();\n  </script>");
   if (end < 0)
@@ -196,16 +197,21 @@ async function run(dir, outFile, opts) {
 
   let browser, served = null;
   try {
-    try {
-      browser = await chromium.launch({ channel: "chrome" });
-    } catch {
-      browser = await chromium.launch();
+    // --node: batchReport on exparsed/src/ in this process (cli/batch-node.mjs), no browser
+    const batch = opts.node && (await import("../../cli/batch-node.mjs")).loadBatch().batchReport;
+    if (!opts.node) {
+      try {
+        browser = await chromium.launch({ channel: "chrome" });
+      } catch {
+        browser = await chromium.launch();
+      }
     }
     // Mac OCR answers only a local Origin, so --ocr loads the page over loopback HTTP
     if (opts.ocr) served = await servePage(page);
     const url = served ? served.url : "file://" + path.resolve(page),
       limit = opts.ocr ? 600e3 : 120e3;
     const open = async () => {
+      if (opts.node) return null;
       const p = await browser.newPage();
       await p.goto(url);
       await p.waitForFunction(() => window.__exparsed);
@@ -219,10 +225,11 @@ async function run(dir, outFile, opts) {
         const f = todo[next++],
           rel = path.relative(dir, f);
         let res;
-        const timer = new Promise((r) => setTimeout(() => r(null), limit));
+        let tid;
+        const timer = new Promise((r) => (tid = setTimeout(() => r(null), limit)));
         try {
           res = await Promise.race([
-            p.evaluate(
+            opts.node ? batch(path.basename(f), new File([fs.readFileSync(f)], path.basename(f)), {}) : p.evaluate(
               ([n, b, o]) => window.__exparsed(n, b, o),
               [
                 path.basename(f),
@@ -240,6 +247,8 @@ async function run(dir, outFile, opts) {
               note: String(e.message).split("\n")[0],
             },
           ];
+        } finally {
+          clearTimeout(tid);  // a pending 120s timer would hold the process open after the last file
         }
         if (!res) {
           res = [
@@ -249,7 +258,7 @@ async function run(dir, outFile, opts) {
               note: `over ${limit / 1000}s`,
             },
           ];
-          await p.close().catch(() => {});
+          if (p) await p.close().catch(() => {});
           p = await open();
         }
         fs.appendFileSync(
@@ -259,7 +268,7 @@ async function run(dir, outFile, opts) {
         if (++n % 25 === 0 || n === todo.length)
           console.log(`${n}/${todo.length}`);
       }
-      await p.close();
+      if (p) await p.close();
     };
     await Promise.all(
       Array.from({ length: Math.min(opts.workers, todo.length) || 1 }, worker),
@@ -374,6 +383,10 @@ const opt = (k) => {
   const i = a.indexOf(k);
   return i < 0 ? null : a[i + 1];
 };
+if (a.includes("--node") && a.includes("--ocr")) {
+  console.error("--node reads without OCR; drop --ocr or --node");
+  process.exit(2);
+}
 const fail = (e) => {
   console.error(e);
   process.exit(1);
@@ -385,18 +398,20 @@ else if (a[0] === "counts" && a[1])
 else if (["inbox", "corpus", "promote"].includes(a[0]))
   loop(a[0], {
     ocr: a.includes("--ocr"),
+    node: a.includes("--node"),
     workers: +(opt("--workers") || 8),
     resume: a.includes("--resume"),
     saveBaseline: a.includes("--save-baseline"),
   }).then((c) => process.exit(c), fail);
 else if (a.length < 2) {
   console.error(
-    "usage: node tests/batch/run.js inbox | corpus [--resume] [--save-baseline] | promote   [--ocr] [--workers 8]\n       node tests/batch/run.js <dir> <out.jsonl> [--ocr] [--workers 4] [--only list.txt]\n       node tests/batch/run.js compare <old.jsonl> <new.jsonl> [--counts]\n       node tests/batch/run.js counts <dir> [--workers 4]   (prints counts only, no file names)",
+    "usage: node tests/batch/run.js inbox | corpus [--resume] [--save-baseline] | promote   [--ocr] [--workers 8]\n       node tests/batch/run.js <dir> <out.jsonl> [--ocr | --node] [--workers 4] [--only list.txt]\n       node tests/batch/run.js compare <old.jsonl> <new.jsonl> [--counts]\n       node tests/batch/run.js counts <dir> [--workers 4]   (prints counts only, no file names)",
   );
   process.exit(2);
 } else
   run(a[0], a[1], {
     ocr: a.includes("--ocr"),
+    node: a.includes("--node"),
     workers: +(opt("--workers") || 4),
     only: opt("--only"),
   }).catch(fail);

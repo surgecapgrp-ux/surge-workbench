@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // Stamp exparsed/src/<region>.js into both copies of exparsed: the standalone page and the Workbench's.
 //   node exparsed/build.mjs --write   # after editing src/: rewrite both pages
-//   node exparsed/build.mjs --check   # exit 1 unless both pages carry src/ byte for byte
+//   node exparsed/build.mjs --check   # exit 1 unless both pages carry src/ byte for byte and vendor/ matches SHA256SUMS
 // Each page indents a region 4 spaces; src/ holds the same lines without that indent.
 import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 
 const at = rel => fileURLToPath(new URL(rel, import.meta.url));
@@ -57,6 +59,26 @@ export function check({pages = readPages(), read = source} = {}){
   return null;
 }
 
+// null when exparsed/vendor/ (the headless copies of pdf.js, SheetJS and xmldom that run.js --node loads)
+// holds exactly the files SHA256SUMS lists, byte for byte, and its SheetJS is the copy both pages pin.
+export function vendorProblem(){
+  const dir = at('./vendor/'), hash = (alg, f) => crypto.createHash(alg).update(fs.readFileSync(path.join(dir, f)));
+  try {
+    const sums = fs.readFileSync(path.join(dir, 'SHA256SUMS'), 'utf8').trim().split('\n').map(l => l.match(/^([0-9a-f]{64}) {2}(\S.*)$/));
+    if(sums.some(m => !m)) return 'vendor/SHA256SUMS: a line is not "<sha256>  <path>"';
+    const listed = new Set(sums.map(m => m[2]));
+    const extra = fs.readdirSync(dir, {recursive: true, withFileTypes: true}).filter(e => e.isFile())
+      .map(e => path.relative(dir, path.join(e.parentPath, e.name))).find(f => f !== 'SHA256SUMS' && !listed.has(f));
+    if(extra) return `vendor/${extra}: not listed in SHA256SUMS`;
+    const bad = sums.find(([, h, f]) => !fs.existsSync(path.join(dir, f)) || hash('sha256', f).digest('hex') !== h);
+    if(bad) return `vendor/${bad[2]}: missing or its SHA-256 differs from SHA256SUMS`;
+    const sri = 'sha384-' + hash('sha384', 'xlsx.full.min.js').digest('base64');
+    const page = Object.entries(readPages()).find(([, html]) => !html.includes(`XLSX_SRI='${sri}'`));
+    if(page) return `vendor/xlsx.full.min.js: not the SheetJS copy ${page[0]} pins in XLSX_SRI`;
+  } catch(e){ return 'vendor/: ' + e.message; }
+  return null;
+}
+
 if(process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)){
   const mode = process.argv[2];
   if(process.argv.length !== 3 || !['--write', '--check'].includes(mode)){
@@ -69,7 +91,7 @@ if(process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.
       for(const [n, html] of out) if(html !== pages[n]) fs.writeFileSync(PAGES[n], html);
       console.log(`stamped ${REGIONS.length} regions into ${out.length} pages`);
     } else {
-      const problem = check();
+      const problem = check() || vendorProblem();
       if(problem){ process.stderr.write(`FAIL: ${problem}\n`); process.exit(1); }
       console.log('OK');
     }
