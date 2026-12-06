@@ -1,44 +1,55 @@
 #!/usr/bin/env node
-// Headless CSV/TSV -> ledger-v1 JSON, run on exparsed/src/, the parser source build.mjs stamps into both pages.
-// Usage: node exparsed/cli/parse-ledger.mjs <file.csv|file.tsv> [more files]
+// Headless statement files -> ledger-v1 JSON, read by the page's own readers on exparsed/src/ (cli/batch-node.mjs):
+// PDF (text layer), XLSX/XLSM/XLS/XLSB/ODS, OFX/QFX/QBO/XML, CSV/TSV, JSON, MD/TXT. A PDF holding several
+// accounts or statements becomes one file per account or statement, as in the page. No OCR: a scan reads as needs-ocr.
+// Usage: node exparsed/cli/parse-ledger.mjs <file> [more files]
 // Exit 0 = JSON on stdout (a ledger that breaks or is untestable is still data), 1 = unreadable or unsupported file, 2 = usage.
+// API: parseFiles(inputs, { ocr, redact, compact }) -> the same ledger-v1 object.
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import {fileURLToPath} from 'node:url';
 import {REGIONS, source} from '../build.mjs';
+import {loadBatch} from './batch-node.mjs';
 
 // The shared regions in page order; ai-calls is page-only and has no src/ file.
 // host: more page globals for the regions to call (cli/batch-node.mjs passes the file readers' loaders).
 export function loadRegions(host = {}){
-  // derivedKey reads a page checkbox and fileMarkdownFinal a page cache; these are their no-OCR, no-redaction values.
-  const ctx = vm.createContext({ console, TextDecoder, derivedKey: () => '1', fileMarkdownFinal: f => f.markdown || '', ...host });
+  // derivedKey and $optRedact are a page cache key and checkbox; these are their values with redaction off.
+  const ctx = vm.createContext({ console, TextDecoder, derivedKey: () => '1', $optRedact: { checked: false }, ...host });
   vm.runInContext(REGIONS.map(source).join('\n'), ctx, {filename: 'exparsed/src'});
   return ctx;
 }
 
-// Mirrors the page's readFileContent + extractCsv for .csv/.tsv.
-export function readRecord(ctx, file){
-  const ext = path.extname(file).slice(1).toLowerCase();
-  if(ext !== 'csv' && ext !== 'tsv') throw new Error(`${file}: .${ext || '(none)'} needs the browser parser; open it in exparsed (this CLI reads .csv and .tsv only)`);
-  const raw = fs.readFileSync(file);
-  const text = ctx.decodeText(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
-  const rows = ctx.parseCsvText(text, ext === 'tsv' ? '\t' : ctx.detectDelim(text));
-  return { name: path.basename(file), type: 'csv', markdown: ctx.tableToMarkdown(rows), parsedLedger: ctx.lgFromTableRows(rows, 'csv-transactions') };
+let shared = null;
+// inputs: file paths, or { name, data } (data: Buffer or Uint8Array). Files keep their bare names, never a path.
+// opts.ocr(rec): an OCR hook with doOcrMac's result shape (readRecords in src/read-file.js); without it, no OCR.
+// opts.redact: as the page's "Redact before export" (off by default here); opts.compact: shorter row descriptions.
+export async function parseFiles(inputs, { ocr = null, redact = false, compact = false } = {}){
+  const ctx = shared ||= loadBatch(), accepted = new RegExp(`\\.(${ctx.ACCEPTED_EXT})$`, 'i'), records = [];
+  ctx.$optRedact.checked = !!redact;
+  for(const input of inputs){
+    const name = typeof input === 'string' ? path.basename(input) : input.name;
+    if(!accepted.test(name)) throw new Error(`${name}: unsupported file type (exparsed reads ${ctx.ACCEPTED_EXT.replaceAll('|', ', ')})`);
+    const file = new File([typeof input === 'string' ? fs.readFileSync(input) : input.data], name);
+    let R;
+    try { R = await ctx.readRecords(name, file, { ocr }); }
+    catch(e){ throw new Error(`${name}: ${e && e.message || e}`); }
+    if(!R.recs.length) throw new Error(`${name}: ${R.ocrFailed}`);
+    records.push(...R.recs.map(p => p[0]));
+  }
+  return JSON.parse(JSON.stringify(ctx.lgLedgerExport(records, { redact: !!redact, compact: !!compact })));  // plain objects, out of the vm realm
 }
 
-if(process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)){
+// run as a script, not imported (a worker thread's argv[1] is not a file)
+if(process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)){
   const args = process.argv.slice(2);
   if(!args.length || args.some(a => a.startsWith('-'))){
-    process.stderr.write('usage: node exparsed/cli/parse-ledger.mjs <file.csv|file.tsv> [more files]\n');
+    process.stderr.write('usage: node exparsed/cli/parse-ledger.mjs <file> [more files]\n');
     process.exit(2);
   }
-  try {
-    const ctx = loadRegions();
-    const out = ctx.lgLedgerExport(args.map(f => readRecord(ctx, f)), { redact: false, compact: false });
-    process.stdout.write(JSON.stringify(out) + '\n');
-  } catch(e){
+  parseFiles(args).then(out => process.stdout.write(JSON.stringify(out) + '\n'), e => {
     process.stderr.write(`parse-ledger: ${e.message}\n`);
     process.exit(1);
-  }
+  });
 }

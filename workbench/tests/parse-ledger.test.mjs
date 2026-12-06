@@ -1,4 +1,4 @@
-// PR #30: the headless CSV/TSV CLI (exparsed/cli/parse-ledger.mjs). Run: node --test workbench/tests/
+// The headless CLI (exparsed/cli/parse-ledger.mjs): every format the page reads, on the page's own readers. Run: node --test workbench/tests/
 import test, {after} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync, writeFileSync, mkdtempSync, rmSync} from 'node:fs';
@@ -6,7 +6,7 @@ import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {loadRegions, readRecord} from '../../exparsed/cli/parse-ledger.mjs';
+import {loadRegions, parseFiles} from '../../exparsed/cli/parse-ledger.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const CLI = join(root, 'exparsed/cli/parse-ledger.mjs');
@@ -23,14 +23,26 @@ const measure = f => ({ status: f.status, rows: f.rows.length,
 const baseline = Object.fromEntries(readFileSync(join(root, 'exparsed/tests/batch/samples-baseline.jsonl'), 'utf8')
   .trim().split('\n').map(l => JSON.parse(l)).map(b => [b.file, b]));
 
-test('chase and wells CSVs match the browser batch baseline', () => {
-  const out = parse(sample('chase-export.csv'), sample('wells-export.csv'));
+const SAMPLES = Object.keys(baseline).map(sample);   // csv, xlsx, pdf (3), qfx
+
+test('all 7 samples (CSV, XLSX, PDF, QFX) match the browser batch baseline', () => {
+  const out = parse(...SAMPLES);
   assert.equal(out.format, 'ledger-v1');
   for(const f of out.files){
     const b = baseline[f.name];
     assert.deepEqual(measure(f), { status: b.status, rows: b.rows, credits: b.credits, debits: b.debits }, f.name);
   }
-  assert.deepEqual(out.files.map(f => f.name), ['chase-export.csv', 'wells-export.csv']);   // bare names, never a path
+  assert.deepEqual(out.files.map(f => f.name), Object.keys(baseline));   // bare names, never a path
+});
+
+// The engine needs Python 3.10+: PYTHON, else the first python3.1x/python3 on PATH that is new enough.
+const PY = [process.env.PYTHON, 'python3.13', 'python3.12', 'python3.11', 'python3.10', 'python3', 'python'].filter(Boolean)
+  .find(p => spawnSync(p, ['-c', 'import sys; sys.exit(sys.version_info < (3, 10))']).status === 0);
+test('the CLI output feeds the underwriting CLI', {skip: !PY && 'no Python 3.10+'}, () => {
+  const ledger = write('ledger.json', run(...SAMPLES).stdout);
+  const r = spawnSync(PY, [join(root, 'exparsed/underwriting/cli.py'), ledger], {encoding: 'utf8'});
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(JSON.parse(r.stdout).ok, true);
 });
 
 test('an untestable CSV carries its markdown table', () => {
@@ -40,13 +52,20 @@ test('an untestable CSV carries its markdown table', () => {
   assert.match(wells.markdown, /\| 01\/07\/2026 \| -1500\.00 \| \* \|  \| ACME FUNDING PAYMENT \|$/);
 });
 
-test('the CLI prints exactly what lgLedgerExport gives in the same regions', () => {
-  const ctx = loadRegions();
-  const files = [sample('chase-export.csv'), sample('wells-export.csv')];
-  const direct = JSON.parse(JSON.stringify(ctx.lgLedgerExport(files.map(f => readRecord(ctx, f)), {redact: false, compact: false})));
-  const viaCli = parse(...files);
-  delete direct.exportedAt; delete viaCli.exportedAt;
-  assert.deepEqual(viaCli, direct);
+test('the CLI prints exactly what parseFiles gives, from paths or bytes', async () => {
+  const viaCli = parse(...SAMPLES), byPath = await parseFiles(SAMPLES);
+  const byBytes = await parseFiles(SAMPLES.map(f => ({ name: f.split('/').pop(), data: readFileSync(f) })));
+  for(const x of [viaCli, byPath, byBytes]) delete x.exportedAt;
+  assert.deepEqual(byPath, viaCli);
+  assert.deepEqual(byBytes, viaCli);
+});
+
+test('parseFiles redact: off by default, on masks as the page export does', async () => {
+  const csv = write('acct.csv', HEAD + 'CREDIT,01/05/2026,DEPOSIT FROM pat@example.com,2500.00,DEPOSIT,3500.00,\n');
+  const desc = o => o.files[0].markdown;   // one row does not reconcile, so the file exports its (redacted) markdown
+  assert.match(desc(await parseFiles([csv])), /pat@example\.com/);
+  assert.doesNotMatch(desc(await parseFiles([csv], { redact: true })), /pat@example\.com/);
+  assert.match(desc(await parseFiles([csv])), /pat@example\.com/);   // the setting does not stick
 });
 
 const HEAD = 'Details,Posting Date,Description,Amount,Type,Balance,Check or Slip #\n';
@@ -70,11 +89,11 @@ test('semicolon CSV, comma-heavy TSV and Windows-1252 CSV all parse', () => {
   assert.match(latin.rows[1], /Café DEPOSIT/);
 });
 
-test('unsupported, missing and usage errors exit 1 or 2 with a reason', () => {
-  for(const n of ['x.qfx', 'x.pdf', 'x.xlsx']){
+test('unsupported, unreadable, missing and usage errors exit 1 or 2 with a reason', () => {
+  for(const [n, why] of [['x.docx', /unsupported file type/], ['x.pdf', /not a PDF: the file has a \.pdf name but no PDF header/]]){
     const r = run(write(n, 'x'));
     assert.equal(r.status, 1, n);
-    assert.match(r.stderr, /needs the browser parser; open it in exparsed/);
+    assert.match(r.stderr, why);
     assert.equal(r.stdout, '');
   }
   const missing = run(join(tmp, 'nope.csv'));

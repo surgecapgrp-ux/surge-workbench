@@ -29,38 +29,43 @@ function lgAccountChildren(c, name, pages, ocr){
     else { k.pages=p.pages; k.scanned=0; k.suspectText=false; k.suspectPages=[]; }
     return { name:name+' · '+p.id, content:k }; });
 }
-// One line per ledger a file reads to, for tests/batch/run.js: status, row count, posted totals in
-// cents and the names of failed checks. opts.ocr(rec) resolves to doOcrMac's { ok, text, pages, secs,
-// message }; without it nothing goes to OCR. A file split into account ledgers reports each one.
-async function batchReport(name, file, opts){
-  var ocr=opts && opts.ocr, out=[], c;
-  function report(rec, ledger, via){
-    var L=lgFileLedger(rec);
-    var posted=(L.rows||[]).filter(function(r){ return r.date && r.date!=='PENDING'; });
-    out.push({ ledger:ledger, status:L.status, note:L.note||'', docKind:L.docKind||'', type:c.type, pages:(c.pages||[]).length, scanned:c.scanned||0, suspect:!!c.suspectText, rows:(L.rows||[]).length,
-      credits:posted.reduce(function(t,r){ return t+(r.signed>0?r.signed:0); },0), debits:posted.reduce(function(t,r){ return t+(r.signed<0?-r.signed:0); },0), via:via,
-      failed:(L.checks||[]).filter(function(k){ return k.result==='break'; }).map(function(k){ return k.check; }) });
-  }
-  try{ c=await readFileContent(file); }
-  catch(e){ return [{ ledger:name, status:'error', note:String(e&&e.message||e), via:'text' }]; }
+// The list records a file reads to, as the page makes them: one per file, or one per account or
+// statement a combined PDF splits into. opts.ocr(rec) resolves to doOcrMac's { ok, text, pages, secs,
+// message }; without it nothing goes to OCR. With it, a scan (needs-ocr) or a text layer that does not
+// reconcile (fallbackOcr) is read again by OCR. Rejects as readFileContent does.
+// Gives { content, recs:[[rec, name]], via:'text'|'ocr', ocrFailed:'OCR failed: ...' when OCR answered no }.
+async function readRecords(name, file, opts){
+  var ocr=opts && opts.ocr, c=await readFileContent(file);
   var rec=recFromContent(name, file.size, c); rec.blob=file;
   var recs=c.children ? c.children.map(function(k){ return [recFromContent(k.name, file.size, k.content), k.name]; }) : [[rec, name]];
   var needsOcr=ocr && !c.children && lgFileLedger(rec).status==='needs-ocr';
   var fallback=ocr && !c.children && !needsOcr && !!fileOcrNeed(rec).fallbackOcr;
-  if(needsOcr || fallback){
-    var r=await ocr(rec);
-    if(!r || !r.ok){
-      // a fallback keeps its text reading: OCR failing does not make a read file unread
-      if(fallback){ report(rec, name, 'text'); out[0].note=(out[0].note?out[0].note+'; ':'')+'OCR failed: '+(r&&r.message||'no result'); return out; }
-      return [{ ledger:name, status:'needs-ocr', note:'OCR failed: '+(r&&r.message||'no result'), via:'ocr' }];
-    }
-    Object.assign(rec, { ocrMarkdown:r.text, ocrPages:r.pages||null, ocrSecs:r.secs, ocrStatus:'done', ocrProvider:'Mac OCR' });
-    var kids=r.pages && lgAccountChildren(c, name, r.pages, { ocrStatus:'done', ocrProvider:'Mac OCR', ocrSecs:r.secs });
-    recs=kids ? kids.map(function(k){ return [recFromContent(k.name, file.size, k.content), k.name]; }) : [[rec, name]];
-    recs.forEach(function(p){ report(p[0], p[1], 'ocr'); });
-    return out;
-  }
-  recs.forEach(function(p){ report(p[0], p[1], 'text'); });
+  if(!(needsOcr || fallback)) return { content:c, recs:recs, via:'text' };
+  var r=await ocr(rec);
+  // a fallback keeps its text reading: OCR failing does not make a read file unread
+  if(!r || !r.ok) return { content:c, recs:fallback ? [[rec, name]] : [], via:fallback ? 'text' : 'ocr', ocrFailed:'OCR failed: '+(r&&r.message||'no result') };
+  Object.assign(rec, { ocrMarkdown:r.text, ocrPages:r.pages||null, ocrSecs:r.secs, ocrStatus:'done', ocrProvider:'Mac OCR' });
+  var kids=r.pages && lgAccountChildren(c, name, r.pages, { ocrStatus:'done', ocrProvider:'Mac OCR', ocrSecs:r.secs });
+  recs=kids ? kids.map(function(k){ return [recFromContent(k.name, file.size, k.content), k.name]; }) : [[rec, name]];
+  return { content:c, recs:recs, via:'ocr' };
+}
+// One line per ledger a file reads to, for tests/batch/run.js: status, row count, posted totals in
+// cents, the names of failed checks, the layout read, and whether OCR would be tried as a fallback
+// (fallbackOcr: the text layer read but does not reconcile). opts as readRecords.
+async function batchReport(name, file, opts){
+  var R;
+  try{ R=await readRecords(name, file, opts); }
+  catch(e){ return [{ ledger:name, status:'error', note:String(e&&e.message||e), via:'text' }]; }
+  if(!R.recs.length) return [{ ledger:name, status:'needs-ocr', note:R.ocrFailed, via:'ocr' }];
+  var c=R.content, out=R.recs.map(function(p){
+    var L=lgFileLedger(p[0]);
+    var posted=(L.rows||[]).filter(function(r){ return r.date && r.date!=='PENDING'; });
+    return { ledger:p[1], status:L.status, note:L.note||'', docKind:L.docKind||'', type:c.type, pages:(c.pages||[]).length, scanned:c.scanned||0, suspect:!!c.suspectText, rows:(L.rows||[]).length,
+      credits:posted.reduce(function(t,r){ return t+(r.signed>0?r.signed:0); },0), debits:posted.reduce(function(t,r){ return t+(r.signed<0?-r.signed:0); },0), via:R.via,
+      failed:(L.checks||[]).filter(function(k){ return k.result==='break'; }).map(function(k){ return k.check; }),
+      layout:L.layout||'', fallbackOcr:!!fileOcrNeed(p[0]).fallbackOcr };
+  });
+  if(R.ocrFailed) out[0].note=(out[0].note?out[0].note+'; ':'')+R.ocrFailed;
   return out;
 }
 function recFromContent(name, size, content){ var r=makeRec(name, size, null); Object.assign(r, content); r._content=content; r.status='done'; return r; }

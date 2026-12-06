@@ -1976,6 +1976,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // record -- redactHits, redactHeaderLines, redactBoundaryFound -- are populated on the
     // miss that fills the cache and cannot go stale while the key holds, so callers that
     // read those fields after calling it still see values consistent with the text.
+    /* @test-begin markdown-final */
     function fileMarkdown(f){
       var key=derivedKey(f);
       if(f._rawKey===key) return f._rawMd;
@@ -2030,11 +2031,11 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       for(var i=0;i<lines.length && candidates.length<maxLines;i++){
         var line=lines[i];
         if(HDR_DATE_RE.test(line) && HDR_AMOUNT_RE.test(line)){ boundaryFound=true; break; }
-        // a table block (buildMarkdown keeps statement tables in ``` blocks) is where the identity
+        // a table block (buildMarkdown keeps statement tables in fenced code blocks) is where the identity
         // header ends -- blanking its opening line or its column header would break the block and
         // lose the column names. (OCR pipe tables are still scanned: models sometimes put the
         // account holder's name and address in one.)
-        if(/^\s*```/.test(line)){ boundaryFound=true; break; }
+        if(/^\s*\x60{3}/.test(line)){ boundaryFound=true; break; }
         if(line.trim()) candidates.push({ index:i, text:line });
       }
       return { candidates:candidates, boundaryFound:boundaryFound };
@@ -2128,6 +2129,9 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // -- Math.round(n*100) per value, summed as integers, compared as integers -- never by
     // summing these doubles and testing equality, which will report false mismatches on
     // arithmetic that is actually correct.
+    // Header lines (name, address, account) are redacted only on a statement's own pages: a PDF or an image.
+    function headerRedactionApplies(f){ return f.type==='pdf' || f.type==='image'; }
+    /* @test-end */
     function parseMoneyCell(s){
       if(s==null) return null;
       var t=String(s).replace(/\s+/g,' ').trim();
@@ -2244,7 +2248,6 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
 
     // Header-line redaction only makes sense for statement layout: PDF-derived text (including
     // OCR output, which keeps type 'pdf') and OCR'd photos/scans of statements.
-    function headerRedactionApplies(f){ return f.type==='pdf' || f.type==='image'; }
 
     /* ============ LEDGER: ROWS, RECONCILIATION, PROVENANCE ============ */
     // Purpose: turn extracted statement text into transaction rows, then check those rows
@@ -7901,38 +7904,43 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         else { k.pages=p.pages; k.scanned=0; k.suspectText=false; k.suspectPages=[]; }
         return { name:name+' · '+p.id, content:k }; });
     }
-    // One line per ledger a file reads to, for tests/batch/run.js: status, row count, posted totals in
-    // cents and the names of failed checks. opts.ocr(rec) resolves to doOcrMac's { ok, text, pages, secs,
-    // message }; without it nothing goes to OCR. A file split into account ledgers reports each one.
-    async function batchReport(name, file, opts){
-      var ocr=opts && opts.ocr, out=[], c;
-      function report(rec, ledger, via){
-        var L=lgFileLedger(rec);
-        var posted=(L.rows||[]).filter(function(r){ return r.date && r.date!=='PENDING'; });
-        out.push({ ledger:ledger, status:L.status, note:L.note||'', docKind:L.docKind||'', type:c.type, pages:(c.pages||[]).length, scanned:c.scanned||0, suspect:!!c.suspectText, rows:(L.rows||[]).length,
-          credits:posted.reduce(function(t,r){ return t+(r.signed>0?r.signed:0); },0), debits:posted.reduce(function(t,r){ return t+(r.signed<0?-r.signed:0); },0), via:via,
-          failed:(L.checks||[]).filter(function(k){ return k.result==='break'; }).map(function(k){ return k.check; }) });
-      }
-      try{ c=await readFileContent(file); }
-      catch(e){ return [{ ledger:name, status:'error', note:String(e&&e.message||e), via:'text' }]; }
+    // The list records a file reads to, as the page makes them: one per file, or one per account or
+    // statement a combined PDF splits into. opts.ocr(rec) resolves to doOcrMac's { ok, text, pages, secs,
+    // message }; without it nothing goes to OCR. With it, a scan (needs-ocr) or a text layer that does not
+    // reconcile (fallbackOcr) is read again by OCR. Rejects as readFileContent does.
+    // Gives { content, recs:[[rec, name]], via:'text'|'ocr', ocrFailed:'OCR failed: ...' when OCR answered no }.
+    async function readRecords(name, file, opts){
+      var ocr=opts && opts.ocr, c=await readFileContent(file);
       var rec=recFromContent(name, file.size, c); rec.blob=file;
       var recs=c.children ? c.children.map(function(k){ return [recFromContent(k.name, file.size, k.content), k.name]; }) : [[rec, name]];
       var needsOcr=ocr && !c.children && lgFileLedger(rec).status==='needs-ocr';
       var fallback=ocr && !c.children && !needsOcr && !!fileOcrNeed(rec).fallbackOcr;
-      if(needsOcr || fallback){
-        var r=await ocr(rec);
-        if(!r || !r.ok){
-          // a fallback keeps its text reading: OCR failing does not make a read file unread
-          if(fallback){ report(rec, name, 'text'); out[0].note=(out[0].note?out[0].note+'; ':'')+'OCR failed: '+(r&&r.message||'no result'); return out; }
-          return [{ ledger:name, status:'needs-ocr', note:'OCR failed: '+(r&&r.message||'no result'), via:'ocr' }];
-        }
-        Object.assign(rec, { ocrMarkdown:r.text, ocrPages:r.pages||null, ocrSecs:r.secs, ocrStatus:'done', ocrProvider:'Mac OCR' });
-        var kids=r.pages && lgAccountChildren(c, name, r.pages, { ocrStatus:'done', ocrProvider:'Mac OCR', ocrSecs:r.secs });
-        recs=kids ? kids.map(function(k){ return [recFromContent(k.name, file.size, k.content), k.name]; }) : [[rec, name]];
-        recs.forEach(function(p){ report(p[0], p[1], 'ocr'); });
-        return out;
-      }
-      recs.forEach(function(p){ report(p[0], p[1], 'text'); });
+      if(!(needsOcr || fallback)) return { content:c, recs:recs, via:'text' };
+      var r=await ocr(rec);
+      // a fallback keeps its text reading: OCR failing does not make a read file unread
+      if(!r || !r.ok) return { content:c, recs:fallback ? [[rec, name]] : [], via:fallback ? 'text' : 'ocr', ocrFailed:'OCR failed: '+(r&&r.message||'no result') };
+      Object.assign(rec, { ocrMarkdown:r.text, ocrPages:r.pages||null, ocrSecs:r.secs, ocrStatus:'done', ocrProvider:'Mac OCR' });
+      var kids=r.pages && lgAccountChildren(c, name, r.pages, { ocrStatus:'done', ocrProvider:'Mac OCR', ocrSecs:r.secs });
+      recs=kids ? kids.map(function(k){ return [recFromContent(k.name, file.size, k.content), k.name]; }) : [[rec, name]];
+      return { content:c, recs:recs, via:'ocr' };
+    }
+    // One line per ledger a file reads to, for tests/batch/run.js: status, row count, posted totals in
+    // cents, the names of failed checks, the layout read, and whether OCR would be tried as a fallback
+    // (fallbackOcr: the text layer read but does not reconcile). opts as readRecords.
+    async function batchReport(name, file, opts){
+      var R;
+      try{ R=await readRecords(name, file, opts); }
+      catch(e){ return [{ ledger:name, status:'error', note:String(e&&e.message||e), via:'text' }]; }
+      if(!R.recs.length) return [{ ledger:name, status:'needs-ocr', note:R.ocrFailed, via:'ocr' }];
+      var c=R.content, out=R.recs.map(function(p){
+        var L=lgFileLedger(p[0]);
+        var posted=(L.rows||[]).filter(function(r){ return r.date && r.date!=='PENDING'; });
+        return { ledger:p[1], status:L.status, note:L.note||'', docKind:L.docKind||'', type:c.type, pages:(c.pages||[]).length, scanned:c.scanned||0, suspect:!!c.suspectText, rows:(L.rows||[]).length,
+          credits:posted.reduce(function(t,r){ return t+(r.signed>0?r.signed:0); },0), debits:posted.reduce(function(t,r){ return t+(r.signed<0?-r.signed:0); },0), via:R.via,
+          failed:(L.checks||[]).filter(function(k){ return k.result==='break'; }).map(function(k){ return k.check; }),
+          layout:L.layout||'', fallbackOcr:!!fileOcrNeed(p[0]).fallbackOcr };
+      });
+      if(R.ocrFailed) out[0].note=(out[0].note?out[0].note+'; ':'')+R.ocrFailed;
       return out;
     }
     function recFromContent(name, size, content){ var r=makeRec(name, size, null); Object.assign(r, content); r._content=content; r.status='done'; return r; }

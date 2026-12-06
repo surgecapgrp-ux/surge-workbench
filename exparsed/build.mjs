@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 
 const at = rel => fileURLToPath(new URL(rel, import.meta.url));
-export const REGIONS = ['providers', 'extraction', 'readers', 'common-words', 'csv', 'csv-reader', 'formats', 'markdown-build', 'md-rows', 'ledger', 'finalize', 'ownership', 'read-file'];  // page order
+export const REGIONS = ['providers', 'extraction', 'readers', 'common-words', 'csv', 'csv-reader', 'formats', 'markdown-build', 'markdown-final', 'md-rows', 'ledger', 'finalize', 'ownership', 'read-file'];  // page order
 const PAGE_ONLY = ['ai-calls'];  // differs between the two pages on purpose; never stamped
 const PAGES = {'exparsed/exparsed.html': at('./exparsed.html'), 'workbench/exparsed/index.html': at('../workbench/exparsed/index.html')};
 
@@ -60,7 +60,7 @@ export function check({pages = readPages(), read = source} = {}){
 }
 
 // null when exparsed/vendor/ (the headless copies of pdf.js, SheetJS and xmldom that run.js --node loads)
-// holds exactly the files SHA256SUMS lists, byte for byte, and its SheetJS is the copy both pages pin.
+// holds exactly the files SHA256SUMS lists, byte for byte, and its SheetJS and standard fonts are the copies both pages pin.
 export function vendorProblem(){
   const dir = at('./vendor/'), hash = (alg, f) => crypto.createHash(alg).update(fs.readFileSync(path.join(dir, f)));
   try {
@@ -75,11 +75,20 @@ export function vendorProblem(){
     const sri = 'sha384-' + hash('sha384', 'xlsx.full.min.js').digest('base64');
     const page = Object.entries(readPages()).find(([, html]) => !html.includes(`XLSX_SRI='${sri}'`));
     if(page) return `vendor/xlsx.full.min.js: not the SheetJS copy ${page[0]} pins in XLSX_SRI`;
+    // the standard fonts: each one both pages pin (PINNED, sha384) and nothing else
+    const fonts = fs.readdirSync(path.join(dir, 'pdfjs/standard_fonts')).filter(f => /\.(pfb|ttf)$/.test(f)).sort();
+    for(const [name, html] of Object.entries(readPages())){
+      const pins = [...html.matchAll(/'([\w-]+\.(?:pfb|ttf)) (sha384-[\w+/=]+)'/g)];
+      if(pins.map(m => m[1]).sort().join() !== fonts.join()) return `vendor/pdfjs/standard_fonts: not the ${pins.length} fonts ${name} pins`;
+      const off = pins.find(([, f, h]) => 'sha384-' + hash('sha384', 'pdfjs/standard_fonts/' + f).digest('base64') !== h);
+      if(off) return `vendor/pdfjs/standard_fonts/${off[1]}: not the font ${name} pins`;
+    }
   } catch(e){ return 'vendor/: ' + e.message; }
   return null;
 }
 
-if(process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)){
+// run as a script, not imported (a worker thread's argv[1] is not a file)
+if(process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)){
   const mode = process.argv[2];
   if(process.argv.length !== 3 || !['--write', '--check'].includes(mode)){
     process.stderr.write('usage: node exparsed/build.mjs --write | --check\n');

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { REGIONS, stamp, check, validateText } from '../../exparsed/build.mjs';
+import { REGIONS, stamp, check, validateText, vendorProblem } from '../../exparsed/build.mjs';
 
 const read = rel => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const exparsed = read('../exparsed/index.html');
@@ -70,6 +70,7 @@ test('both copies of exparsed carry exparsed/src/ byte for byte (build.mjs --che
   // Slice 1B: the 9 shared parser and OCR regions are edited in exparsed/src/ and stamped into both pages.
   // ai-calls differs on purpose (the workbench sends to the desk) and has no src/ file.
   assert.equal(check(), null, 'run: node exparsed/build.mjs --write');
+  assert.equal(vendorProblem(), null, 'exparsed/vendor/ must match SHA256SUMS and the pages\' XLSX_SRI and PINNED fonts');
 });
 
 test('build.mjs keeps $ patterns literal, catches a tampered region or stray marker, and rejects unsafe source', () => {

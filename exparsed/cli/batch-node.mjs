@@ -33,7 +33,10 @@ function createImageBitmap(blob){
 export function loadBatch(){
   const bad = vendorProblem(); if(bad) throw new Error(bad);
   // pdf.js logs its own warnings ("Warning: Cannot polyfill DOMMatrix", font notes) to console.log: batch output stays counts only
-  const log = console.log; console.log = (...x) => { if(!(typeof x[0] === 'string' && x[0].startsWith('Warning: '))) log(...x); };
+  if(!console.log.pdfjsWarnings){  // once per process: loadBatch may run again (tests, parseFiles)
+    const log = console.log; console.log = (...x) => { if(!(typeof x[0] === 'string' && x[0].startsWith('Warning: '))) log(...x); };
+    console.log.pdfjsWarnings = true;
+  }
   const pdfjsLib = require(V + 'pdfjs/pdf.min.js'), XLSX = require(V + 'xlsx.full.min.js');
   pdfjsLib.GlobalWorkerOptions.workerSrc = V + 'pdfjs/pdf.worker.min.js';  // Node runs it in-process
   const ctx = loadRegions({
@@ -41,6 +44,7 @@ export function loadBatch(){
     loadSheetJS: () => Promise.resolve(XLSX), DOMParser: xmlParser(require(V + 'xmldom/lib/index.js').DOMParser), createImageBitmap,
     options: () => ({ hf: true, hyph: true, head: false, page: false }),  // the page's checkbox defaults
     nextId: 1, File, Blob, URL, TextEncoder, setTimeout, clearTimeout,
+    $optRedact: { checked: true },  // the page's default; parseFiles sets it per call
   });
   return ctx;  // ctx.batchReport, and the readers under it (readFileContent) for tests
 }
