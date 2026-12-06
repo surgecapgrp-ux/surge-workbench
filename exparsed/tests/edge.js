@@ -1012,7 +1012,7 @@ print((r10.length===2 && r10[0].cents===263887 && r10[0].desc==='1056' && r10[1]
   function eq(name, got, want){ if(typeof got==='function'){ try{ got=got(); }catch(e){ print('FAIL '+name+'  threw '+e.message); return; } }
     var g=JSON.stringify(got), w=JSON.stringify(want); print((g===w?'PASS ':'FAIL ')+name+'  '+g); }
   if(typeof derivedKey==='undefined') globalThis.derivedKey=function(){ return '1'; };
-  if(typeof fileMarkdownFinal==='undefined') globalThis.fileMarkdownFinal=function(f){ return f.md||''; };
+  globalThis.fileMarkdownFinal=function(f){ return f.md||''; };   // these records carry their text in md, not as pages
   var PINS=["b832d5d4","2a400003","aed95d8a","2d91c090","e4571769","faa59c90","2d0dd38a","2c7ac95f","500f275f"];
   var NEW=['omittedRows','accountLink','opticalRepairs','reading','ocrPagesUsed'], RAW={ redact:false, compact:false };
   function R(date, signed, balance, desc){ return { date:date, signed:signed, cents:Math.abs(signed), section:signed<0?'elec':'dep', desc:desc||'SYNTHETIC '+date, page:1, balance:balance==null?null:balance }; }
@@ -1087,7 +1087,7 @@ print((r10.length===2 && r10[0].cents===263887 && r10[0].desc==='1056' && r10[1]
 (function(){
   function eq(name, got, want){ var g=JSON.stringify(got), w=JSON.stringify(want); print((g===w?'PASS ':'FAIL ')+name+'  '+g); }
   if(typeof derivedKey==='undefined') globalThis.derivedKey=function(){ return '1'; };
-  if(typeof fileMarkdownFinal==='undefined') globalThis.fileMarkdownFinal=function(f){ return f.md||''; };
+  globalThis.fileMarkdownFinal=function(f){ return f.md||''; };   // these records carry their text in md, not as pages
   var RAW={ redact:false, compact:false };
   function R(date, signed){ return { date:date, signed:signed, cents:Math.abs(signed), section:'dep', desc:'CARD SETTLEMENT '+date, page:1, balance:null }; }
   function stmt(name, start, end, rows){ return { name:name, type:'csv', _ledgerKey:derivedKey({})+':0', _ledger:{ fileName:name, cls:'statement', status:'verified', account:'900001234',

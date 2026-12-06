@@ -160,7 +160,7 @@ async function run(dir, outFile, opts) {
       'exparsed.html: closing "})();" of the main script not found; update HOOK placement',
     );
   const page = path.join(path.dirname(outFile), ".exparsed-hooked.html");
-  fs.writeFileSync(
+  if (!opts.node) fs.writeFileSync(
     page,
     html.slice(0, end) +
       HOOK +
@@ -198,7 +198,12 @@ async function run(dir, outFile, opts) {
   let browser, served = null;
   try {
     // --node: batchReport on exparsed/src/ in this process (cli/batch-node.mjs), no browser
-    const batch = opts.node && (await import("../../cli/batch-node.mjs")).loadBatch().batchReport;
+    const threads = opts.node && opts.workers > 1;
+    const batch = opts.node && !threads && (await import("../../cli/batch-node.mjs")).loadBatch().batchReport;
+    if (threads) {
+      const bad = (await import("../../build.mjs")).vendorProblem();
+      if (bad) throw new Error(bad);
+    }
     if (!opts.node) {
       try {
         browser = await chromium.launch({ channel: "chrome" });
@@ -211,6 +216,7 @@ async function run(dir, outFile, opts) {
     const url = served ? served.url : "file://" + path.resolve(page),
       limit = opts.ocr ? 600e3 : 120e3;
     const open = async () => {
+      if (threads) return nodeThread();
       if (opts.node) return null;
       const p = await browser.newPage();
       await p.goto(url);
@@ -229,7 +235,7 @@ async function run(dir, outFile, opts) {
         const timer = new Promise((r) => (tid = setTimeout(() => r(null), limit)));
         try {
           res = await Promise.race([
-            opts.node ? batch(path.basename(f), new File([fs.readFileSync(f)], path.basename(f)), {}) : p.evaluate(
+            threads ? p.read(f) : opts.node ? batch(path.basename(f), new File([fs.readFileSync(f)], path.basename(f)), {}) : p.evaluate(
               ([n, b, o]) => window.__exparsed(n, b, o),
               [
                 path.basename(f),
@@ -276,8 +282,32 @@ async function run(dir, outFile, opts) {
   } finally {
     if (browser) await browser.close().catch(() => {});
     if (served) await served.close();
-    fs.rmSync(page, { force: true });
+    if (!opts.node) fs.rmSync(page, { force: true });
   }
+}
+
+// --node --workers N: one worker thread per worker, each with its own batchReport (pdf.js and SheetJS
+// run on the thread that calls them, so threads are what use more than one core). read(f) resolves to
+// batchReport's lines; close() ends the thread, which is also how a timed-out file is stopped.
+function nodeThread() {
+  const { Worker } = require("worker_threads");
+  const w = new Worker(`
+    const { parentPort } = require("worker_threads"), fs = require("fs"), path = require("path");
+    import(${JSON.stringify(require("url").pathToFileURL(path.join(__dirname, "..", "..", "cli", "batch-node.mjs")).href)}).then((m) => {
+      const batch = m.loadBatch().batchReport;
+      parentPort.on("message", async (f) => {
+        const name = path.basename(f);
+        try { parentPort.postMessage(await batch(name, new File([fs.readFileSync(f)], name), {})); }
+        catch (e) { parentPort.postMessage([{ ledger: name, status: "error", note: String(e && e.message).split("\\n")[0] }]); }
+      });
+    });`, { eval: true });
+  let wait = null;
+  w.on("message", (m) => { const r = wait; wait = null; if (r) r.resolve(m); });
+  w.on("error", (e) => { const r = wait; wait = null; if (r) r.reject(e); });
+  return {
+    read: (f) => new Promise((resolve, reject) => { wait = { resolve, reject }; w.postMessage(f); }),
+    close: () => w.terminate(),
+  };
 }
 
 // Copies inbox files into CORPUS/REGRESSION. An identical file already there is skipped; a
