@@ -403,7 +403,10 @@ function lgBuild(f){
         textL=lgRowsRank(colL)>lgRowsRank(prL)||(lgRowsRank(colL)===lgRowsRank(prL)&&stmtLike)?colL:prL;
       } else textL=colL;
       if(/Printed from/i.test(firstText) && textL.cls!=='printout') textL.note='printed-from header but no activity table found';
-      if(textL.rows && textL.rows.length){ if(!textL.checks) lgFinalize(textL); }
+      if(textL.rows && textL.rows.length){
+        if(!textL.checks) lgFinalize(textL);
+        if(textL===colL && colL.multiDate && colL.status!=='verified'){ var lastL=lgLastDateReading(tp, colL); if(lastL) textL=lastL; }
+      }
       // A period with no activity ("Beginning Balance on May 1 $ 136.00" / "Ending Balance on May 31,
       // 2026 $ 136.00", nothing between -- U.S. Bank) is a statement with no rows, not an unread one.
       else if(textL.cls==='statement' && textL.period && textL.summary && textL.summary.beginning!=null && textL.summary.beginning===textL.summary.ending
@@ -1349,6 +1352,22 @@ function lgClassify(diff, rows){
   for(var j=0;j<rows.length;j++){ var c=rows[j].cents, need=a-c; if(need>0 && seen[need]) return 'CONVERSION (equals two rows: '+lgFmt(need)+' + '+lgFmt(c)+', dropped/duplicate?)'; seen[c]=1; }
   return 'BREAK';
 }
+// A columnar table whose rows print two dates (posted and effective) is read by the first; some banks'
+// daily balances follow the second. The whole table is read again by its last date column (never row
+// by row), and that reading is taken only when its daily balances now all tie where they broke, it
+// has the same rows, no check that passed now breaks, and it breaks less. -> the reading, or null.
+function lgLastDateReading(tp, A){
+  var daily=function(X){ return (X.checks||[]).filter(function(c){ return /daily roll-forward/.test(c.check); })[0]; };
+  if(!daily(A) || daily(A).result!=='break') return null;
+  var B=lgParseColumnar(tp, { lastDate:true });
+  if(!B.rows || B.rows.length!==A.rows.length) return null;
+  lgFinalize(B);
+  var passed=(A.checks||[]).filter(function(c){ return c.result==='pass'; }).map(function(c){ return c.check; });
+  if(!daily(B) || daily(B).result!=='pass' || (B.checks||[]).some(function(c){ return c.result==='break' && passed.indexOf(c.check)>=0; })) return null;
+  if(!(lgBreakTotal(B)<lgBreakTotal(A))) return null;
+  B.note=(B.note?B.note+'; ':'')+'dates read from the last date column: the daily balances follow it';
+  return B;
+}
 function lgIntegrity(L){
   var checks=[];
   if(L.cls==='statement'){
@@ -1419,7 +1438,31 @@ function lgIntegrity(L){
       if(others.length && others.every(function(k){ return !S.sections[k]; }) && dt===e.total && (e.count==null || dr.length===e.count)) dirCover[sk[0]]=[sk[0]].concat(others);
     });
     var covered=[].concat.apply([], Object.keys(dirCover).map(function(k){ return dirCover[k].slice(1); }));
+    // Several summary lines in a direction that do not match the sections they are named after can
+    // still each be the sum of whole sections the bank lists apart. Taken only when exactly one way of
+    // giving every section of the direction to one summary line matches every line to the cent (and
+    // its count when printed); otherwise the sections are checked by their own names, as before.
+    var part={};
+    ['credit','debit'].forEach(function(kd){
+      var isK=function(k){ return (LG_CREDIT_KEYS.indexOf(k)>=0)===(kd==='credit'); };
+      var sk=Object.keys(S.sections||{}).filter(function(k){ return isK(k) && S.sections[k] && S.sections[k].total!=null && dirCover[k]==null; });
+      var rk=Object.keys(byKey).filter(function(k){ return isK(k) && keys.indexOf(k)>=0 && covered.indexOf(k)<0 && !dirCover[k]; });
+      if(sk.length<2 || !rk.length || Math.pow(sk.length, rk.length)>4096) return;
+      var tot={}, cnt={}; rk.forEach(function(k){ tot[k]=byKey[k].reduce(function(s,r){ return s+(r.kind===kd||r.mixed?r.cents:-r.cents); },0); cnt[k]=byKey[k].length; });
+      function fits(asg){ return sk.every(function(s, si){ var m=rk.filter(function(_, j){ return asg[j]===si; });
+        return m.reduce(function(a,k){ return a+tot[k]; },0)===S.sections[s].total && (S.sections[s].count==null || m.reduce(function(a,k){ return a+cnt[k]; },0)===S.sections[s].count); }); }
+      if(fits(rk.map(function(k){ return sk.indexOf(k); })) && rk.every(function(k){ return sk.indexOf(k)>=0; })) return;   // the names already match
+      var hit=null, n=0;
+      for(var i=0;i<Math.pow(sk.length, rk.length) && n<2;i++){
+        var x=i, asg=rk.map(function(){ var d=x%sk.length; x=Math.floor(x/sk.length); return d; });
+        if(fits(asg)){ n++; hit=asg; } }
+      if(n!==1) return;
+      sk.forEach(function(s, si){ part[s]=rk.filter(function(_, j){ return hit[j]===si; }); });
+      part[kd]=rk.concat(sk);
+    });
+    var partDone=(part.credit||[]).concat(part.debit||[]);
     keys.forEach(function(k){
+      if(partDone.indexOf(k)>=0) return;
       // (net of any row against the section's direction: a fee waiver in the fee list -- Huntington)
       var rs=byKey[k]||[], skd=LG_CREDIT_KEYS.indexOf(k)>=0?'credit':'debit', tot=rs.reduce(function(s,r){return s+(r.kind===skd||r.mixed?r.cents:-r.cents);},0), exp=S.sections[k];
       if(covered.indexOf(k)>=0) return;
@@ -1433,6 +1476,9 @@ function lgIntegrity(L){
         detail:'rows '+rs.length+(exp.count!=null?'/'+exp.count:'')+', '+lgFmt(tot)+' vs '+lgFmt(exp.total)+(okT?'':' (diff '+lgFmt(tot-exp.total)+', '+lgClassify(tot-exp.total,rs)+')'),
         page:(!okT||!okN)&&rs[0]?rs[0].page:null });
     });
+    Object.keys(part).forEach(function(s){ if(s==='credit' || s==='debit') return;
+      var e=S.sections[s], cr=L.rows.filter(function(r){ return part[s].indexOf(r.section)>=0; });
+      checks.push({ check:'section total vs summary', section:s, result:'pass', detail:'rows '+cr.length+(e.count!=null?'/'+e.count:'')+', '+lgFmt(e.total)+' (summary line covers sections '+(part[s].join(' + ')||'none')+'; the only grouping of the sections that matches every summary line)' }); });
     var net=L.rows.reduce(function(s,r){return s+r.signed;},0);
     if(S.beginning!=null && S.ending!=null){
       var rf=S.beginning+net;

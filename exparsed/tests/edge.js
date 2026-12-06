@@ -1123,3 +1123,42 @@ print((r10.length===2 && r10[0].cents===263887 && r10[0].desc==='1056' && r10[1]
   var got=JSON.stringify([W3.status, W3.note, W1.note]), want=JSON.stringify(['unparsed', 'no transaction table found in 3 sheets', 'no transaction table found in 1 sheet']);
   print((got===want?'PASS ':'FAIL ')+'E45 workbook with no transaction table gets a note  '+got);
 })();
+
+// ---- E46: a table whose rows print two dates (posted, effective) is read again, as a whole, by the
+// last date column only when that clears the daily balances it broke and nothing that passed breaks.
+(function(){
+  function twoDate(days){ return { type:'pdf', name:'t.pdf', pages:[{ hasText:true, lines:[
+    L([at('Statement Period 07/01/26 - 07/31/26',65)]),
+    L([at('Beginning Balance',65),R(560)('1,000.00')]),
+    L([at('Deposits and Credits',65),R(560)('300.00')]),
+    L([at('Withdrawals and Debits',65),R(560)('150.00')]),
+    L([at('Ending Balance',65),R(560)('1,150.00')]),
+    L([at('Deposits and Other Credits',65)]),
+    L([at('POSTED',65),at('EFFECTIVE',110),at('DESCRIPTION',170),R(450)('AMOUNT')]),
+    L([at('07/03',65),at('07/02',110),at('CARD SETTLEMENT',170),R(450)('200.00')]),
+    L([at('07/07',65),at('07/06',110),at('CARD SETTLEMENT',170),R(450)('100.00')]),
+    L([at('Withdrawals and Other Debits',65)]),
+    L([at('POSTED',65),at('EFFECTIVE',110),at('DESCRIPTION',170),R(450)('AMOUNT')]),
+    L([at('07/01',65),at('07/01',110),at('ACH PAYMENT',170),R(450)('100.00')]),
+    L([at('07/06',65),at('07/03',110),at('TRANSFER OUT',170),R(450)('50.00')]),
+    L([at('Daily Balance Summary',65)]),
+    L([at('Date',65),at('Balance',200)]) ].concat(days.map(function(d){ return L([at(d[0],65),R(250)(d[1])]); })) }] }; }
+  var good=lgBuild(twoDate([['07/01','900.00'],['07/02','1,100.00'],['07/03','1,050.00'],['07/06','1,150.00']]));
+  var bad=lgBuild(twoDate([['07/01','900.00'],['07/02','1,111.00'],['07/03','1,050.00'],['07/06','1,150.00']]));
+  var dates=function(X){ return X.rows.map(function(r){ return r.date; }).sort().join(','); };
+  print((good.status==='verified' && dates(good)==='2026-07-01,2026-07-02,2026-07-03,2026-07-06' && /last date column/.test(good.note||'') ? 'PASS ':'FAIL ')+'E46 two-date table read by the effective date when the daily balances follow it  '+good.status+' '+dates(good));
+  print((bad.status==='breaks' && dates(bad)==='2026-07-01,2026-07-03,2026-07-06,2026-07-07' && !/last date column/.test(bad.note||'') ? 'PASS ':'FAIL ')+'E46 kept on the posted date when the last date column still breaks  '+bad.status+' '+dates(bad));
+})();
+
+// ---- E47: summary lines that do not match the sections they are named after are taken as groups of
+// whole sections only when exactly one grouping matches every line to the cent.
+(function(){
+  function mk(secs, sum){ var rows=[], d=0; Object.keys(secs).forEach(function(k){ secs[k].forEach(function(c){ d+=c; rows.push({ date:'2026-03-1'+rows.length, cents:c, signed:-c, kind:'debit', section:k, desc:'X', page:1, balance:null }); }); });
+    var S={ beginning:100000, ending:100000-d, sections:{} }; Object.keys(sum).forEach(function(k){ S.sections[k]={ total:sum[k] }; });
+    return lgFinalize({ cls:'statement', period:{ start:'2026-03-01', end:'2026-03-31' }, rows:rows, daily:{}, summary:S, unclaimed:[] }); }
+  var sec=function(X){ return X.checks.filter(function(c){ return c.check==='section total vs summary'; }).map(function(c){ return c.result; }).join(','); };
+  var U=mk({ elec:[20000,10000], chk:[10000], wd:[5000] }, { chk:30000, elec:15000 });
+  var A=mk({ elec:[20000], chk:[10000], wd:[10000] }, { chk:20000, elec:20000 });
+  print((sec(U)==='pass,pass' && U.checks.some(function(c){ return /only grouping/.test(c.detail||''); }) ? 'PASS ':'FAIL ')+'E47 the one grouping of sections that matches every summary line passes  '+sec(U));
+  print((/break/.test(sec(A)) && !A.checks.some(function(c){ return /only grouping/.test(c.detail||''); }) ? 'PASS ':'FAIL ')+'E47 two groupings that both match: checked by name, still breaks  '+sec(A));
+})();

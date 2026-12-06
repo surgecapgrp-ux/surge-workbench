@@ -583,7 +583,7 @@ function lgSettleSigns(rows, opening){
 // the rows when the statement prints no period lgFindPeriod or the summary's dated balances give.
 function lgParseColumnar(pages, opts){
   var acct=null, prevAsOf=null, begAsOf=null, curAsOf=null, begOn=null, endOn=null, carry=null, mainAcct=null, otherAcct=null, pendBal=null, aboveDesc=null, share=null, shareName=null, shareStart=0, droppedShare=null;
-  var rows=[], summary={ sections:{} }, daily={}, dailyOrder=[], pageMarks=[], unclaimed=[], sumParentX=null, pendDated=null, hdrAt=null;
+  var rows=[], summary={ sections:{} }, daily={}, dailyOrder=[], pageMarks=[], unclaimed=[], sumParentX=null, pendDated=null, hdrAt=null, multiDate=0;
   function pageText(pg){ return (pg.lines||[]).map(function(l){ return l.text; }).join('\n'); }
   // The period is looked for on the first two pages. Text further on is the fallback, taken only
   // when the summary's dated balance lines give none: a promotion inserted at the back ("Offer valid
@@ -1067,8 +1067,10 @@ function lgParseColumnar(pages, opts){
           // except in KeyBank's fee table ("Quantity | Unit Charge | total"), where it is the amount
           if(!sec.lastFig && monsS.length>=2 && items[items.length-1]===amt && items[items.length-2]===monsS[monsS.length-2]){ bal=amt; amt=monsS[monsS.length-2]; }
         }
-        var dateIt=null;
-        for(var q=0;q<items.length;q++){ if(lgDateTok(items[q].s)){ if(!dateIt || (cols && cols.paid && items[q]!==amt)) dateIt=items[q]; if(!(cols && cols.paid)) break; } }
+        var dateIt=null, lastDate=(cols && cols.paid) || (opts && opts.lastDate);
+        for(var q=0;q<items.length;q++){ if(lgDateTok(items[q].s)){ if(!dateIt || (lastDate && items[q]!==amt)) dateIt=items[q]; if(!lastDate) break; } }
+        // a row that prints two dates (posted, effective): lgBuild may read the whole table again by the last one
+        if(amt && items.filter(function(it){ return it!==amt && lgDateTok(it.s); }).length>=2) multiDate++;
         if(amt && dateIt){
           var desc=lgNorm(items.filter(function(it){ return it!==amt && it!==dateIt && it!==bal; }).map(function(it){return it.s;}).join(' '));
           var br=lgBalanceRow(desc);
@@ -1147,6 +1149,7 @@ function lgParseColumnar(pages, opts){
   if(otherAcct) note=(note?note+'; ':'')+'a second account in this file (...'+otherAcct.slice(-4)+') was not read';
   if(droppedShare) note=(note?note+'; ':'')+'the savings share ('+droppedShare+') printed before the checking share was not read';
   if(note) L.note=note;
+  if(multiDate) L.multiDate=multiDate;
   return L;
 }
 
