@@ -5581,6 +5581,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       return changed ? Object.assign({}, base, { lines:lines }) : base;
     }
     /* @test-end */
+    /* @test-begin readers */
     function extract(file){
       return pdfWorkerReady().then(function(){ return file.arrayBuffer(); }).then(function(buf){ return pdfjsLib.getDocument({
         data:new Uint8Array(buf),
@@ -5745,6 +5746,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         rec.pages=[]; rec.scanned=0;
       });
     }
+    /* @test-end */
 
     // Legibility detection for broken ToUnicode maps. Ordered by how directly each signal
     // reflects the actual failure mechanism:
@@ -5913,6 +5915,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     }
     /* @test-end */
 
+    /* @test-begin csv-reader */
     function extractCsv(file, rec, forcedDelim){
       return file.arrayBuffer().then(function(buf){
         var text=decodeText(buf);
@@ -5925,6 +5928,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         rec.parsedLedger=lgFromTableRows(rows, 'csv-transactions');
       });
     }
+    /* @test-end */
 
     // SheetJS handles the XLSX/XLS/ODS binary/XML unpacking. Loaded lazily on first use
     // so users who only drop PDFs pay no bundle cost.
@@ -5947,6 +5951,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       return _xlsxLoad;
     }
 
+    /* @test-begin formats */
     function extractSpreadsheet(file, rec){
       return loadSheetJS().then(function(XLSX){
         return file.arrayBuffer().then(function(buf){
@@ -6039,7 +6044,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         if(data && Array.isArray(data.files) && data.exportedAt && data.files.some(function(x){ return x && x.markdown!=null; })){
           rec.children=data.files.filter(function(x){ return x && x.name; }).map(function(x){
             var c={ name:x.name, markdown:x.markdown||'', ledgerMarkdown:x.markdown||'', provenance:x.provenance||null };
-            // a JSON file travels inside the export as a ```json block: read its transactions again
+            // a JSON file travels inside the export as a fenced json code block: read its transactions again
             var jm=/^```json\n([\s\S]*)\n```$/.exec(c.markdown);
             if(jm){ try{ c.parsedLedger=lgFromJsonTransactions(JSON.parse(jm[1])); }catch(e){} }
             return c;
@@ -6153,6 +6158,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         rec.parsedLedger=lgFromCamt(doc) || lgFromOfx(doc) || lgFromDecisionLogicXml(doc);
       }
     }
+    /* @test-end */
 
     /* @test-begin markdown-build */
     /* ============ MARKDOWN BUILD ============ */
@@ -11903,6 +11909,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
                rowCount:0, sheetCount:0, mergeCount:0, delim:null, nodeCount:0, xmlError:false, ocrMarkdown:null, ocrStatus:null, ocrSecs:null,
                ocrUsage:null, ocrLive:'', ocrErrorFull:null, ocrProvider:null, redactHeaderLines:null, redactHits:null, redactBoundaryFound:null, rev:0 };
     }
+    /* @test-begin read-file */
     // A file's content: everything read from its bytes (type, pages, text, a ledger it carries, the
     // files or accounts it holds) and nothing about its row in the list (status, OCR progress,
     // selection). readFileContent(file) gives a Promise of it; the Promise rejects when the file cannot
@@ -11929,6 +11936,41 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         else { k.pages=p.pages; k.scanned=0; k.suspectText=false; k.suspectPages=[]; }
         return { name:name+' · '+p.id, content:k }; });
     }
+    // One line per ledger a file reads to, for tests/batch/run.js: status, row count, posted totals in
+    // cents and the names of failed checks. opts.ocr(rec) resolves to doOcrMac's { ok, text, pages, secs,
+    // message }; without it nothing goes to OCR. A file split into account ledgers reports each one.
+    async function batchReport(name, file, opts){
+      var ocr=opts && opts.ocr, out=[], c;
+      function report(rec, ledger, via){
+        var L=lgFileLedger(rec);
+        var posted=(L.rows||[]).filter(function(r){ return r.date && r.date!=='PENDING'; });
+        out.push({ ledger:ledger, status:L.status, note:L.note||'', docKind:L.docKind||'', type:c.type, pages:(c.pages||[]).length, scanned:c.scanned||0, suspect:!!c.suspectText, rows:(L.rows||[]).length,
+          credits:posted.reduce(function(t,r){ return t+(r.signed>0?r.signed:0); },0), debits:posted.reduce(function(t,r){ return t+(r.signed<0?-r.signed:0); },0), via:via,
+          failed:(L.checks||[]).filter(function(k){ return k.result==='break'; }).map(function(k){ return k.check; }) });
+      }
+      try{ c=await readFileContent(file); }
+      catch(e){ return [{ ledger:name, status:'error', note:String(e&&e.message||e), via:'text' }]; }
+      var rec=recFromContent(name, file.size, c); rec.blob=file;
+      var recs=c.children ? c.children.map(function(k){ return [recFromContent(k.name, file.size, k.content), k.name]; }) : [[rec, name]];
+      var needsOcr=ocr && !c.children && lgFileLedger(rec).status==='needs-ocr';
+      var fallback=ocr && !c.children && !needsOcr && !!fileOcrNeed(rec).fallbackOcr;
+      if(needsOcr || fallback){
+        var r=await ocr(rec);
+        if(!r || !r.ok){
+          // a fallback keeps its text reading: OCR failing does not make a read file unread
+          if(fallback){ report(rec, name, 'text'); out[0].note=(out[0].note?out[0].note+'; ':'')+'OCR failed: '+(r&&r.message||'no result'); return out; }
+          return [{ ledger:name, status:'needs-ocr', note:'OCR failed: '+(r&&r.message||'no result'), via:'ocr' }];
+        }
+        Object.assign(rec, { ocrMarkdown:r.text, ocrPages:r.pages||null, ocrSecs:r.secs, ocrStatus:'done', ocrProvider:'Mac OCR' });
+        var kids=r.pages && lgAccountChildren(c, name, r.pages, { ocrStatus:'done', ocrProvider:'Mac OCR', ocrSecs:r.secs });
+        recs=kids ? kids.map(function(k){ return [recFromContent(k.name, file.size, k.content), k.name]; }) : [[rec, name]];
+        recs.forEach(function(p){ report(p[0], p[1], 'ocr'); });
+        return out;
+      }
+      recs.forEach(function(p){ report(p[0], p[1], 'text'); });
+      return out;
+    }
+    /* @test-end */
     function recFromContent(name, size, content){ var r=makeRec(name, size, null); Object.assign(r, content); r._content=content; r.status='done'; return r; }
     // A re-imported export becomes one record per file it contains, in its place in the list.
     function expandChildren(parent){
