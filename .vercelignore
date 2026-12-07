@@ -1,0 +1,13 @@
+workbench/
+review-desk/
+docs/
+.github/
+exparsed/vendor/
+exparsed/tests/
+exparsed/cli/
+exparsed/src/
+exparsed/underwriting/
+*.md
+.private-fixtures/
+private-data/
+exports/

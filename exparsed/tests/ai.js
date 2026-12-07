@@ -244,7 +244,7 @@ var rv=uwReviewJudgments(prevP, 'abc', [
   { question_id:'Q-character-1', type:'character', tag:'LOW', failure_mode:'CAPACITY', text:' cleared every pull ' } ]);
 T('A19 every underwriter answer (debit, credit, core operation, character) carries answered_by "reviewer"',
   rv.answers.length===6 && ['Q-debit-1','Q-credit-1','Q-credit-2','Q-core-1','Q-character-1'].every(function(id){ return byId(rv.answers, id).answered_by==='reviewer'; })
-  && JSON.stringify(byId(rv.answers, 'Q-core-1'))==='{"question_id":"Q-core-1","answered_by":"reviewer","text":"Restaurant"}'
+  && JSON.stringify(byId(rv.answers, 'Q-core-1'))==='{"question_id":"Q-core-1","answered_by":"reviewer","text":"Restaurant","prior_model":{"text":"model read"}}'
   && JSON.stringify(byId(rv.answers, 'Q-credit-2'))==='{"question_id":"Q-credit-2","answered_by":"reviewer","tag":"REV_WIRE","reason":"underwriter"}'
   && byId(rv.answers, 'Q-character-1').reason==='underwriter' && byId(rv.answers, 'Q-debit-1').funder==='BlueOak', rv);
 T('A19b untouched earlier answers pass through as they were, and prev is not changed',
@@ -305,3 +305,83 @@ uwUnderwrite('claude', cfgC, 'P', engineProv, fakeJudge([sp1, sp2, sc1, sc2]), f
     && JSON.stringify(o.judgments.answers)==='[{"question_id":"Q-debit-1","tag":"RENT","answered_by":"model"},{"question_id":"Q-character-1","tag":"LOW","failure_mode":"CAPACITY","text":"b","answered_by":"model"}]',
     [seenP, o, pSteps]);
 });
+
+// A23 document questions in the queue; model and applied answers listed after open ones
+var DQ={ ok:true, questions:{ ledger_sha256:'abc', documents:[{ doc_id:'contract.pdf', text:'Daily payment $250.00 to Example Funding LLC', truncated:true }],
+  questions:[{ question_id:'Q-doc-1', type:'document', doc_id:'contract.pdf', kind:'funding_contract', default:'UNRELATED', allowed:['CONTRACT','PAYOFF','HOLDBACK','UNRELATED'] },
+    { question_id:'Q-debit-1', type:'debit_group', descriptor:'ACME', txn_ids:['T1'], sample_descriptions:['ACME'], default:'OTHER', allowed:['MCA','OTHER'] },
+    { question_id:'Q-debit-2', type:'debit_group', descriptor:'BETA', txn_ids:['T2'], sample_descriptions:['BETA'], default:'OTHER', allowed:['MCA','OTHER'] }] },
+  audit:{ questions_open:['Q-doc-1'] } };
+var dq=uwQueue(DQ, { answers:[{ question_id:'Q-debit-2', tag:'OTHER', answered_by:'reviewer' }, { question_id:'Q-debit-1', tag:'MCA', answered_by:'model' }] });
+T('A23 queue lists document questions with their text, then model answers, then applied ones',
+  dq.map(function(x){ return x.question_id; }).join()==='Q-doc-1,Q-debit-1,Q-debit-2' && dq[0].type==='document' && dq[0].title==='Read the funding contract'
+  && dq[0].docId==='contract.pdf' && dq[0].truncated===true && /Daily payment/.test(dq[0].docText) && dq[0].tags.join()==='CONTRACT,PAYOFF,HOLDBACK,UNRELATED'
+  && dq[1].model.tag==='MCA' && !dq[1].applied && dq[2].applied.tag==='OTHER' && !dq[2].model && uwQueue(DQ).length===1, dq);
+
+// A24 document answers: only the keys each classification needs
+var dj=uwReviewJudgments(null, 'abc', [
+  { question_id:'Q-doc-1', type:'document', tag:'CONTRACT', funder:' Example Funding LLC ', amount:' 250.00 ', frequency:'daily', quote:'Daily payment $250.00', good_through:'2026-12-01', date_quote:'x' },
+  { question_id:'Q-doc-2', type:'document', tag:'PAYOFF', funder:'F', amount:'1,000.00', quote:'$1,000.00', good_through:' 2026-12-31 ', date_quote:'through 12/31/2026', frequency:'weekly' },
+  { question_id:'Q-doc-3', type:'document', tag:'PAYOFF', funder:'F', amount:'1', quote:'q', good_through:' ', date_quote:'d' },
+  { question_id:'Q-doc-4', type:'document', tag:'HOLDBACK', funder:'H', amount:'50', frequency:'weekly', quote:'$50' },
+  { question_id:'Q-doc-5', type:'document', tag:'UNRELATED', funder:'X', amount:'1', quote:'q' },
+  { question_id:'Q-doc-6', type:'document', tag:'' } ]);
+T('A24 document answers: CONTRACT/HOLDBACK carry frequency, PAYOFF a date only when given, UNRELATED the tag alone, blank dropped',
+  JSON.stringify(byId(dj.answers,'Q-doc-1'))==='{"question_id":"Q-doc-1","answered_by":"reviewer","tag":"CONTRACT","funder":"Example Funding LLC","terms":{"amount":"250.00","quote":"Daily payment $250.00","frequency":"daily"},"reason":"underwriter"}'
+  && JSON.stringify(byId(dj.answers,'Q-doc-2').terms)==='{"amount":"1,000.00","quote":"$1,000.00","good_through":"2026-12-31","date_quote":"through 12/31/2026"}'
+  && JSON.stringify(byId(dj.answers,'Q-doc-3').terms)==='{"amount":"1","quote":"q"}'
+  && byId(dj.answers,'Q-doc-4').terms.frequency==='weekly'
+  && JSON.stringify(byId(dj.answers,'Q-doc-5'))==='{"question_id":"Q-doc-5","answered_by":"reviewer","tag":"UNRELATED","reason":"underwriter"}'
+  && !byId(dj.answers,'Q-doc-6') && dj.answers.length===5, dj);
+
+// A25 reviewer_reason: one line, trimmed, at most 300 characters; blank leaves no key
+var rr=uwReviewJudgments(null, 'abc', [{ question_id:'Q-debit-1', tag:'OTHER', reviewer_reason:'  payee is\n  a vendor  ' },
+  { question_id:'Q-debit-2', tag:'OTHER', reviewer_reason:' '+new Array(400).join('a')+' ' }, { question_id:'Q-debit-3', tag:'OTHER', reviewer_reason:'   ' }]);
+T('A25 reviewer_reason is collapsed to one line, trimmed, capped at 300; blank is dropped',
+  byId(rr.answers,'Q-debit-1').reviewer_reason==='payee is a vendor' && byId(rr.answers,'Q-debit-2').reviewer_reason.length===300
+  && !('reviewer_reason' in byId(rr.answers,'Q-debit-3')) && uwReviewerReason(null)==='', rr);
+
+// A26 prior_model: the replaced model answer is kept, and survives later reviewer edits
+var m0={ ledger_sha256:'abc', answers:[{ question_id:'Q-doc-1', tag:'CONTRACT', funder:'M', terms:{ amount:'9', quote:'q', frequency:'daily' }, reason:'r', answered_by:'model' }] };
+var e1=uwReviewJudgments(m0, 'abc', [{ question_id:'Q-doc-1', type:'document', tag:'HOLDBACK', funder:'H', amount:'5', frequency:'weekly', quote:'$5' }]);
+var e2=uwReviewJudgments(e1, 'abc', [{ question_id:'Q-doc-1', type:'document', tag:'UNRELATED', reviewer_reason:'no terms' }]);
+var pm1=byId(e1.answers,'Q-doc-1').prior_model, pm2=byId(e2.answers,'Q-doc-1').prior_model;
+T('A26 prior_model keeps the model answer (no provenance keys), unchanged across repeated reviewer edits',
+  !!pm1 && pm1.tag==='CONTRACT' && pm1.funder==='M' && pm1.terms.amount==='9' && pm1.reason==='r' && !('answered_by' in pm1)
+  && JSON.stringify(pm2)===JSON.stringify(pm1) && pm2.terms!==pm1.terms && byId(e2.answers,'Q-doc-1').tag==='UNRELATED' && byId(e2.answers,'Q-doc-1').reviewer_reason==='no terms'
+  && m0.answers[0].terms.amount==='9' && !('prior_model' in byId(uwReviewJudgments(null,'abc',[{ question_id:'Q-x', tag:'OTHER' }]).answers,'Q-x')), [pm1, pm2]);
+
+// A27 read_packet: summary counts, each section, unknown section, no packet
+var PK={ applications:[{ file:'a.pdf' }], voidedChecks:[], idDocs:[{ file:'id.pdf' }], funderDocs:[], arAging:[], crossDocChecks:[{ check:'ID expiry', result:'pass', detail:'not expired', evidence:[] }] };
+var pks=JSON.parse(uwRunTool('read_packet', { section:'summary' }, { packet:PK }));
+T('A27 read_packet returns counts, sections, and errors for an unknown section or no packet',
+  pks.applications===1 && pks.idDocs===1 && pks.crossDocChecks===1 && pks.voidedChecks===0
+  && JSON.parse(uwRunTool('read_packet', { section:'crossDocChecks' }, { packet:PK }))[0].result==='pass'
+  && JSON.parse(uwRunTool('read_packet', { section:'applications' }, { packet:PK }))[0].file==='a.pdf'
+  && JSON.parse(uwRunTool('read_packet', { section:'arAging' }, { packet:{} })).length===0
+  && /unknown section/.test(uwRunTool('read_packet', { section:'x' }, { packet:PK }))
+  && /no deal packet/.test(uwRunTool('read_packet', { section:'summary' }, {}))
+  && UW_CHAT_TOOLS.filter(function(t){ return t.name==='read_packet'; })[0].schema.properties.section['enum'].length===7
+  && /read_packet/.test(uwChatSystem({ packet:PK })) && !/read_packet/.test(uwChatSystem({})), pks);
+
+// A28-A30 offline HTML report: standalone, no script, every value escaped, markdown tables as <table>
+var HR={ ok:true, status:'APPROVE <b>', open_questions:1, audit:{ capacity:{ headline:'1234.5', conservative:'900', binding:'B & C' } },
+  report:'# Report\n\n## Table 1 <script>alert(1)</script>\n\n| Month | Revenue |\n|---|---|\n| 2026-10 | $1 & 2 |\n\n- bullet **bold**\n\ntext line\n\n| A | B |\n|---|---|\n| x | y |' };
+var HJ={ answers:[{ question_id:'Q-doc-1', answered_by:'reviewer', tag:'UNRELATED', reviewer_reason:'no <terms>', prior_model:{ tag:'CONTRACT', funder:'Example Funding LLC' } },
+  { question_id:'Q-debit-1', answered_by:'model', tag:'OTHER' }] };
+var HP={ redacted:true, crossDocChecks:[{ check:'ID expiry', result:'pass', detail:'not expired & ok', evidence:[{ file:'id.pdf', page:1, quote:'EXP <01>' }] }],
+  applications:[{ file:'app.pdf', fields:{ statedMonthlyRevenueCents:{ value:8000000 } }, owners:[{ ownershipPct:{ value:50 } }] }], voidedChecks:[], idDocs:[], funderDocs:[],
+  arAging:[{ file:'ar.pdf', printedTotals:null, computedTotals:{ totalCents:125000, days61To90Cents:null }, topDebtorName:'Alpha Co', topDebtorPct:80 }] };
+var html=uwHtmlReport(HR, HJ, HP, '2026-12-07T00:00:00Z');
+T('A28 HTML report is one standalone document: no script, no external link, its own CSP',
+  /^<!DOCTYPE html>/.test(html) && /<\/html>\n$/.test(html) && !/<script/i.test(html) && !/(src|href)=/i.test(html) && !/@import|url\(/.test(html)
+  && /default-src 'none'/.test(html) && /#102E38/.test(html) && /#008A79/.test(html) && /#F2F7F5/.test(html), html.slice(0,200));
+T('A29 every interpolated value is escaped (XSS) and markdown tables, headings and bullets become HTML',
+  html.indexOf('&lt;script&gt;alert(1)&lt;/script&gt;')>0 && html.indexOf('$1 &amp; 2')>0 && html.indexOf('APPROVE &lt;b&gt;')>0 && html.indexOf('B &amp; C')>0
+  && (html.match(/<table>/g)||[]).length===4 && /<th>Month<\/th>/.test(html) && /<li>bullet <strong>bold<\/strong><\/li>/.test(html) && /<h3>Table 1 &lt;script/.test(html)
+  && /\$1,235/.test(html) && /redacted/.test(html), html);
+T('A30 provenance, reviewer_reason, prior_model and crossDocChecks are rendered; AR falls back to computed totals',
+  /no &lt;terms&gt;/.test(html) && /CONTRACT · Example Funding LLC/.test(html) && /pill reviewer/.test(html) && /pill model/.test(html)
+  && /ID expiry/.test(html) && /pill pass/.test(html) && /EXP &lt;01&gt;/.test(html) && /\$80,000\.00/.test(html) && /50%/.test(html)
+  && /computed totalCents/.test(html) && !/days61To90Cents/.test(html) && /\$1,250\.00/.test(html) && /80%/.test(html)
+  && !/Judgment provenance/.test(uwHtmlReport(HR, null, null)) && !/Cross-document/.test(uwHtmlReport(HR, null, null)), html);

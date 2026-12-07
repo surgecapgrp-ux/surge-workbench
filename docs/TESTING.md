@@ -45,7 +45,7 @@ npm run e2e -- --workers=4
 
 Playwright starts a loopback server on port 4181. It injects the local Pyodide files for the report test. Other browser libraries can still require network access. Without `PYODIDE_DIR`, Playwright skips every test that runs underwriting in the browser. The full run should show **147 passed** and zero skipped.
 
-For standalone exparsed browser scripts, set `NODE_PATH` to the absolute path of `workbench/node_modules` after installation. Each script in `exparsed/tests/browser/` accepts a page URL.
+For standalone exparsed browser scripts, set `NODE_PATH` to the absolute path of `workbench/node_modules` after installation. Each script in `exparsed/tests/browser/` accepts a page URL. The packet browser check runs with `NODE_PATH=workbench/node_modules node exparsed/tests/browser/packet-e2e.js <page URL>`. Set `PYODIDE_DIR` to use local Pyodide files. The `exparsed/tests/ai.js` checks A23–A30 cover packet questions, answer fields, packet summaries, and the standalone HTML report.
 
 ## Results for this handoff
 

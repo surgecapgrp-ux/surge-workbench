@@ -24,3 +24,7 @@ exparsed/mac_ocr
 *.key
 /private-data/
 /exports/
+
+# Vercel (static exparsed deploy)
+.vercel/
+.vercel-static/
