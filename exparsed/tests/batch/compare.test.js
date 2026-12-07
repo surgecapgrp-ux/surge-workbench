@@ -27,6 +27,9 @@ const brk = { ...base, status: "breaks", rows: 90 }, up = { allowImproved: true 
 check("promote: breaks -> verified with new rows passes", { ...base }, 0, brk, up);
 check("promote: verified with changed rows still fails", { ...base, rows: 99 }, 1, base, up);
 check("without promote: breaks -> verified with new rows fails", { ...base }, 1, brk);
+// A statement that starts reading as another document hides its rows: worse, never promoted.
+for (const from of ["breaks", "needs-ocr", "unparsed"])
+  check(`promote: ${from} -> not-statement fails`, { ...base, status: "not-statement", rows: 0, docKind: "application" }, 1, { ...brk, status: from }, up);
 // docKind and the failed-check names are pinned too; the order of the names is not.
 const kb = { ...base, status: "breaks", docKind: "", failed: ["total debits vs summary", "running-balance chain (row level)"] };
 check("failed checks in another order pass", { ...kb, failed: [...kb.failed].reverse() }, 0, kb);

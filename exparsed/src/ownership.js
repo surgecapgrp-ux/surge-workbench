@@ -126,10 +126,13 @@ function lgCrossFile(list){
     });
   });
   // (the accounts split from one statement count as that statement's set of accounts)
-  var accts={}; list.forEach(function(f){ var a=f._ledger&&f._ledger.account; if(!a) return; var k=f.splitFrom||f.name;
-    accts[k]=f.splitFrom ? (accts[k]?accts[k].split('+'):[]).concat([a.slice(-4)]).filter(function(v,i,x){ return x.indexOf(v)===i; }).sort().join('+') : a.slice(-4); });
-  var l4=Object.keys(accts).map(function(k){return accts[k];}).filter(function(v,i,a){return a.indexOf(v)===i;});
-  if(Object.keys(accts).length>1) out.push({ check:'account last-4 consistent across files', result:l4.length===1?'pass':'break', detail:Object.keys(accts).map(function(k){return k+': '+accts[k];}).join('; ') });
+  // keyed as lgAcct4 resolves them, so a credit-union share ("89-0001") matches the statement it was split from ("89-0000+89-0001")
+  var accts={}; list.forEach(function(f){ var L=f._ledger; if(!(L&&L.account)) return; var k=f.splitFrom||f.name, a=lgAcct4(L);
+    accts[k]=f.splitFrom ? (accts[k]?accts[k].split('+'):[]).concat([a]).filter(function(v,i,x){ return x.indexOf(v)===i; }).sort().join('+') : a; });
+  // consistent when one file's set of accounts holds every other file's
+  var sets=Object.keys(accts).map(function(k){ return accts[k].split('+'); }), big=sets.reduce(function(m,x){ return x.length>m.length?x:m; }, []);
+  var same=sets.every(function(x){ return x.every(function(v){ return big.indexOf(v)>=0; }); });
+  if(sets.length>1) out.push({ check:'account last-4 consistent across files', result:same?'pass':'break', detail:Object.keys(accts).map(function(k){return k+': '+accts[k];}).join('; ') });
   var shared={}; list.forEach(function(f){ var L=f._ledger; if(L && L.acctKey){ var l4=String(L.account).slice(-4); (shared[l4]=shared[l4]||[]).push(f); } });
   Object.keys(shared).forEach(function(l4){ var fs=shared[l4], open=fs.filter(function(f){ return f._ledger.acctUnresolved; });
     out.push({ check:'different account numbers end in the same last four', files:fs.map(function(f){ return f.name; }), result:open.length?'unresolved':'pass',
@@ -305,7 +308,7 @@ function lgLedgerExport(list, opts){
       if((L.rows||[]).some(function(r){ return r.mixed; })) out.combinedTable=true;
       if(L.status!=='verified' && L.unclaimed && L.unclaimed.length) out.unclaimedLines=L.unclaimed.slice(0,50).map(function(u){ return 'p'+u.page+'|'+u.why+'|'+lgDescOut(u.text, O).replace(/\|/g,'/'); });
       out.rows=rows.map(function(r){ return lgRowStr(r, O); });
-      if(L.status!=='verified') out.markdown=fileMarkdownFinal(f);
+      if(L.status!=='verified') out.markdown=fileMarkdownFinal(f, O.redact);
       return out;
     })
   };
@@ -428,8 +431,9 @@ function lgComputedAccount(acct, files){
   var wStart=cov[0], wEnd=cov[cov.length-1];
   // Debit-side facts (series LIVE tests) can only be measured to the last day debits are visible.
   var fullDays=cov.filter(function(d){ return coverKind[d]==='full'||coverKind[d]==='debits'; });
-  var wEndDebit=fullDays.length?fullDays[fullDays.length-1]:wEnd;
-  if(wEndDebit<wEnd) notes.push('debits visible only through '+wEndDebit+'; '+lgAddDays(wEndDebit,1)+' .. '+wEnd+' is covered by a credits-only view, so debit LIVE tests are measured to '+wEndDebit+', and balances / negative days after it are unknown');
+  var wEndDebit=fullDays.length?fullDays[fullDays.length-1]:null;   // null: only credits-only views, so no debit is visible on any day
+  if(!wEndDebit) notes.push('no debits visible: every covered day ('+wStart+' .. '+wEnd+') is a credits-only view, so debit LIVE tests, balances and negative days are unknown');
+  else if(wEndDebit<wEnd) notes.push('debits visible only through '+wEndDebit+'; '+lgAddDays(wEndDebit,1)+' .. '+wEnd+' is covered by a credits-only view, so debit LIVE tests are measured to '+wEndDebit+', and balances / negative days after it are unknown');
   // gaps inside the window
   var gapDays=lgDays(wStart,wEnd).filter(function(d){ return !covered[d]; });
   if(gapDays.length) notes.push('uncovered days inside window: '+gapDays.length+' ('+gapDays[0]+' .. '+gapDays[gapDays.length-1]+')');

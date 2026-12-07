@@ -5613,14 +5613,18 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
           chain=chain.then(function(){ return pdf.getMetadata().then(function(m){ var i=(m&&m.info)||{}; prov.producer=i.Producer||''; prov.creator=i.Creator||''; prov.created=lgPdfDate(i.CreationDate); prov.modified=lgPdfDate(i.ModDate); prov.encrypted=!!i.EncryptFilterName; }).catch(function(){}); });
           for(var p=1;p<=pdf.numPages;p++){
             (function(n){ chain=chain.then(function(){
-              return pdf.getPage(n).then(function(pg){ return pg.getTextContent().then(function(c){ var ls=pageToLines(c); pages.push({ lines:ls, hasText:ls.length>0 });
+              return pdf.getPage(n).then(function(pg){ return pg.getTextContent().then(function(c){ var ls=pageToLines(c), page={ lines:ls, hasText:ls.length>0 }; pages.push(page);
+                // the typed values of an unflattened form (AcroForm text fields): the text layer leaves them out
+                return pg.getAnnotations().then(function(an){ var fl=(an||[]).filter(function(a){ return a.subtype==='Widget' && a.fieldType==='Tx' && typeof a.fieldValue==='string' && a.fieldValue.trim(); })
+                  .map(function(a){ return { name:String(a.fieldName||''), value:a.fieldValue.trim(), rect:(a.rect||[0,0,0,0]).slice(0,4) }; });
+                  if(fl.length) page.fields=fl; }, function(){}).then(function(){
                 return pg.getOperatorList().then(function(ol){
                   var O=pdfjsLib.OPS, img=0, fonts={}, nf=0;
                   var IMG=[O.paintImageXObject,O.paintInlineImageXObject,O.paintImageMaskXObject,O.paintImageXObjectRepeat,O.paintInlineImageXObjectGroup,O.paintImageMaskXObjectGroup,O.paintImageMaskXObjectRepeat];
                   for(var q=0;q<ol.fnArray.length;q++){ var fn=ol.fnArray[q]; if(IMG.indexOf(fn)>=0) img++; else if(fn===O.setFont){ var fk=String(ol.argsArray[q]&&ol.argsArray[q][0]); if(!fonts[fk]){ fonts[fk]=1; nf++; } } }
                   prov.pages.push({ n:n, hasText:ls.length>0, images:img, fonts:nf });
                 }).catch(function(){ prov.pages.push({ n:n, hasText:ls.length>0, images:null, fonts:null }); })
-                  .then(function(){ pg.cleanup(); });
+                  .then(function(){ pg.cleanup(); }); });
               }); });
             }); })(p);
           }
@@ -6380,16 +6384,25 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     //
     // Structured PII still runs first over the raw text so hit counts stay accurate even
     // when a match sits inside a line that is also a header candidate.
-    function fileMarkdownFinal(f){
+    // redact: an export's own setting (lgExportOpts); omitted, the "Redact before export" checkbox.
+    // A setting that differs from the checkbox is computed fresh and leaves the page's cache and redaction counts alone.
+    function fileMarkdownFinal(f, redact){
+      var ui=!!$optRedact.checked; redact=redact==null ? ui : !!redact;
+      if(redact!==ui){
+        if(!redact) return fileMarkdown(f);
+        var keep=[f.redactHits, f.redactHeaderLines, f.redactBoundaryFound], out=computeMarkdownFinal(f, true);
+        f.redactHits=keep[0]; f.redactHeaderLines=keep[1]; f.redactBoundaryFound=keep[2];
+        return out;
+      }
       var key=derivedKey(f);
       if(f._finalKey===key) return f._finalMd;
-      var md=computeMarkdownFinal(f);
+      var md=computeMarkdownFinal(f, redact);
       f._finalKey=key; f._finalMd=md;
       return md;
     }
-    function computeMarkdownFinal(f){
+    function computeMarkdownFinal(f, redact){
       var raw=fileMarkdown(f);
-      if(!raw || !$optRedact.checked){ f.redactHits=null; return raw; }
+      if(!raw || !redact){ f.redactHits=null; return raw; }
       var structured=redactStructuredPII(raw);
       f.redactHits=structured.hits;
       if(!headerRedactionApplies(f)){ f.redactHeaderLines=null; f.redactBoundaryFound=null; return structured.text; }
@@ -9487,7 +9500,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       ['application', /\b(application|applicant)\b|business information|legal\/corporate name|business legal name|pre-qualification/ig, true],
       ['ACH authorization form', /\bach (debit )?authorization|authorization for direct deposit/ig, true],
       ['funding contract', /purchase and sale of\s+(future\s+)?(receivables|receipts)|addendum to the agreement|merchant cash advance|revenue purchase|future receivables|security agreement|promissory note|loan agreement|\bguarant(y|or)\b|financing disclosure|sales.based financing|commercial financing|offer summary|authorization agreement\s+for\s+(automated|ach)|merchant agreement|settlement agreement/ig, true],
-      ['payoff / funder letter', /payoff\s+letter|zero balance letter|renewal payoff|remaining loan/ig, true],
+      ['payoff / funder letter', /payoff\s+(letter|statement|amount|quote)|zero\s+balance\s+letter|good\s+through|renewal\s+payoff|remaining\s+loan/ig, true],
       ['funding analysis', /behavioral read/ig, true],
       ['check copy or payment voucher', /CHECK NO\.:[\s\S]{0,80}ISSUE DATE:/ig, true],
       ['account verification letter', /full account and routing number|account verification letter|bank verification letter/ig, true],
@@ -9496,7 +9509,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       ['tax return', /\bform (1120|1040|1065)|\bschedule c\b|\btax return\b|\bw-2\b|\b1099-?k\b/ig, true],
       ['ID document', /driver'?s? licen[cs]e|\bpassport\b|identification card/ig, true],
       ['corporate record', /articles of (organization|incorporation)|certificate of (formation|good standing|incorporation|organization)|operating agreement|secretary of state|\bUCC\b/ig, false],
-      ['receivables / invoice report', /\baging\b|\binvoices?\b|\breceivables?\b|\bpayoff\b|\bbalance due\b/ig, false],
+      ['receivables / invoice report', /\baging\b|\binvoices?\b|\breceivables?\b|\bbalance due\b/ig, false],
       ['financial report', /profit (and|&) loss|balance sheet|income statement|general ledger/ig, false],
       ['voided check', /\bvoid(ed)?\b/ig, false]];
     var LG_DOC_BEG=/\b(beginning|opening|previous|starting|prior)( statement| ledger)? balance\b|\bbalance (forward|last statement)\b/i;
@@ -9535,6 +9548,13 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       // (one account split out of a statement keeps every page, most of them holding only the other
       // accounts' lines: the whole file's text layer was already checked before the split)
       if(withText*2<texts.length && !f.splitFrom) return { status:'needs-ocr', why:(texts.length-withText)+' of '+texts.length+' page(s) have no text layer or only a header' };
+      // a one-page image whose text layer is only a scanner stamp or e-sign footer ("Scanned with CamScanner"): a scanned
+      // check or ID that OCR must read. Not after OCR (its own sparse lines would send it back), and not when the few lines
+      // already name a document kind or banking terms.
+      var P0=f.prov && f.prov.pages && f.prov.pages[0], t0=texts.length===1 ? texts[0].join('\n') : '';
+      if(texts.length===1 && !f.splitFrom && !(f.ocrPages&&f.ocrPages.length) && !f.ocrMarkdown && P0 && P0.images>0 && texts[0].length<8 && t0.replace(/\s/g,'').length<300
+        && !t0.match(LG_DOC_BANK) && !LG_DOC_KINDS.some(function(K){ K[1].lastIndex=0; var hit=K[1].test(t0); K[1].lastIndex=0; return hit; }))
+        return { status:'needs-ocr', why:'one scanned page whose text layer is only a stamp or footer' };
       // a text layer whose font map is broken reads as symbols (see suspectPages)
       var broken=brokenTextLevel(f, texts.length);
       if(!(f.ocrPages&&f.ocrPages.length) && (broken==='whole' || broken==='most')) return { status:'needs-ocr', why:(broken==='whole'?'the text layer':(f.suspectPages.length+' of '+texts.length+' page(s)'))+' does not read as words (broken font map)' };
@@ -9563,6 +9583,8 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       if(bank>=3 && datedLines>=10 && figs*5<datedLines) return { status:'unparsed', kind:'no amounts printed', why:datedLines+' dated lines but '+figs+' figures: the amount column was not printed (cut off at the page edge); print it in landscape or export a CSV' };
       if((LG_DOC_BEG.test(text)&&LG_DOC_END.test(text)) || (bank>=3&&rows>=3) || bank>=4 || (!p1k&&rows>=10&&bank>=1)) return { status:'unparsed', why:bank+' banking terms, '+rows+' dated rows' };
       var kind=p1k?p1k[0]:null; if(!kind) for(var m=0;m<LG_DOC_KINDS.length;m++) if(count(LG_DOC_KINDS[m][1],head) && (m>0||bureau>=3)){ kind=LG_DOC_KINDS[m][0]; break; }
+      // a check without VOID printed (or read): its bottom line carries a valid ABA routing number (lgMicrLine, src/packet-identity.js)
+      if(!kind && [].concat.apply([],texts).some(function(t){ return lgMicrLine(t); })) kind='voided check';
       return { status:'not-statement', kind:kind||'other document', why:'no statement summary, '+bank+' banking terms, '+rows+' dated rows' };
     }
 
@@ -10689,10 +10711,13 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         });
       });
       // (the accounts split from one statement count as that statement's set of accounts)
-      var accts={}; list.forEach(function(f){ var a=f._ledger&&f._ledger.account; if(!a) return; var k=f.splitFrom||f.name;
-        accts[k]=f.splitFrom ? (accts[k]?accts[k].split('+'):[]).concat([a.slice(-4)]).filter(function(v,i,x){ return x.indexOf(v)===i; }).sort().join('+') : a.slice(-4); });
-      var l4=Object.keys(accts).map(function(k){return accts[k];}).filter(function(v,i,a){return a.indexOf(v)===i;});
-      if(Object.keys(accts).length>1) out.push({ check:'account last-4 consistent across files', result:l4.length===1?'pass':'break', detail:Object.keys(accts).map(function(k){return k+': '+accts[k];}).join('; ') });
+      // keyed as lgAcct4 resolves them, so a credit-union share ("89-0001") matches the statement it was split from ("89-0000+89-0001")
+      var accts={}; list.forEach(function(f){ var L=f._ledger; if(!(L&&L.account)) return; var k=f.splitFrom||f.name, a=lgAcct4(L);
+        accts[k]=f.splitFrom ? (accts[k]?accts[k].split('+'):[]).concat([a]).filter(function(v,i,x){ return x.indexOf(v)===i; }).sort().join('+') : a; });
+      // consistent when one file's set of accounts holds every other file's
+      var sets=Object.keys(accts).map(function(k){ return accts[k].split('+'); }), big=sets.reduce(function(m,x){ return x.length>m.length?x:m; }, []);
+      var same=sets.every(function(x){ return x.every(function(v){ return big.indexOf(v)>=0; }); });
+      if(sets.length>1) out.push({ check:'account last-4 consistent across files', result:same?'pass':'break', detail:Object.keys(accts).map(function(k){return k+': '+accts[k];}).join('; ') });
       var shared={}; list.forEach(function(f){ var L=f._ledger; if(L && L.acctKey){ var l4=String(L.account).slice(-4); (shared[l4]=shared[l4]||[]).push(f); } });
       Object.keys(shared).forEach(function(l4){ var fs=shared[l4], open=fs.filter(function(f){ return f._ledger.acctUnresolved; });
         out.push({ check:'different account numbers end in the same last four', files:fs.map(function(f){ return f.name; }), result:open.length?'unresolved':'pass',
@@ -10868,7 +10893,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
           if((L.rows||[]).some(function(r){ return r.mixed; })) out.combinedTable=true;
           if(L.status!=='verified' && L.unclaimed && L.unclaimed.length) out.unclaimedLines=L.unclaimed.slice(0,50).map(function(u){ return 'p'+u.page+'|'+u.why+'|'+lgDescOut(u.text, O).replace(/\|/g,'/'); });
           out.rows=rows.map(function(r){ return lgRowStr(r, O); });
-          if(L.status!=='verified') out.markdown=fileMarkdownFinal(f);
+          if(L.status!=='verified') out.markdown=fileMarkdownFinal(f, O.redact);
           return out;
         })
       };
@@ -10991,8 +11016,9 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var wStart=cov[0], wEnd=cov[cov.length-1];
       // Debit-side facts (series LIVE tests) can only be measured to the last day debits are visible.
       var fullDays=cov.filter(function(d){ return coverKind[d]==='full'||coverKind[d]==='debits'; });
-      var wEndDebit=fullDays.length?fullDays[fullDays.length-1]:wEnd;
-      if(wEndDebit<wEnd) notes.push('debits visible only through '+wEndDebit+'; '+lgAddDays(wEndDebit,1)+' .. '+wEnd+' is covered by a credits-only view, so debit LIVE tests are measured to '+wEndDebit+', and balances / negative days after it are unknown');
+      var wEndDebit=fullDays.length?fullDays[fullDays.length-1]:null;   // null: only credits-only views, so no debit is visible on any day
+      if(!wEndDebit) notes.push('no debits visible: every covered day ('+wStart+' .. '+wEnd+') is a credits-only view, so debit LIVE tests, balances and negative days are unknown');
+      else if(wEndDebit<wEnd) notes.push('debits visible only through '+wEndDebit+'; '+lgAddDays(wEndDebit,1)+' .. '+wEnd+' is covered by a credits-only view, so debit LIVE tests are measured to '+wEndDebit+', and balances / negative days after it are unknown');
       // gaps inside the window
       var gapDays=lgDays(wStart,wEnd).filter(function(d){ return !covered[d]; });
       if(gapDays.length) notes.push('uncovered days inside window: '+gapDays.length+' ('+gapDays[0]+' .. '+gapDays[gapDays.length-1]+')');
@@ -11956,6 +11982,588 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     $redactCloseBtn.addEventListener('click',function(){ $redactPanel.hidden=true; });
 
     /* ============ INTAKE ============ */
+    /* @test-begin packet-app */
+    // application-v1: what a funding application states, read deterministically from its text layer (or Mac OCR's
+    // lines) and the typed values of an unflattened form (page.fields, extractPdfFile). Nothing is inferred.
+    // Every field is { value, raw, page, quote }: raw is the printed value, value its normalized form (null when it
+    // does not parse: integer cents, YYYY-MM-DD, digits), quote a verbatim substring of that page's text
+    // (lgAppPageText), null when it cannot be shown. A full SSN never leaves this file: ssnLast4 keeps the last four
+    // and masks the rest of raw and quote (quoteRedacted). lgDealPacketExport (deal-packet-v1) collects them.
+    var LG_APP_FIELDS=[
+      // [key, type, label at the start of a cell]; owner keys repeat once per owner on the form
+      ['legalName','text',/^(?:(?:business|company) )?legal (?:company |business |corporate |entity )?name|^legal\/corporate name|^(?:company|business|corporate|merchant) name\b(?! ?\(?dba)/i],
+      ['dbaName','text',/^(?:business )?d\.?b\.?a\.?(?: name)?\b|^doing business as|^trade name/i],
+      ['ein','ein',/^(?:(?:employer identification (?:number|no\.?|#)|federal (?:state )?tax(?:payer)? id|federal tax #|federal state tax|fed(?:eral)? id|tax id|f?ein)\b(?:\s*(?:\/\s*)?(?:ein|tin)\b)?(?:\s*(?:#|number|no\.?))?)/i],
+      ['entityType','entity',/^(?:legal )?entity type|^type of (?:business )?entity|^legal entity\b|^business structure/i],
+      ['stateOfIncorporation','state',/^state (?:of )?(?:incorporation|formation|organization|inc\.?)\b|^incorporated in/i],
+      ['businessStartDate','date',/^(?:business start date|date business (?:started|established)|date of (?:incorporation|formation)|date established|business inception|inception date|start date)/i],
+      ['statedTimeInBusinessMonths','months',/^(?:time in business|years in business|length of time in business|how long in business)/i],
+      ['businessAddress','text',/^(?:business (?:physical |street |mailing )?address|physical address|company address|street address|address)\b/i],
+      ['phone','phone',/^(?:business )?(?:phone|telephone|tel)\b(?:\s*(?:#|number|no\.?))?|^cell(?: phone)?\b(?:\s*#)?|^mobile/i],
+      ['email','email',/^(?:business )?e-?mail(?: address)?\b/i],
+      ['industry','text',/^(?:industry|type of business|nature of business|product\/service sold|products? (?:or|and|&) services?|description of business)\b/i],
+      ['useOfFunds','text',/^(?:use of (?:funds|proceeds)|purpose of (?:funds|loan|advance|funding)|intended use)/i],
+      ['statedMonthlyRevenueCents','money',/^(?:(?:average |avg\.? |gross )?monthly (?:revenue|sales|volume|deposits|gross sales|income|credit card volume))/i],
+      ['statedAnnualRevenueCents','money',/^(?:(?:gross )?annual (?:revenue|sales|gross sales|income)|yearly (?:revenue|sales)|gross annual)/i],
+      ['requestedAmountCents','money',/^(?:requested (?:advance |funding |loan )?amount|amount (?:requested|of (?:advance|funding|loan) requested)|funding amount requested|amount needed|desired amount)/i],
+      ['disclosedExistingBalancesCents','money',/^(?:current (?:advance |loan )?balance|outstanding balance|remaining balance|existing (?:advance|loan)s? balance|balance (?:owed|remaining))/i],
+      ['signedDate','date',/^(?:date of signature|date signed|signature date|signed (?:on|date))\b/i],
+      ['owner.fullName','text',/^(?:owner(?:'|’)?s? (?:full )?name|full name|(?:corporate )?officer\/owner name|owner\/officer name|principal(?:'|’)?s? name|partner name|guarantor name|name of owner|applicant name)\b/i],
+      ['owner.firstName','text',/^first name\b/i],
+      ['owner.lastName','text',/^last name\b/i],
+      ['owner.title','text',/^(?:title|position)\b/i],
+      ['owner.ownershipPct','pct',/^(?:(?:business )?ownership\s*%|%\s*(?:of )?ownership\b|percent(?:age)? (?:of )?ownership\b|ownership percent(?:age)?\b|of ownership\b|ownership\b)/i],
+      ['owner.ssnLast4','ssn',/^(?:social security (?:number|no\.?|#)|ss ?#|ssn\b\s*#?)/i],
+      ['owner.dob','date',/^(?:owner(?:'|’)?s? )?(?:date of birth|d\.?o\.?b\.?|birth ?date)/i],
+      ['owner.homeAddress','text',/^(?:home address|owner(?:'|’)?s? (?:home )?address|residential address|residence address)\b/i]];
+    // cells that are labels of fields not read here: never taken as a value
+    var LG_APP_OTHER=/^(?:city|state|zip|country|website|fax|date|signature|name|home #|cell #|state\/province|zip\/postal code|city,? state,? (?:and )?zip(?: code)?|length of ownership|\[?redacted\]?|(?:estimated )?credit score|terminal type|number of terminals|processing company|[\w\/ ]{0,30}\binformation)$|^(?:sole proprietorship|partnership|corporation|llc)(?: (?:sole proprietorship|partnership|corporation|llc|other|s corp|c corp))+$/i;
+    var LG_APP_REDACT=['ein','phone','email','owner.dob','owner.homeAddress'];
+    // table: a label table like LG_APP_FIELDS (the default); identity documents pass their own (src/packet-identity.js)
+    function lgAppLabel(t, table){ table=table||LG_APP_FIELDS; t=String(t).replace(/^[\s\d.)*•-]+/,''); for(var i=0;i<table.length;i++){ var m=t.match(table[i][2]); if(m) return { f:table[i], rest:t.slice(m[0].length) }; } return null; }
+    // a value ends where the next label starts ("01/02/1980Cell #:"); a value that is itself a label is none
+    function lgAppCut(t, table){ var v=String(t).replace(/^[\s:#*.\-–]+/,'').replace(/\s*[A-Za-z][A-Za-z#%'’\/ ]{0,30}:.*$/,'').trim(); return v && v.length<=100 && !lgAppIsLabel(v, table) ? v : ''; }
+    // a label is a field label with nothing after it but punctuation or a short note ("Entity Type (Circle One)");
+    // "Title Pros LLC" and "Phone Repair" start like labels but are values
+    function lgAppIsLabel(t, table){ t=String(t).replace(/^[\s\d.)*•-]+/,'').trim(); var l=lgAppLabel(t, table);
+      return !!(l && /^[\s:#%*.\-–]*(?:\([^)]{1,25}\))?[\s:#%*.\-–]*$/.test(l.rest)) || LG_APP_OTHER.test(t) || /:\s*$/.test(t); }
+    // A page's text as quotes are checked against: its lines, then each typed form value on a line of its own.
+    function lgAppPageText(p){ return (p.lines||[]).map(function(l){ return l.text; }).concat((p.fields||[]).map(function(x){ return x.value; })).join('\n'); }
+    // A line's cells: runs of items closer than 12pt (a label and its value usually sit apart).
+    function lgAppCells(l){
+      var its=l.items||[], out=[], cur=null;
+      if(!its.length) return [{ t:l.text, x:0, x2:9999 }];
+      its.forEach(function(it){ var x2=it.x+(it.w||0);
+        if(cur && it.x-cur.x2<12){ cur.t+=(it.x-cur.x2>1?' ':'')+it.s; cur.x2=x2; } else { cur={ t:it.s, x:it.x, x2:x2 }; out.push(cur); } });
+      out.forEach(function(c){ c.t=c.t.replace(/\s+/g,' ').trim(); });
+      return out;
+    }
+    function lgAppNorm(type, raw){
+      var s=String(raw).trim(), d=s.replace(/\D/g,'');
+      switch(type){
+        case 'text': return /[A-Za-z]{2}/.test(s) && s.length<=120 && !/\(circle|check one|select/i.test(s) ? s : null;
+        case 'ein': return d.length===9 ? d.slice(0,2)+'-'+d.slice(2) : null;
+        case 'ssn': var m=s.match(/(?:^|\D)(?:\d{3}|[X*•]{3})[- ]?(?:\d{2}|[X*•]{2})[- ]?(\d{4})$/i); return m ? m[1] : null;
+        case 'phone': d=d.length===11&&d[0]==='1'?d.slice(1):d; return d.length===10 ? d : null;
+        case 'email': var e=s.match(/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/); return e ? s.toLowerCase() : null;
+        case 'pct': var p=s.match(/^(\d{1,3}(?:\.\d+)?)\s*%?$/); return p && +p[1]>0 && +p[1]<=100 ? +p[1] : null;
+        case 'money': var mm=s.replace(/[$,\s]/g,'').match(/^(\d+(?:\.\d{1,2})?)(k|m|mm)?$/i); if(!mm) return null;
+          var c=Math.round(parseFloat(mm[1])*100*({k:1e3,m:1e6,mm:1e6}[String(mm[2]||'').toLowerCase()]||1)); return c>0 ? c : null;
+        case 'money0': return /^\$?\s?0(?:\.0{1,2})?$/.test(s) ? 0 : lgAppNorm('money', s);   // a $0.00 payoff balance is a value
+        case 'months': var y=s.match(/^(\d+(?:\.\d+)?)\s*(years?|yrs?|months?|mos?)\b/i); return y ? Math.round(+y[1]*(/^y/i.test(y[2])?12:1)) : null;
+        case 'state': return /^[A-Z]{2}$/.test(s) ? s : (LG_US_STATES[s.toLowerCase()]||null);
+        case 'entity': var box=s.match(/[\[(]\s*[xX✓✔■☒]\s*[\])]\s*([^\[(]+)/); if(box) s=box[1].trim(); else if(/[\[(]\s*[\])]/.test(s)) return null;   // a checkbox list: the ticked one
+          var esc=function(k){ return k.replace(/[.\-]/g, '\\$&'); }, ks=Object.keys(LG_ENTITY).filter(function(k){ return new RegExp('(^|\\W)'+esc(k)+'(\\W|$)','i').test(s); });
+          ks=ks.filter(function(k){ return !ks.some(function(k2){ return k2!==k && k2.indexOf(k)>=0; }); });   // "s corp" holds "corp"
+          var v=ks.map(function(k){ return LG_ENTITY[k]; }).filter(function(x,i,a){ return a.indexOf(x)===i; }); return v.length===1 ? v[0] : null;
+        case 'date': var dm=s.match(/^(\d{1,2}[\/.-]\d{1,2}[\/.-](?:\d{4}|\d{2}))(?!\d)/); return lgAppDate(s) || (dm ? lgAppDate(dm[1]) : null);   // "01/02/2022 DL ..." on one card line
+        case 'factor': var fx=s.match(/^(\d\.\d{1,4})$/); return fx && +fx[1]>1 && +fx[1]<3 ? +fx[1] : null;   // as printed, never computed
+        case 'freq': var fq=s.match(/^(daily|weekly|bi-?weekly|monthly)$/i); return fq ? fq[1].toLowerCase().replace('-','') : null;
+        case 'digits': return /^\d{1,6}$/.test(s) ? s : null;
+        case 'routing': return /^\d{9}$/.test(d) && d.length===s.replace(/[\s-]/g,'').length ? d : null;
+        case 'acct': return d.length>=4 && d.length<=17 && /^[\d*Xx•\s-]+$/.test(s) ? d.slice(-4) : null;     // the last four only; the full number never leaves
+        case 'idnum': var an=s.replace(/[\s-]/g,''); return /^[0-9A-Za-z]{5,20}$/.test(an) && /\d/.test(an) ? an.slice(-4).toUpperCase() : null;
+      }
+      return null;
+    }
+    var LG_ENTITY={ 'llc':'LLC', 'l.l.c.':'LLC', 'limited liability company':'LLC', 's corp':'S Corporation', 's-corp':'S Corporation', 's corporation':'S Corporation',
+      'c corp':'C Corporation', 'c-corp':'C Corporation', 'c corporation':'C Corporation', 'corporation':'Corporation', 'corp':'Corporation', 'inc':'Corporation', 'inc.':'Corporation',
+      'sole proprietorship':'Sole Proprietorship', 'sole prop':'Sole Proprietorship', 'sole proprietor':'Sole Proprietorship', 'partnership':'Partnership', 'llp':'LLP', 'lp':'LP', 'non-profit':'Non-profit', 'nonprofit':'Non-profit' };
+    var LG_US_STATES=(function(){ var o={}, n='alabama al alaska ak arizona az arkansas ar california ca colorado co connecticut ct delaware de florida fl georgia ga hawaii hi idaho id illinois il indiana in iowa ia kansas ks kentucky ky louisiana la maine me maryland md massachusetts ma michigan mi minnesota mn mississippi ms missouri mo montana mt nebraska ne nevada nv ohio oh oklahoma ok oregon or pennsylvania pa tennessee tn texas tx utah ut vermont vt virginia va washington wa wisconsin wi wyoming wy',
+      t=n.split(' '); for(var i=0;i<t.length;i+=2) o[t[i]]=t[i+1].toUpperCase();
+      [['new hampshire','NH'],['new jersey','NJ'],['new mexico','NM'],['new york','NY'],['north carolina','NC'],['north dakota','ND'],['rhode island','RI'],['south carolina','SC'],['south dakota','SD'],['west virginia','WV'],['district of columbia','DC']].forEach(function(x){ o[x[0]]=x[1]; });
+      return o; })();
+    var LG_APP_MONTHS={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
+    // YYYY-MM-DD, or YYYY-MM-01 for a month and year alone; null for anything else or an impossible date.
+    function lgAppDate(s){
+      var y, m, d=1, a;
+      if((a=s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2}|\d{4})$/))){ m=+a[1]; d=+a[2]; y=+a[3]; }
+      else if((a=s.match(/^(\d{4})-(\d{2})-(\d{2})$/))){ y=+a[1]; m=+a[2]; d=+a[3]; }
+      else if((a=s.match(/^(\d{1,2})[\/-](\d{4})$/))){ m=+a[1]; y=+a[2]; }
+      else if((a=s.match(/^([A-Za-z]{3})[a-z]*\.? (\d{1,2}),? (\d{4})$/)) && LG_APP_MONTHS[a[1].toLowerCase()]){ m=LG_APP_MONTHS[a[1].toLowerCase()]; d=+a[2]; y=+a[3]; }
+      else if((a=s.match(/^([A-Za-z]{3})[a-z]*\.?,? (\d{4})$/)) && LG_APP_MONTHS[a[1].toLowerCase()]){ m=LG_APP_MONTHS[a[1].toLowerCase()]; y=+a[2]; }
+      else if((a=s.match(/^(\d{1,2}) ([A-Za-z]{3})[a-z]*\.?,? (\d{4})$/)) && LG_APP_MONTHS[a[2].toLowerCase()]){ d=+a[1]; m=LG_APP_MONTHS[a[2].toLowerCase()]; y=+a[3]; }   // passports: 15 JAN 1980
+      else if((a=s.match(/^(\d{4})$/))){ y=+a[1]; m=1; }
+      else return null;
+      if(y<100) y+=y>40?1900:2000;
+      var dt=new Date(Date.UTC(y,m-1,d));
+      if(y<1900 || y>2100 || dt.getUTCMonth()!==m-1 || dt.getUTCDate()!==d) return null;
+      return dt.toISOString().slice(0,10);
+    }
+    // Every labelled value on the page, in reading order: { key, type, raw, page, quote }.
+    function lgAppHits(p, n, table){
+      var hits=[], lines=p.lines||[], cells=lines.map(lgAppCells);
+      cells.forEach(function(cs, i){ cs.forEach(function(c, j){
+        var L=lgAppLabel(c.t, table); if(!L) return;
+        // (a label cell must be a label: a sentence that starts with "Phone" is not one)
+        if(c.t.length>60 && !/^[^:]{0,45}:/.test(c.t)) return;
+        var raw=lgAppCut(L.rest, table), at=null;
+        if(!raw && cs[j+1]) raw=lgAppCut(cs[j+1].t, table);
+        // the value printed under its label: the first cell of the next two lines that starts in the label's column
+        for(var k=i+1; !raw && k<=i+2 && k<cells.length; k++){
+          var nx=cs[j+1]?cs[j+1].x:c.x+Math.max(c.x2-c.x,150);
+          var under=cells[k].filter(function(u){ return u.x>=c.x-10 && u.x<nx; })[0];
+          if(under){ raw=lgAppCut(under.t, table); if(!raw) break; at=k; }
+        }
+        var text=lines[at==null?i:at].text, q=null;
+        if(raw){ var s0=at==null?text.indexOf(c.t.slice(0,8)):-1, v=text.indexOf(raw, Math.max(s0,0)); q=v<0?null:(s0>=0?text.slice(s0, v+raw.length):raw); }
+        hits.push({ key:L.f[0], type:L.f[1], raw:raw||null, page:n, quote:q, x:c.x, x2:c.x2, y:lines[i].y });
+      }); });
+      // typed form values: a box beside or under a printed label fills that label's blank hit (so an owner's typed SSN
+      // stays with the owner whose name is printed); otherwise it is labelled by the field's own name, else by the nearest label cell
+      (p.fields||[]).forEach(function(fl){
+        if(LG_APP_OTHER.test(fl.value.trim())) return;   // a placeholder typed in the box ("REDACTED")
+        var L=lgAppLabel(String(fl.name).replace(/[_.\[\]\d]+/g,' ').trim(), table), r=fl.rect;
+        // left of the box on its line, or just above it and overlapping it
+        var dist=function(x, x2, y){ return (Math.abs(y-r[1])<12 && x2<=r[0]+6) ? r[0]-x2 : (y>r[3]-4 && y-r[3]<24 && x<r[2] && x2>r[0]) ? 200+(y-r[3]) : 1e9; };
+        var blank=null, bd=1e9;
+        hits.forEach(function(h){ if(h.raw || h.form || (L && h.key!==L.f[0])) return; var d=dist(h.x, h.x2, h.y); if(d<bd){ bd=d; blank=h; } });
+        if(blank){ blank.raw=fl.value; blank.quote=fl.value; blank.form=true; return; }
+        if(!L){ var best=null; bd=1e9;
+          cells.forEach(function(cs, i){ cs.forEach(function(c){ var l=lgAppLabel(c.t, table); if(!l) return; var d=dist(c.x, c.x2, lines[i].y); if(d<bd){ bd=d; best=l; } }); });
+          L=best; }
+        if(L) hits.push({ key:L.f[0], type:L.f[1], raw:fl.value, page:n, quote:fl.value, form:true });
+      });
+      return hits;
+    }
+    // The shared reader of a packet document: its pages (Mac OCR's when it ran), its labelled hits (table), and
+    // field(hit) -> { value, raw, page, quote } with the masking rules every packet document keeps:
+    //  - quote: verified verbatim against its page before any masking, else null;
+    //  - an SSN keeps its last four whatever redact says (all of it under redact), and an SSN-shaped figure under
+    //    another label is masked the same way;
+    //  - under redact, the keys in redactKeys are masked in value, raw and quote.
+    // scrub(objs, nums) then masks, in every field given, each value redact masked (under redact) and each full
+    // number in nums ({ id, keep }: an account or ID number) to its last four, always, whatever separators it is printed with.
+    function lgPacketDoc(f, red, redactKeys, table){
+      // Mac OCR pages first, then cloud OCR markdown (pages split on '---', as OCR_PROMPT asks), then the text layer
+      var mac=!!(f.ocrPages && f.ocrPages.length), md=!mac && !!f.ocrMarkdown, ocr=mac || md;
+      var pages=mac ? f.ocrPages : md ? String(f.ocrMarkdown).split(/^\s*---\s*$/m).map(function(pg){ return { lines:pg.split('\n').map(function(t){ return { text:t.replace(/\|/g,' ').replace(/\s+/g,' ').trim(), y:0, items:[] }; }) }; }) : (f.pages||[]);
+      var hits=[], masked=[]; pages.forEach(function(p, i){ hits=hits.concat(lgAppHits(p, i+1, table)); });
+      function field(h){
+        if(!h || !h.raw) return null;
+        var page=pages[h.page-1], ok=h.quote!=null && lgAppPageText(page).indexOf(h.quote)>=0;   // verified before any masking
+        var o={ value:lgAppNorm(h.type, h.raw), raw:h.raw, page:h.page, quote:ok ? h.quote : null };
+        if(h.form) o.source='form field';
+        if(h.type==='ssn'){
+          // every digit but the last four becomes *, whatever the separators ("123›45›6789", "123-456-789")
+          var mask=function(s){ if(s==null) return s; var n=(String(s).match(/\d/g)||[]).length; return String(s).replace(/\d/g, function(d){ return n-->4 ? '*' : d; }); };
+          o.raw=mask(o.raw); o.quote=mask(o.quote); o.quoteRedacted=true;
+          if(red){ o.value='[REDACTED]'; o.raw='[REDACTED]'; o.quote=o.quote==null?null:'[REDACTED]'; }
+        } else if(/\b\d{3}-\d{2}-\d{4}\b/.test((o.raw||'')+' '+(o.quote||''))){   // an SSN-shaped figure under another label, or on the quote's line
+          var m4=function(s){ return s==null ? s : String(s).replace(/\b\d{3}-\d{2}-(\d{4})\b/g, red ? '[REDACTED]' : '***-**-$1'); };
+          if(/\b\d{3}-\d{2}-\d{4}\b/.test(o.raw)) o.value=null;
+          o.raw=m4(o.raw); o.quote=m4(o.quote); o.quoteRedacted=true;
+        }
+        if(h.type!=='ssn' && red && redactKeys.indexOf(h.key)>=0){
+          // (o.raw is h.raw with an SSN-shaped figure already masked)
+          masked.push(h.raw); o.quote=o.quote==null ? null : o.quote.split(h.raw).join('[REDACTED]').split(o.raw).join('[REDACTED]');
+          o.value='[REDACTED]'; o.raw='[REDACTED]'; o.quoteRedacted=true;
+        }
+        return o;
+      }
+      function scrub(objs, nums){
+        var seps=(nums||[]).map(function(id){ return String(id).replace(/[^0-9A-Za-z]/g,''); }).filter(function(id){ return id.length>=5; })
+          .map(function(id){ return new RegExp(id.split('').join('[\\s.\\-]?'), 'gi'); });   // "1234 5678 90" and "1234567890" alike
+        var vals=masked.filter(function(v){ return v && v.length>=4; });
+        objs.forEach(function(o){ if(!o) return;
+          ['value','raw','quote'].forEach(function(k){ if(typeof o[k]!=='string') return; var s0=o[k], s=s0;
+            if(red) vals.forEach(function(v){ if(s.indexOf(v)>=0) s=k==='quote' ? s.split(v).join('[REDACTED]') : '[REDACTED]'; });
+            seps.forEach(function(re){ s=s.replace(re, function(m){ if(red) return '[REDACTED]'; var n=(m.match(/[0-9A-Za-z]/g)||[]).length; return m.replace(/[0-9A-Za-z]/g, function(c){ return n-->4 ? '*' : c; }); }); });
+            if(s!==s0){ o[k]=s; o.quoteRedacted=true; } }); });
+      }
+      return { ocr:ocr, pages:pages, hits:hits, field:field, scrub:scrub };
+    }
+    // opts.redact: mask EIN, phone, email, dates of birth and home addresses (value, raw and quote); a masked quote
+    // is marked quoteRedacted. The SSN is masked to its last four whatever opts says, and wholly under redact.
+    function lgApplicationV1(f, opts){
+      var D=lgPacketDoc(f, !!(opts && opts.redact), LG_APP_REDACT), hits=D.hits, field=D.field, pages=D.pages;
+      // business fields: the first occurrence whose value parses, else the first with any value
+      var out={ schema:'application-v1', file:f.name, source:D.ocr?'ocr':'text', formFields:pages.some(function(p){ return p.fields && p.fields.length; }), fields:{}, owners:[] };
+      LG_APP_FIELDS.forEach(function(F){ if(/^owner\./.test(F[0])) return;
+        var hs=hits.filter(function(h){ return h.key===F[0] && h.raw; });
+        out.fields[F[0]]=field(hs.filter(function(h){ return lgAppNorm(h.type, h.raw)!=null; })[0] || hs[0]); });
+      // owners: the k-th label of each owner field belongs to the k-th owner; an owner with no value is dropped
+      var seen={}, owners=[];
+      hits.forEach(function(h){ if(!/^owner\./.test(h.key)) return; var k=h.key.slice(6), i=seen[k]=(seen[k]==null?0:seen[k]+1);
+        var o=owners[i]=owners[i]||{}; if(!o[k] && h.raw) o[k]=h; });
+      out.owners=owners.filter(Boolean).map(function(o){
+        var name=o.fullName || (o.firstName && o.lastName && o.firstName.page===o.lastName.page ? { key:'owner.fullName', type:'text', raw:o.firstName.raw+' '+o.lastName.raw, page:o.firstName.page, quote:null } : (o.firstName||o.lastName));
+        return { fullName:field(name), title:field(o.title), ownershipPct:field(o.ownershipPct), ssnLast4:field(o.ssnLast4), dob:field(o.dob), homeAddress:field(o.homeAddress) };
+      }).filter(function(o){ return Object.keys(o).some(function(k){ return o[k]; }); });
+      // a masked value printed again under another label (a home address that is also the business address) is masked there too
+      var all=Object.keys(out.fields).map(function(k){ return out.fields[k]; }); out.owners.forEach(function(o){ Object.keys(o).forEach(function(k){ all.push(o[k]); }); });
+      D.scrub(all, []);
+      return out;
+    }
+    // deal-packet-v1: the documents of a deal read into fields, beside ledger-v1 (which stays as it is).
+    // opts.asOf: the YYYY-MM-DD an ID's expiry is judged on; the export's own date when omitted.
+    function lgDealPacketExport(list, opts){
+      var O=lgExportOpts(opts), at=new Date().toISOString(), asOf=opts && opts.asOf || at.slice(0,10);
+      list.forEach(function(f){ lgFileLedger(f); });
+      var of=function(kinds){ return list.filter(function(f){ return f._ledger && kinds.indexOf(f._ledger.docKind)>=0; }); };
+      // under redact the documents are read twice: the checks compare the unredacted values, the export shows the masked ones
+      var docs=function(O){ return { applications:of(['application']).map(function(f){ return lgApplicationV1(f, O); }),
+        voidedChecks:of(['voided check','account verification letter']).map(function(f){ return lgVoidedCheckV1(f, O); }),
+        idDocs:of(['ID document']).map(function(f){ return lgIdDocV1(f, { redact:O.redact, asOf:asOf }); }),
+        funderDocs:of(['funding contract','payoff / funder letter']).map(function(f){ return lgFunderDocV1(f, O); }),
+        arAging:of(['receivables / invoice report']).map(function(f){ return lgArAgingV1(f, O); }).filter(Boolean) }; };
+      var D=docs(O), U=O.redact ? docs(Object.assign({}, O, { redact:false })) : D, tr=opts && opts.trueRevenueMonthlyCents;
+      if(tr!=null && !(Number.isInteger(tr) && tr>0)) throw new Error('trueRevenueMonthlyCents: a positive whole number of cents, got '+tr);
+      return { schema:'deal-packet-v1', exportedAt:at, redacted:O.redact, asOf:asOf,
+        note:'Fields are { value, raw, page, quote }: raw as printed, value normalized (integer cents, YYYY-MM-DD, digits; null when raw does not parse), quote a verbatim substring of the page text (null when it cannot be shown). quoteRedacted marks a masked quote. ssnLast4, accountLast4 and documentNumberLast4 never carry more than the last four characters, in any field. arAging holds only receivables files with a printed aging table. crossDocChecks are deterministic comparisons across the documents and the bank files (pass / break / review / untestable; never a verdict): compared on unredacted values, cited by { file, page, quote } with quotes as exported; bank rows are cited by file and page only.',
+        applications:D.applications, voidedChecks:D.voidedChecks, idDocs:D.idDocs, funderDocs:D.funderDocs, arAging:D.arAging,
+        crossDocChecks:lgCrossDocChecks(list, U, D, { asOf:asOf, trueRevenueMonthlyCents:tr }) };
+    }
+    /* @test-end */
+    /* @test-begin packet-identity */
+    // voided-check-v1 and id-doc-v1: what a voided check, a bank's account letter or an ID document states, on the
+    // evidence contract of src/packet-app.js (lgPacketDoc). A full account or ID number never leaves: its last four are
+    // the value, and every field's raw and quote carry it masked (scrub), redact or not.
+    // A check's routing number: a 9-digit run labelled as one, else the run on the bottom (MICR) line that is a valid ABA number.
+    var LG_CHK_FIELDS=[
+      ['routingNumber','routing',/^(?:(?:aba )?routing(?: ?\/ ?transit)?(?: (?:number|no\.?|#))?|aba(?: (?:number|no\.?|#))?|rtn|transit (?:number|no\.?))(?![A-Za-z])/i],
+      ['account','acct',/^(?:(?:checking |savings |bank |deposit )?account (?:number|no\.?|#)|acct\.? ?(?:number|no\.?|#))(?![A-Za-z])/i],
+      ['checkNumber','digits',/^check (?:number|no\.?|#)(?![A-Za-z])/i],
+      ['bankName','text',/^(?:bank name|financial institution|institution name)\b/i],
+      ['accountHolderName','text',/^(?:account (?:holder|owner|title)(?:'s)?(?: name)?|account name|name on (?:the )?account|customer name|account titled?)\b/i],
+      ['accountHolderAddress','text',/^(?:(?:account (?:holder )?|mailing )?address)\b/i]];
+    var LG_ID_FIELDS=[
+      ['documentNumber','idnum',/^(?:[a-d] )?(?:dln|dl ?(?:no\.?|#|number)?|lic(?:ense)?\.? ?(?:no\.?|#|number)|id ?(?:no\.?|#|number)|passport ?(?:no\.?|number|#)|document ?(?:no\.?|number|#))(?![A-Za-z])/i],
+      ['dob','date',/^(?:[a-d] )?(?:dob|date of birth|birth ?date)(?![A-Za-z])/i],
+      ['expirationDate','date',/^(?:[a-d] )?(?:exp(?:ires|iration)?(?: date)?|date of expiration|expiry)(?![A-Za-z])/i],
+      ['issueDate','date',/^(?:[a-d] )?(?:iss(?:ued?)?(?: date)?|date of issue)(?![A-Za-z])/i],
+      ['lastName','text',/^(?:ln|surname|last name)(?![A-Za-z])/i],
+      ['firstName','text',/^(?:fn|given names?|first name)(?![A-Za-z])/i],
+      ['fullName','text',/^(?:full )?name(?![A-Za-z])/i],
+      ['address','text',/^(?:address|addr)(?![A-Za-z])/i]];
+    // ABA routing number: a Federal Reserve prefix (00-12, 21-32, 61-72, 80) and the 3-7-1 checksum
+    function lgAbaValid(d){
+      if(!/^\d{9}$/.test(d)) return false;
+      var p=+d.slice(0,2); if(!(p<=12 || (p>=21&&p<=32) || (p>=61&&p<=72) || p===80)) return false;
+      var n=d.split('').map(Number); return (3*(n[0]+n[3]+n[6])+7*(n[1]+n[4]+n[7])+(n[2]+n[5]+n[8]))%10===0;
+    }
+    // A check's bottom (MICR) line as OCR reads it: mostly digits (15+, at most 3 letters), its transit symbols read as
+    // colons or as a stray digit glued to the routing number ("1011000015:"). Gives { routing, tok, toks }: the first
+    // valid ABA number that is a 9-11 digit token or a 9-digit window of one, and that token's index; null when none.
+    function lgMicrLine(text){
+      var t=String(text); if((t.match(/\d/g)||[]).length<15 || (t.match(/[A-Za-z]/g)||[]).length>3) return null;
+      var toks=t.match(/\d+/g)||[];
+      for(var i=0;i<toks.length;i++){ var k=toks[i]; if(k.length<9 || k.length>11) continue;
+        for(var j=0;j+9<=k.length;j++){ var w=k.slice(j, j+9); if(lgAbaValid(w)) return { routing:w, tok:i, toks:toks }; } }
+      return null;
+    }
+    // The number at the start of a printed value ("A1234567 4b EXP 01/02/2030" -> "A1234567"; "1234 5678 9012 (Checking)"
+    // -> "1234 5678 9012"), so the whole number is what gets masked; a hit with no such number of 5+ characters is dropped.
+    function lgPacketNumber(h, letters){
+      if(!h || !h.raw) return h;
+      var keep=[]; String(h.raw).trim().split(/\s+/).every(function(t, i){ var ok=/^[0-9*Xx•-]+$/.test(t) && /\d/.test(t) || (letters && i===0 && /^[A-Za-z]{1,2}[0-9-]*$/.test(t)); if(ok) keep.push(t); return ok; });
+      var n=keep.join(' '); return n.replace(/[^0-9A-Za-z]/g,'').length>=5 ? Object.assign({}, h, { raw:n }) : null;
+    }
+    function lgPacketFirst(hits, key){ var hs=hits.filter(function(h){ return h.key===key && h.raw; }); return hs.filter(function(h){ return lgAppNorm(h.type, h.raw)!=null; })[0] || hs[0] || null; }
+    function lgPacketLines(pages){ var out=[]; pages.forEach(function(p, i){ (p.lines||[]).forEach(function(l){ out.push({ text:l.text, page:i+1 }); }); }); return out; }
+    function lgVoidedCheckV1(f, opts){
+      var red=!!(opts && opts.redact), D=lgPacketDoc(f, red, ['routingNumber','accountHolderAddress'], LG_CHK_FIELDS), lines=lgPacketLines(D.pages);
+      var get=function(k){ return lgPacketFirst(D.hits, k); }, rt=get('routingNumber'), ac=get('account'), ck=get('checkNumber');
+      // the MICR line (lgMicrLine), else any 9-digit run that is a valid ABA number: the account is the next long run after
+      // the routing number, the check number a short one
+      if(!rt || !ac) lines.some(function(l){
+        var M=lgMicrLine(l.text), toks=M ? M.toks : (l.text.match(/\d+/g)||[]), at=M ? M.tok : toks.findIndex(function(t){ return t.length===9 && lgAbaValid(t); });
+        if(at<0) return false;
+        var rest=toks.filter(function(t, i){ return i!==at; }), acct=toks.slice(at+1).filter(function(t){ return t.length>=5; })[0] || rest.filter(function(t){ return t.length>=5; })[0];
+        var chk=rest.filter(function(t){ return t!==acct && t.length>=3 && t.length<=6; })[0];
+        if(!rt) rt={ key:'routingNumber', type:'routing', raw:M ? M.routing : toks[at], page:l.page, quote:l.text };
+        if(!ac && acct) ac={ key:'account', type:'acct', raw:acct, page:l.page, quote:l.text };
+        if(!ck && chk) ck={ key:'checkNumber', type:'digits', raw:chk, page:l.page, quote:l.text };
+        return true; });
+      ac=lgPacketNumber(ac, false);
+      var bank=get('bankName') || (function(){ var l=lines.filter(function(l){ return l.text.length<=60 && !/\d|routing|account/i.test(l.text) && /\b(bank|credit union|savings|trust company|n\.a\.)\b/i.test(l.text); })[0];
+        return l ? { key:'bankName', type:'text', raw:l.text, page:l.page, quote:l.text } : null; })();
+      var kind=f._ledger && f._ledger.docKind==='account verification letter' ? 'bank_letter' : 'voided_check';
+      var F={ routingNumber:D.field(rt), accountLast4:D.field(ac), checkNumber:D.field(ck), bankName:D.field(bank),
+        accountHolderName:D.field(get('accountHolderName')), accountHolderAddress:D.field(get('accountHolderAddress')) };
+      // a routing, account or check quote keeps the routing and check numbers; every other run of 5+ digits (an account,
+      // however OCR split or glued it, or one printed beside the routing number) keeps only its last four
+      var rtn=rt && rt.raw, cn=ck && ck.raw;
+      ['routingNumber','accountLast4','checkNumber'].forEach(function(k){ var o=F[k]; if(!o || o.quote==null) return; var q0=o.quote;
+        o.quote=q0.replace(/\d+/g, function(t){ if(t===cn || t.length<5) return t; var at=rtn && t.length<=11 ? t.indexOf(rtn) : -1;
+          if(red && at<0) return '[REDACTED]';
+          return t.split('').map(function(c, i){ return (at>=0 ? (i>=at && i<at+9) : i>=t.length-4) ? c : '*'; }).join(''); });
+        if(o.quote!==q0) o.quoteRedacted=true; });
+      var rn=rt && lgAppNorm('routing', rt.raw), text=lines.map(function(l){ return l.text; }).join('\n');
+      D.scrub(Object.keys(F).map(function(k){ return F[k]; }), ac ? [ac.raw] : []);
+      if(red && F.accountLast4){ F.accountLast4.value='[REDACTED]'; F.accountLast4.quoteRedacted=true; }
+      return { schema:'voided-check-v1', file:f.name, kind:kind, source:D.ocr?'ocr':'text', fields:F,
+        routingChecksumValid:rn ? lgAbaValid(rn) : null,
+        isVoided:/\bvoid(ed)?\b/i.test(text) ? true : null,   // absence is not proof: OCR can miss the stamp
+        isStarterCheck:kind!=='voided_check' ? null : /\bstarter\b|\bcounter check\b|\btemporary check\b/i.test(text) ? true : F.accountHolderName ? false : null };
+    }
+    // opts.asOf: YYYY-MM-DD the expiry is judged on (lgDealPacketExport passes its export date).
+    function lgIdDocV1(f, opts){
+      var red=!!(opts && opts.redact), D=lgPacketDoc(f, red, ['dob','address'], LG_ID_FIELDS), lines=lgPacketLines(D.pages), text=lines.map(function(l){ return l.text; }).join('\n');
+      var get=function(k){ return lgPacketFirst(D.hits, k); };
+      var type=/passport/i.test(text) ? 'passport' : /driver'?s?\s*licen[cs]e|\bdln?\b/i.test(text) ? 'drivers_license' : /identification card|\bid card\b/i.test(text) ? 'state_id' : 'other';
+      // a US card's numbered fields (AAMVA): "1 EXAMPLE" (family name), "2 PAT Q" (given names), "8 9 ELM RD" (address)
+      var code=function(n, key, re){ var hit=null; if(type==='passport') return null;
+        lines.some(function(l){ var m=l.text.match(new RegExp('^'+n+'\\s+('+re+')$')); if(m) hit={ key:key, type:'text', raw:m[1], page:l.page, quote:l.text }; return !!hit; }); return hit; };
+      var fn=get('firstName') || code(2, 'firstName', "[A-Za-z][A-Za-z' -]{0,40}"), ln=get('lastName') || code(1, 'lastName', "[A-Za-z][A-Za-z' -]{0,40}");
+      var name=get('fullName') || (fn && ln && fn.page===ln.page ? { key:'fullName', type:'text', raw:fn.raw+' '+ln.raw, page:fn.page, quote:null } : null);
+      // issuing state: a passport's country code (or its machine-readable line), else a state's full name in the card's top lines
+      var st=null;
+      if(type==='passport') lines.some(function(l){ var m=l.text.match(/\b(?:[Cc]ode|[Cc]ountry [Cc]ode|[Ii]ssuing [Cc]ountry)\s*:?\s*([A-Z]{3})\b/) || l.text.match(/^P<([A-Z]{3})/); if(m) st={ key:'issuingState', type:'text', raw:m[1], page:l.page, quote:l.text }; return !!st; });
+      else { var names=Object.keys(LG_US_STATES).sort(function(a, b){ return b.length-a.length; });
+        lines.slice(0, 5).some(function(l){ var n=names.filter(function(k){ return new RegExp('\\b'+k+'\\b', 'i').test(l.text); })[0];
+          if(n) st={ key:'issuingState', type:'text', raw:l.text.match(new RegExp('\\b'+n+'\\b', 'i'))[0], page:l.page, quote:l.text }; return !!st; }); }
+      var num=lgPacketNumber(get('documentNumber'), true);
+      var F={ fullName:D.field(name), dob:D.field(get('dob')), address:D.field(get('address') || code(8, 'address', '\\d.{3,80}')), issuingState:D.field(st),
+        issueDate:D.field(get('issueDate')), expirationDate:D.field(get('expirationDate')), documentNumberLast4:D.field(num) };
+      if(F.issuingState) F.issuingState.value=type==='passport' ? st.raw : LG_US_STATES[st.raw.toLowerCase()]||null;
+      D.scrub(Object.keys(F).map(function(k){ return F[k]; }), num ? [num.raw] : []);
+      if(red && F.documentNumberLast4){ F.documentNumberLast4.value='[REDACTED]'; F.documentNumberLast4.quoteRedacted=true; }
+      var exp=F.expirationDate && /^\d{4}-\d{2}-\d{2}$/.test(F.expirationDate.value||'') ? F.expirationDate.value : null, asOf=opts && opts.asOf;
+      return { schema:'id-doc-v1', file:f.name, source:D.ocr?'ocr':'text', documentType:type, fields:F, isExpired:exp && asOf ? exp<asOf : null };
+    }
+    /* @test-end */
+    /* @test-begin packet-funder-ar */
+    // funder-doc-v1 and ar-aging-v1: the funder documents (MCA contracts, payoff and zero-balance letters) and A/R aging
+    // schedules of a deal packet, read with lgPacketDoc (src/packet-app.js) under the same { value, raw, page, quote } contract.
+    var LG_FUND_FIELDS=[
+      ['funderName','text',/^(?:funder|purchaser)(?: name)?(?=\s*:)|^funder name\b/i],
+      ['merchantName','text',/^merchant(?: \(legal name\)| legal name| name)(?![A-Za-z])|^seller(?:'s|’s)? (?:legal )?name\b/i],
+      ['contractDate','date',/^(?:contract date|agreement date|date of (?:agreement|contract)|effective date|dated)\b/i],
+      ['purchasePriceCents','money',/^(?:purchase price|advance amount|funded amount|amount funded|funding amount)\b/i],
+      ['purchasedAmountCents','money',/^(?:purchased amount|purchase amount|total (?:repayment|payback)(?: amount)?|payback amount|rtr\b|right to receive)\b/i],
+      ['factorRate','factor',/^factor(?: rate)?\b/i],
+      ['paymentAmountCents','money',/^(?:initial remittance|(?:daily |weekly )?(?:payment|remittance) amount|(?:daily|weekly) (?:payment|remittance))\b/i],
+      ['paymentFrequency','freq',/^(?:payment |remittance )?frequency\b/i],
+      ['specifiedPercentage','pct',/^specified percentage\b/i],
+      ['originationFeeCents','money',/^origination fee\b/i],
+      ['payoffAmountCents','money0',/^(?:payoff (?:amount|balance)|total payoff)\b/i],
+      ['goodThroughDate','date',/^(?:good (?:through|thru|until)|valid (?:through|thru|until))\b/i],
+      ['releaseDate','date',/^(?:release date|date (?:paid|satisfied)|paid in full (?:date|on))\b/i],
+      ['account','acct',/^(?:designated (?:checking )?)?(?:bank )?(?:account|acct\.?)(?: (?:number|no\.?|#))?(?=\s*(?::|$))/i]];
+    var LG_FUND_DATE=/\d{1,2}\/\d{1,2}\/\d{2,4}|\b[A-Z][a-z]{2,8}\.? \d{1,2},? \d{4}/;
+    var LG_FUND_MONEY=/\$\s?\d[\d,]*(?:\.\d{2})?/;
+    var LG_FUND_FREQ=/\b(daily|bi-?weekly|weekly|monthly)\b/i;
+    // A boxed contract prints a value in its own column, 1-3 lines under the label and well right of it ("Purchase Price:" /
+    // a description / "$50,000.00"): a blank money, percent or factor hit takes the first such cell before the next label.
+    function lgFundRight(D, table){
+      var VAL={ money:LG_FUND_MONEY, money0:LG_FUND_MONEY, pct:/\d{1,3}(?:\.\d+)?\s?%/, factor:/\b[1-2]\.\d{2,4}\b/ };
+      D.hits.forEach(function(h){
+        if(!VAL[h.type] || h.raw && lgAppNorm(h.type, h.raw)!=null) return;   // (a description cell under the label is no value)
+        var lines=(D.pages[h.page-1]||{}).lines||[], i=lines.findIndex(function(l){ return l.y===h.y; }); if(i<0) return;
+        for(var k=i; k<=i+3 && k<lines.length; k++){
+          var cs=lgAppCells(lines[k]);
+          if(k>i && cs.some(function(c){ return c.x<h.x2 && lgAppLabel(c.t, table); })) return;   // the next label's row
+          var u=cs.filter(function(c){ return c.x>h.x2+100 && VAL[h.type].test(c.t); })[0];
+          if(u){ h.raw=null; var tok=u.t.match(VAL[h.type])[0]; h.raw=tok; h.cell=u.t; h.quote=lines[k].text.indexOf(u.t)>=0 ? u.t : tok; return; }
+        }
+      });
+    }
+    function lgFunderDocV1(f, opts){
+      var red=!!(opts && opts.redact), D=lgPacketDoc(f, red, [], LG_FUND_FIELDS), lines=lgPacketLines(D.pages);
+      lgFundRight(D, LG_FUND_FIELDS);
+      var text=lines.map(function(l){ return l.text; }).join('\n'), get=function(k){ return lgPacketFirst(D.hits, k); };
+      var letter=f._ledger && f._ledger.docKind==='payoff / funder letter';
+      // a letter is what it first says it is: a payoff letter may promise a zero-balance letter further down
+      var zi=text.search(/zero balance|paid in full|satisfied in full|paid off in full|no (?:longer|remaining) (?:has a |any )?balance|balance of \$\s?0(?:\.00)?\b/i), pi=text.search(/pay-?off/i);
+      var docType=letter ? (zi>=0 && (pi<0 || zi<pi) ? 'zero_balance_letter' : pi>=0 ? 'payoff_letter' : 'other')
+        : (/future receipts|purchased amount|purchase amount|specified percentage|receivables purchase|merchant cash advance/i.test(text) ? 'mca_contract' : 'other');
+      // a letter's figures sit in prose: the first $ amount on a payoff / balance line, the date after "good through"
+      var prose=function(key, type, line, tok){ var l=lines.filter(function(l){ return line.test(l.text) && tok.test(l.text); })[0]; if(!l) return null;
+        var m=l.text.slice(l.text.search(line)).match(tok) || l.text.match(tok); return { key:key, type:type, raw:m[1]||m[0], page:l.page, quote:l.text }; };
+      var pay=get('payoffAmountCents') || prose('payoffAmountCents', 'money0', letter ? /pay-?off|balance|outstanding|owed|rtr\b/i : /pay-?off|outstanding/i, LG_FUND_MONEY);   // a contract's other balances (a minimum balance) are no payoff
+      var good=get('goodThroughDate') || prose('goodThroughDate', 'date', /pay-?off|good (?:through|thru|until)|valid (?:through|thru|until)/i, new RegExp('\\b(?:through|thru|until|by)\\b[^.$]{0,40}?('+LG_FUND_DATE.source+')','i'));
+      var rel=get('releaseDate') || (docType==='zero_balance_letter' ? prose('releaseDate', 'date', /paid in full|zero balance|satisfied|paid off/i, LG_FUND_DATE) : null);
+      // "$1,500.00/weekly": the amount, and the frequency printed with it
+      var amt=get('paymentAmountCents'), freq=get('paymentFrequency');
+      var cell=amt && (amt.cell || amt.raw);
+      if(cell && LG_FUND_FREQ.test(cell)){ var fr=cell.match(LG_FUND_FREQ)[0], mm=String(amt.raw).match(LG_FUND_MONEY);
+        if(!freq) freq={ key:'paymentFrequency', type:'freq', raw:fr, page:amt.page, quote:amt.quote };
+        if(mm) amt=Object.assign({}, amt, { raw:mm[0] }); }
+      if(freq && freq.raw && LG_FUND_FREQ.test(freq.raw)) freq=Object.assign({}, freq, { raw:freq.raw.match(LG_FUND_FREQ)[0] });
+      var ac=lgPacketNumber(get('account'), false);
+      var F={ funderName:D.field(get('funderName')), merchantName:D.field(get('merchantName')), contractDate:D.field(get('contractDate')),
+        purchasePriceCents:D.field(get('purchasePriceCents')), purchasedAmountCents:D.field(get('purchasedAmountCents')), factorRate:D.field(get('factorRate')),
+        paymentAmountCents:D.field(amt), paymentFrequency:D.field(freq), specifiedPercentage:D.field(get('specifiedPercentage')),
+        originationFeeCents:D.field(get('originationFeeCents')), payoffAmountCents:D.field(pay), goodThroughDate:D.field(good), releaseDate:D.field(rel),
+        accountLast4:D.field(ac) };
+      D.scrub(Object.keys(F).map(function(k){ return F[k]; }), ac ? [ac.raw] : []);
+      if(F.accountLast4){ F.accountLast4.quoteRedacted=true; F.accountLast4.raw=F.accountLast4.raw.replace(/[0-9A-Za-z](?=(?:[^0-9A-Za-z]*[0-9A-Za-z]){4})/g, '*');   // the label's own value: last four only
+        if(red){ F.accountLast4.value='[REDACTED]'; F.accountLast4.raw='[REDACTED]'; F.accountLast4.quoteRedacted=true; } }
+      return { schema:'funder-doc-v1', file:f.name, docType:docType, source:D.ocr?'ocr':'text', fields:F };
+    }
+
+    // A/R aging: the bucket columns of a printed aging header, then one row per customer under it.
+    var LG_AR_COL=/current(?:\s*\(0\s*-\s*30\))?|[01]\s*-\s*30(?:\s*days)?|31\s*-\s*60(?:\s*days)?|61\s*-\s*90(?:\s*days)?|91\s*-\s*120\+?(?:\s*days)?|(?:>\s*|over\s*)?(?:9[01]|120)\+?(?:\s*(?:and over|days|plus))*|total/gi;
+    var LG_AR_KEYS=['currentCents','days1To30Cents','days31To60Cents','days61To90Cents','days90PlusCents','totalCents'];
+    function lgArBucket(s){ s=s.toLowerCase();
+      return /^current/.test(s) ? 'currentCents' : /^[01]\s*-\s*30/.test(s) ? 'days1To30Cents' : /^31/.test(s) ? 'days31To60Cents' : /^61/.test(s) ? 'days61To90Cents' : /^total/.test(s) ? 'totalCents' : 'days90PlusCents'; }
+    // a cell's money, in integer cents: "1,234.56", "$ 1,234.56", "(1,234.56)" and "-1,234.56" (a credit)
+    function lgArCents(s){ var m=String(s).replace(/\s/g,'').match(/^(\()?(-)?\$?(-)?(\d{1,3}(?:,\d{3})*|\d+)\.(\d{2})\)?(-)?$/); if(!m) return null;
+      var c=parseInt(m[4].replace(/,/g,''),10)*100+parseInt(m[5],10); return m[1]||m[2]||m[3]||m[6] ? -c : c; }
+    // each pdf.js item split into its tokens, each with its own x span (by character share)
+    function lgArTokens(l){ var out=[]; (l.items||[]).forEach(function(it){ var s=String(it.s), w=it.w||s.length*6, re=/\S+(?: \S+)*/g, m;
+      while((m=re.exec(s))) out.push({ t:m[0], x:it.x+w*m.index/s.length, x2:it.x+w*(m.index+m[0].length)/s.length }); }); return out; }
+    function lgArAgingV1(f, opts){
+      var D=lgPacketDoc(f, false, [], []), cols=null, labels=null, rows=[], subs=[], printed=null, asOf=null, skipped=0;
+      D.pages.forEach(function(p, pi){ (p.lines||[]).forEach(function(l){
+        if(!asOf){ var a=l.text.match(new RegExp('\\bas of\\s*:?\\s*('+LG_FUND_DATE.source+')','i')); if(a) asOf={ raw:a[1], page:pi+1, quote:l.text }; }
+        if(/31\s*-\s*60/.test(l.text) && /61\s*-\s*90/.test(l.text)){
+          var c=[]; (l.items||[]).forEach(function(it){ var s=String(it.s), w=it.w||s.length*6, m; LG_AR_COL.lastIndex=0;
+            while((m=LG_AR_COL.exec(s))) c.push({ label:m[0].replace(/\s+/g,' ').trim(), key:lgArBucket(m[0]), x:it.x+w*m.index/s.length, x2:it.x+w*(m.index+m[0].length)/s.length }); });
+          if(c.length>=3){ cols=c; if(!labels) labels=c.map(function(x){ return x.label; }); }
+          return; }
+        if(!cols) return;
+        var toks=lgArTokens(l), money=toks.filter(function(t){ return lgArCents(t.t)!=null; }); if(!money.length) return;
+        var name=toks.filter(function(t){ return t.x2<cols[0].x-4 && lgArCents(t.t)==null && t.t!=='$'; }).map(function(t){ return t.t; }).join(' ').trim();
+        if(!name || LG_FUND_DATE.test(name)) return;   // no name, or an invoice line of a detail report
+        var r={}, used=[], bad=false;
+        money.forEach(function(t){ var best=null, bd=1e9; cols.forEach(function(c){ var d=Math.min(Math.abs(t.x2-c.x2), Math.abs((t.x+t.x2)/2-(c.x+c.x2)/2)); if(d<bd){ bd=d; best=c; } });
+          if(used.indexOf(best)>=0) bad=true; used.push(best);
+          r[best.key]=(r[best.key]||0)+lgArCents(t.t); });   // 91-120 and 120+ are two columns of one 90+ bucket
+        if(bad){ skipped++; return; }   // two amounts under one column: not read, never guessed
+        var row={ name:name, page:pi+1, quote:l.text };
+        var keys=cols.map(function(c){ return c.key; });
+        LG_AR_KEYS.forEach(function(k){ row[k]=keys.indexOf(k)<0 ? null : (r[k]||0); });
+        if(/^(?:grand |report )?totals?:?$/i.test(name)){ printed=row; cols=null; return; }
+        (/^total\s+\S/i.test(name) ? subs : rows).push(row);
+      }); });
+      if(subs.length){ rows=subs; rows.forEach(function(r){ r.name=r.name.replace(/^total\s+/i,''); }); }   // a detail report: the per-customer total lines
+      if(!labels || !rows.length) return null;   // no aging table: a single invoice is not an aging schedule
+      var present=LG_AR_KEYS.filter(function(k){ return rows.some(function(r){ return r[k]!=null; }); });
+      var sum=function(k){ return present.indexOf(k)<0 ? null : rows.reduce(function(s, r){ return s+(r[k]||0); }, 0); };
+      var computed={}; LG_AR_KEYS.forEach(function(k){ computed[k]=sum(k); });
+      var printedTotals=printed ? (function(){ var o={}; LG_AR_KEYS.forEach(function(k){ o[k]=printed[k]; }); return o; })() : null;
+      var B=LG_AR_KEYS.slice(0,5), checks=[];
+      var tie=rows.filter(function(r){ return r.totalCents!=null; });
+      var off=tie.filter(function(r){ return B.reduce(function(s, k){ return s+(r[k]||0); }, 0)!==r.totalCents; });
+      checks.push(!tie.length ? { check:'row tie-out', result:'untestable', detail:'no Total column' }
+        : { check:'row tie-out', result:off.length || skipped ? 'break' : 'pass', detail:(tie.length-off.length)+' of '+tie.length+' rows: buckets sum to the row total'+(skipped ? '; '+skipped+' rows not read' : '') });
+      var colOff=printedTotals ? LG_AR_KEYS.filter(function(k){ return printedTotals[k]!==computed[k]; }) : [];
+      checks.push(!printedTotals ? { check:'column tie-out', result:'untestable', detail:'no printed Total row' }
+        : { check:'column tie-out', result:colOff.length ? 'break' : 'pass', detail:colOff.length ? 'differs: '+colOff.join(', ') : 'every column sums to its printed total' });
+      var top=rows.reduce(function(b, r){ return r.totalCents!=null && (!b || r.totalCents>b.totalCents) ? r : b; }, null);
+      return { schema:'ar-aging-v1', file:f.name, source:D.ocr?'ocr':'text', asOfDate:asOf ? Object.assign({ value:lgAppDate(asOf.raw) }, asOf) : null,
+        bucketLabels:labels, customers:rows, printedTotals:printedTotals, computedTotals:computed,
+        topDebtorName:top && computed.totalCents>0 ? top.name : null,
+        topDebtorPct:top && computed.totalCents>0 ? Math.round(1000*top.totalCents/computed.totalCents)/10 : null, checks:checks };
+    }
+    /* @test-end */
+    /* @test-begin packet-checks */
+    // crossDocChecks of deal-packet-v1: deterministic comparisons between the packet's documents and the bank files.
+    // Each is a fact (pass / break / review / untestable), never a verdict; a missing field or missing coverage is untestable.
+    // U holds the documents read unredacted (the values compared), D the documents as exported (the evidence quotes): under
+    // redact the results are the same and the quotes masked. Details never print a DOB, routing, account, EIN, SSN, address
+    // or ID number, and bank rows are cited by file and page only (a descriptor can carry a full account number).
+    var LG_NAME_NOISE=/^(?:llc|inc|incorporated|corp|corporation|co|company|ltd|limited|lp|llp|pllc|pc|the|dba|and|of|jr|sr|ii|iii|iv)$/;
+    var LG_FUNDER_NOISE=/^(?:funding|fund|funds|capital|group|financial|finance|advance|advances|business|merchant|lending|partners|holdings|solutions|services|llc|inc|corp|co|ltd|the|and|of|ach|debit|payment|pmt|bank|usa|america|american)$/;
+    // a name's words, lower case, without punctuation or noise words; a run of single letters is one word ("J & M" jm, "A-1" a1,
+    // "L.L.C." llc), and a lone one-letter word (a middle initial) is dropped
+    function lgNameTokens(s, noise){ return String(s||'').toLowerCase().replace(/[^a-z0-9 ]+/g,' ').replace(/\b[a-z0-9](?:\s+[a-z0-9]\b)+/g, function(m){ return m.replace(/\s+/g,''); }).split(/\s+/).filter(function(t){ return t.length>1 && !noise.test(t); }); }
+    // one name's words all in the other's ("Pat Example" and "PAT Q EXAMPLE"; "Acme Widgets" and "Acme Widgets, LLC")
+    function lgNameMatch(a, b, min){ var x=lgNameTokens(a, LG_NAME_NOISE), y=lgNameTokens(b, LG_NAME_NOISE); if(x.length>y.length){ var t=x; x=y; y=t; }
+      return x.length>=min && x.every(function(w){ return y.indexOf(w)>=0; }); }
+    function lgCrossDocChecks(list, U, D, opts){
+      var out=[], asOf=opts.asOf;
+      var ck=function(check, result, detail, ev){ out.push({ check:check, result:result, detail:detail, evidence:ev.filter(Boolean) }); };
+      var ev=function(doc, fl){ return { file:doc.file, page:fl && fl.page!=null ? fl.page : null, quote:fl && fl.quote!=null ? fl.quote : null }; };
+      var val=function(fl){ return fl && fl.value!=null ? fl.value : null; };
+      var fileEv=function(name, page){ return { file:name, page:page||null, quote:null }; };
+      // the bank files: account last fours, owned debit rows, the last day debits are visible, full verified months
+      var bank=list.filter(function(f){ var L=f._ledger; return L && (L.cls==='statement' || L.cls==='printout'); });
+      // lgComputed first: it links unnumbered printouts to their account, which the last fours and ownership below need
+      var C=bank.length ? lgComputed(list).filter(function(A){ return !A.error; }) : [];
+      var bankL4=bank.map(function(f){ return { file:f.name, l4:lgAcctShown(f._ledger) }; }).filter(function(b){ return b.l4; });
+      var OWN=bank.length ? lgOwnership(list) : null, debits=[];
+      bank.forEach(function(f){ lgOwnRows(f, f._ledger, OWN).rows.forEach(function(r){ if(r.signed<0 && /^\d{4}-\d\d-\d\d$/.test(r.date||'')) debits.push({ file:f.name, date:r.date, cents:r.cents, desc:r.desc, page:r.page }); }); });
+      var through=C.reduce(function(m, A){ return A.window.debitsVisibleThrough && A.window.debitsVisibleThrough>m ? A.window.debitsVisibleThrough : m; }, '');
+      var acctCheck=function(name, doc, docD, onMiss){ var a=val(doc.fields.accountLast4), hit=bankL4.filter(function(b){ return b.l4===a; });
+        ck(name, !a || !bankL4.length ? 'untestable' : hit.length ? 'pass' : onMiss,
+          !a ? 'no account last four read on this document' : !bankL4.length ? 'no bank file in the batch shows an account number'
+            : hit.length ? 'its account last four match '+hit.length+' of '+bankL4.length+' bank files' : 'its account last four match none of the '+bankL4.length+' bank files that show one',
+          [ev(docD, docD.fields.accountLast4)].concat(hit.map(function(b){ return fileEv(b.file); }))); };
+
+      // 1-2. voided checks and bank letters: the routing checksum, a starter check, the account against the statements
+      U.voidedChecks.forEach(function(c, i){ var d=D.voidedChecks[i], ok=c.routingChecksumValid;
+        ck('routing number checksum', ok===true ? 'pass' : ok===false ? 'break' : 'untestable',
+          ok==null ? 'no routing number read' : 'the ABA checksum '+(ok ? 'holds' : 'fails')+' for the routing number on this '+c.kind.replace('_', ' '), [ev(d, d.fields.routingNumber)]);
+        if(c.isStarterCheck===true) ck('starter check', 'review', 'the check prints a starter, counter or temporary check cue', [ev(d, null)]);
+        acctCheck('voided check account vs bank statements', c, d, 'break'); });
+
+      // 3. stated revenue against gross inflows of full, verified months (or a true revenue figure supplied by the caller)
+      var first=function(k){ for(var i=0;i<U.applications.length;i++){ var fl=U.applications[i].fields[k]; if(typeof val(fl)==='number') return { i:i, k:k, v:fl.value }; } return null; };
+      if(U.applications.length){
+        var sm=first('statedMonthlyRevenueCents'), sa=sm ? null : first('statedAnnualRevenueCents'), stated=sm ? sm.v : sa ? Math.round(sa.v/12) : null, src=sm||sa;
+        var by={}; C.forEach(function(A){ A.months.forEach(function(m){ var o=by[m.month]=by[m.month]||{ ok:true, sum:0 };
+          if(m.partial || !m.verified || m.grossInflows==null) o.ok=false; else o.sum+=m.grossInflows; }); });
+        // shortcut: a month sums the accounts that cover it; an account with no file for that month adds nothing, upgrade when deals mix accounts with different windows
+        var full=Object.keys(by).filter(function(k){ return by[k].ok; }), tr=opts.trueRevenueMonthlyCents;
+        var ver=tr!=null ? tr : full.length ? Math.round(full.reduce(function(s, k){ return s+by[k].sum; }, 0)/full.length) : null;
+        var basis=tr!=null ? 'the true monthly revenue supplied' : 'mean gross inflows of '+full.length+' full verified month'+(full.length===1 ? '' : 's');
+        var r=stated!=null && ver ? stated/ver : null;
+        ck('stated revenue vs bank inflows', stated==null || ver==null ? 'untestable' : r!=null && r>=0.8 && r<=1.25 ? 'pass' : 'review',
+          stated==null ? 'no stated monthly or annual revenue on the application'
+            : ver==null ? 'no full, verified calendar month of statements (never estimated from partial or unverified months)'
+            : 'stated '+lgFmt(stated)+' a month'+(sa ? ' (annual / 12)' : '')+' vs '+lgFmt(ver)+', '+basis+(r!=null ? '; ratio '+r.toFixed(2) : '')
+              +'; pass within 0.80-1.25 (gross inflows include transfers and funding, and other accounts may exist, so a gap is for review)',
+          [src && ev(D.applications[src.i], D.applications[src.i].fields[src.k])].concat(tr!=null ? [] : bank.map(function(f){ return fileEv(f.name); }))); }
+
+      // 4. identity: ID expiry, owner name and DOB against the application, business names, funder accounts
+      var owners=[]; U.applications.forEach(function(A, i){ A.owners.forEach(function(o, j){ owners.push({ o:o, d:D.applications[i].owners[j], a:D.applications[i] }); }); });
+      U.idDocs.forEach(function(I, i){ var d=D.idDocs[i];
+        ck('ID expiry', I.isExpired===false ? 'pass' : I.isExpired===true ? 'break' : 'untestable',
+          I.isExpired==null ? 'no expiration date read' : (I.isExpired ? 'expired' : 'not expired')+' as of '+asOf, [ev(d, d.fields.expirationDate)]);
+        if(!U.applications.length) return;
+        var idName=val(I.fields.fullName), named=owners.filter(function(x){ return val(x.o.fullName); });
+        var m=idName ? named.filter(function(x){ return lgNameMatch(x.o.fullName.value, idName, 2); })[0] : null;
+        ck('owner name: application vs ID', !idName || !named.length ? 'untestable' : m ? 'pass' : 'review',
+          !idName ? 'no name read on the ID' : !named.length ? 'no owner name on the application'
+            : m ? 'the ID name matches an application owner (initials and suffixes ignored)' : 'the ID name matches none of the '+named.length+' application owners',
+          [ev(d, d.fields.fullName)].concat((m ? [m] : named).map(function(x){ return ev(x.a, x.d.fullName); })));
+        var w=m || (owners.length===1 ? owners[0] : null), a=w && val(w.o.dob), b=val(I.fields.dob);
+        ck('owner date of birth: application vs ID', !a || !b ? 'untestable' : a===b ? 'pass' : 'break',
+          !w ? 'no application owner matched to the ID' : !a ? 'no date of birth for the owner on the application' : !b ? 'no date of birth read on the ID'
+            : a===b ? 'the dates of birth match' : 'the dates of birth differ', [w && ev(w.a, w.d.dob), ev(d, d.fields.dob)]); });
+      if(U.applications.length){
+        var names=[]; U.applications.forEach(function(A, i){ ['legalName','dbaName'].forEach(function(k){ if(val(A.fields[k])) names.push({ v:A.fields[k].value, e:ev(D.applications[i], D.applications[i].fields[k]) }); }); });
+        var nameCheck=function(label, doc, docD, k){ var n=val(doc.fields[k]), hit=n ? names.filter(function(x){ return lgNameMatch(x.v, n, 1); }) : [];
+          ck('business name: '+label+' vs application', !n || !names.length ? 'untestable' : hit.length ? 'pass' : 'review',
+            !n ? 'no name read on the '+label : !names.length ? 'no legal or DBA name on the application'
+              : hit.length ? 'matches the application\'s legal or DBA name (entity suffixes ignored)' : 'matches neither the legal nor the DBA name on the application (DBA and holding names vary)',
+            [ev(docD, docD.fields[k])].concat((hit.length ? hit : names).map(function(x){ return x.e; }))); };
+        U.voidedChecks.forEach(function(c, i){ nameCheck(c.kind==='bank_letter' ? 'bank letter holder' : 'voided check holder', c, D.voidedChecks[i], 'accountHolderName'); });
+        U.funderDocs.forEach(function(c, i){ nameCheck('funder document merchant', c, D.funderDocs[i], 'merchantName'); }); }
+
+      // 5. funder documents against the bank activity
+      U.funderDocs.forEach(function(F, i){ var d=D.funderDocs[i];
+        acctCheck('funder document account vs bank statements', F, d, 'review');
+        var zbl=F.docType==='zero_balance_letter'; if(!zbl && F.docType!=='mca_contract') return;
+        var toks=lgNameTokens(val(F.fields.funderName), LG_FUNDER_NOISE).filter(function(t){ return t.length>=4 && !/\d/.test(t); });
+        var amt=val(F.fields.paymentAmountCents), from=val(zbl ? F.fields.releaseDate : F.fields.contractDate);
+        var hits=!from ? [] : debits.filter(function(r){ return (zbl ? r.date>from : r.date>=from)
+          && (amt && r.cents===amt || lgNameTokens(r.desc, LG_FUNDER_NOISE).some(function(t){ return toks.indexOf(t)>=0; })); });
+        var hitEv=hits.slice(0, 3).map(function(r){ return fileEv(r.file, r.page); }), seen=hits.length ? hits.length+' debit'+(hits.length===1 ? '' : 's')+' matching the funder name or payment amount, first '+hits[0].date+' for '+lgFmt(hits[0].cents) : '';
+        if(zbl) ck('zero-balance letter: debits after release', !from || !toks.length && !amt ? 'untestable' : hits.length ? 'review' : through>from ? 'pass' : 'untestable',
+          !from ? 'no release date read on the letter' : !toks.length && !amt ? 'no funder name or payment amount to match debits by'
+            : hits.length ? seen+', after the release date '+from : through>from ? 'bank debits are visible through '+through+'; none after '+from+' matches the funder' : 'no bank coverage after the release date '+from,
+          [ev(d, d.fields.releaseDate), ev(d, d.fields.funderName)].concat(hitEv));
+        // a first remittance can take a week to post: fewer than 7 days of statements after the contract show nothing either way
+        else ck('MCA contract: remittances in bank activity', amt==null || !from ? 'untestable' : hits.length ? 'pass' : through>=lgAddDays(from, 7) ? 'review' : 'untestable',
+          amt==null ? 'no payment amount read on the contract' : !from ? 'no contract date read, so no statement is known to postdate the contract'
+            : hits.length ? seen+', on or after the contract date '+from
+            : through>=lgAddDays(from, 7) ? 'bank debits are visible through '+through+'; none since the contract date '+from+' matches '+lgFmt(amt)+' or the funder name'
+            : 'bank debits are not visible for 7 days after the contract date '+from+(through ? ' (they end '+through+')' : ''),
+          [ev(d, d.fields.paymentAmountCents), ev(d, d.fields.contractDate)].concat(hitEv)); });
+
+      // 6. A/R aging: its own tie-outs, and how much one customer holds
+      U.arAging.forEach(function(A){
+        A.checks.forEach(function(c){ ck('A/R aging '+c.check, c.result, c.detail, [fileEv(A.file)]); });
+        var top=A.customers.filter(function(r){ return r.name===A.topDebtorName; })[0], p=A.topDebtorPct;
+        ck('A/R customer concentration', p==null ? 'untestable' : p>=25 ? 'review' : 'pass',
+          p==null ? 'no customer totals to measure' : 'the largest customer holds '+p+'% of the aged total; review at 25% or more', [top ? { file:A.file, page:top.page, quote:top.quote } : fileEv(A.file)]); });
+      return out;
+    }
+    /* @test-end */
     /* @test-begin read-file */
     function makeRec(name, size, blob){
       return { id:nextId++, name:name, size:size, blob:blob||null, status:'busy', type:null, pages:[], scanned:0, error:null, markdown:null,
@@ -11996,16 +12604,16 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     async function readRecords(name, file, opts){
       var ocr=opts && opts.ocr, c=await readFileContent(file);
       var rec=recFromContent(name, file.size, c); rec.blob=file;
-      var recs=c.children ? c.children.map(function(k){ return [recFromContent(k.name, file.size, k.content), k.name]; }) : [[rec, name]];
+      var recs=c.children ? c.children.map(function(k){ return [childRecord(k, name, file.size), k.name]; }) : [[rec, name]];
       var needsOcr=ocr && !c.children && lgFileLedger(rec).status==='needs-ocr';
       var fallback=ocr && !c.children && !needsOcr && !!fileOcrNeed(rec).fallbackOcr;
       if(!(needsOcr || fallback)) return { content:c, recs:recs, via:'text' };
-      var r=await ocr(rec);
+      var r; try{ r=await ocr(rec); }catch(e){ r={ ok:false, message:String(e && e.message || e) }; }   // a hook that throws counts as OCR failing
       // a fallback keeps its text reading: OCR failing does not make a read file unread
       if(!r || !r.ok) return { content:c, recs:fallback ? [[rec, name]] : [], via:fallback ? 'text' : 'ocr', ocrFailed:'OCR failed: '+(r&&r.message||'no result') };
       Object.assign(rec, { ocrMarkdown:r.text, ocrPages:r.pages||null, ocrSecs:r.secs, ocrStatus:'done', ocrProvider:'Mac OCR' });
       var kids=r.pages && lgAccountChildren(c, name, r.pages, { ocrStatus:'done', ocrProvider:'Mac OCR', ocrSecs:r.secs });
-      recs=kids ? kids.map(function(k){ return [recFromContent(k.name, file.size, k.content), k.name]; }) : [[rec, name]];
+      recs=kids ? kids.map(function(k){ return [childRecord(k, name, file.size), k.name]; }) : [[rec, name]];
       return { content:c, recs:recs, via:'ocr' };
     }
     // One line per ledger a file reads to, for tests/batch/run.js: status, row count, posted totals in
@@ -12028,17 +12636,19 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       return out;
     }
     function recFromContent(name, size, content){ var r=makeRec(name, size, null); Object.assign(r, content); r._content=content; r.status='done'; return r; }
+    // A child of a file: an account or statement split from it (content), or a file re-imported from a ledger-v1 JSON or Markdown export.
+    function childRecord(c, parentName, parentSize){
+      if(c.content) return recFromContent(c.name, parentSize, c.content);
+      var r=makeRec(c.name, (c.markdown||'').length, null);
+      r.status='done'; r.type='import'; r.importedFrom=parentName;
+      r.markdown=c.markdown||''; r.ledgerMarkdown=c.ledgerMarkdown||null; r.parsedLedger=c.parsedLedger||null;
+      if(c.provenance!==undefined) r.importedProvenance=c.provenance;
+      return r;
+    }
     /* @test-end */
     // A re-imported export becomes one record per file it contains, in its place in the list.
     function expandChildren(parent){
-      var kids=(parent.children||[]).map(function(c){
-        if(c.content) return recFromContent(c.name, parent.size, c.content);
-        var r=makeRec(c.name, (c.markdown||'').length, null);
-        r.status='done'; r.type='import'; r.importedFrom=parent.name;
-        r.markdown=c.markdown||''; r.ledgerMarkdown=c.ledgerMarkdown||null; r.parsedLedger=c.parsedLedger||null;
-        if(c.provenance!==undefined) r.importedProvenance=c.provenance;
-        return r;
-      });
+      var kids=(parent.children||[]).map(function(c){ return childRecord(c, parent.name, parent.size); });
       if(!kids.length){ parent.error='this export contains no files'; delete parent.children; return; }
       if(parent.removed) return;   // removed while still reading: its children stay out too
       var at=files.indexOf(parent);
@@ -12236,7 +12846,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
 
     /* ============ OCR: PROVIDERS AND QUEUE ============ */
     // Shared by Claude and OpenRouter (both receive the whole PDF).
-    var OCR_PROMPT="You are a high-fidelity OCR transcription engine. The input is a scanned document — rasterized PDF pages or a photo, with no extractable text layer. Extract every visible character and emit clean markdown.\n\nStrict rules:\n- Preserve all numbers EXACTLY as printed: account numbers, dates, balances, amounts, factor rates, percentages, transaction IDs. Never round, truncate, abbreviate, or interpret financial figures.\n- Use proper markdown table syntax for any tabular data: | col1 | col2 | with the header separator row. Align columns by their actual position in the source.\n- Preserve document structure: headings, paragraphs, lists, address line breaks, signature blocks.\n- Multi-page input: separate pages with a line containing only --- (three hyphens). Do not insert 'Page N' markers unless the source itself shows them.\n- Mark unreadable regions as [illegible] rather than guessing.\n- Output ONLY the extracted markdown content of the document. No commentary, no summaries, no preamble.\n- Do NOT wrap the output in code fences.";
+    var OCR_PROMPT="You are a high-fidelity OCR transcription engine. The input is a scanned document — rasterized PDF pages or a photo, with no extractable text layer. Extract every visible character and emit clean markdown.\n\nStrict rules:\n- Preserve all numbers EXACTLY as printed: account numbers, dates, balances, amounts, factor rates, percentages, transaction IDs. Never round, truncate, abbreviate, or interpret financial figures.\n- Use proper markdown table syntax for any tabular data: | col1 | col2 | with the header separator row. Align columns by their actual position in the source.\n- Preserve document structure: headings, paragraphs, lists, address line breaks, signature blocks.\n- Multi-page input: separate pages with a line containing only --- (three hyphens). Do not insert 'Page N' markers unless the source itself shows them.\n- Mark unreadable regions as [illegible] rather than guessing.\n- On a check, transcribe the bottom MICR line digit for digit (routing, account and check numbers), keeping the groups as printed.\n- Output ONLY the extracted markdown content of the document. No commentary, no summaries, no preamble.\n- Do NOT wrap the output in code fences.";
 
     function blobToBase64(blob){
       return new Promise(function(resolve,reject){

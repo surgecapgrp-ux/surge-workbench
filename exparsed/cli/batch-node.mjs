@@ -44,7 +44,7 @@ export function loadBatch(){
     loadSheetJS: () => Promise.resolve(XLSX), DOMParser: xmlParser(require(V + 'xmldom/lib/index.js').DOMParser), createImageBitmap,
     options: () => ({ hf: true, hyph: true, head: false, page: false }),  // the page's checkbox defaults
     nextId: 1, File, Blob, URL, TextEncoder, setTimeout, clearTimeout,
-    $optRedact: { checked: true },  // the page's default; parseFiles sets it per call
+    $optRedact: { checked: true },  // the page's default; parseFiles passes its own redact to the export
   });
   return ctx;  // ctx.batchReport, and the readers under it (readFileContent) for tests
 }

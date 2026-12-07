@@ -1,0 +1,489 @@
+{
+  "schema": "deal-packet-v1",
+  "exportedAt": "2026-01-01T00:00:00.000Z",
+  "redacted": false,
+  "asOf": "2026-12-06",
+  "note": "Fields are { value, raw, page, quote }: raw as printed, value normalized (integer cents, YYYY-MM-DD, digits; null when raw does not parse), quote a verbatim substring of the page text (null when it cannot be shown). quoteRedacted marks a masked quote. ssnLast4, accountLast4 and documentNumberLast4 never carry more than the last four characters, in any field. arAging holds only receivables files with a printed aging table. crossDocChecks are deterministic comparisons across the documents and the bank files (pass / break / review / untestable; never a verdict): compared on unredacted values, cited by { file, page, quote } with quotes as exported; bank rows are cited by file and page only.",
+  "applications": [
+    {
+      "schema": "application-v1",
+      "file": "application.pdf",
+      "source": "text",
+      "formFields": false,
+      "fields": {
+        "legalName": {
+          "value": "Acme Widgets LLC",
+          "raw": "Acme Widgets LLC",
+          "page": 1,
+          "quote": "Business Legal Name: Acme Widgets LLC"
+        },
+        "dbaName": null,
+        "ein": {
+          "value": "12-3456789",
+          "raw": "12-3456789",
+          "page": 1,
+          "quote": "Federal Tax ID / EIN # 12-3456789"
+        },
+        "entityType": null,
+        "stateOfIncorporation": null,
+        "businessStartDate": {
+          "value": "2018-03-15",
+          "raw": "03/15/2018",
+          "page": 1,
+          "quote": "Business Start Date 03/15/2018"
+        },
+        "statedTimeInBusinessMonths": null,
+        "businessAddress": null,
+        "phone": null,
+        "email": null,
+        "industry": null,
+        "useOfFunds": null,
+        "statedMonthlyRevenueCents": {
+          "value": 8000000,
+          "raw": "$80,000.00",
+          "page": 1,
+          "quote": "Monthly Revenue $80,000.00"
+        },
+        "statedAnnualRevenueCents": null,
+        "requestedAmountCents": {
+          "value": 5000000,
+          "raw": "$50,000",
+          "page": 1,
+          "quote": "Requested Amount $50,000"
+        },
+        "disclosedExistingBalancesCents": null,
+        "signedDate": null
+      },
+      "owners": [
+        {
+          "fullName": {
+            "value": "Pat Example",
+            "raw": "Pat Example",
+            "page": 1,
+            "quote": "Owner Name Pat Example"
+          },
+          "title": null,
+          "ownershipPct": {
+            "value": 100,
+            "raw": "100",
+            "page": 1,
+            "quote": "Ownership % 100"
+          },
+          "ssnLast4": {
+            "value": "6789",
+            "raw": "***-**-6789",
+            "page": 1,
+            "quote": "Social Security Number ***-**-6789",
+            "quoteRedacted": true
+          },
+          "dob": {
+            "value": "1980-01-02",
+            "raw": "01/02/1980",
+            "page": 1,
+            "quote": "Date of Birth 01/02/1980"
+          },
+          "homeAddress": null
+        }
+      ]
+    }
+  ],
+  "voidedChecks": [
+    {
+      "schema": "voided-check-v1",
+      "file": "voided-check.pdf",
+      "kind": "voided_check",
+      "source": "text",
+      "fields": {
+        "routingNumber": {
+          "value": "011000015",
+          "raw": "011000015",
+          "page": 1,
+          "quote": ":011000015: ********9012\" 1001",
+          "quoteRedacted": true
+        },
+        "accountLast4": {
+          "value": "9012",
+          "raw": "********9012",
+          "page": 1,
+          "quote": ":011000015: ********9012\" 1001",
+          "quoteRedacted": true
+        },
+        "checkNumber": {
+          "value": "1001",
+          "raw": "1001",
+          "page": 1,
+          "quote": ":011000015: ********9012\" 1001",
+          "quoteRedacted": true
+        },
+        "bankName": {
+          "value": "First Example Bank",
+          "raw": "First Example Bank",
+          "page": 1,
+          "quote": "First Example Bank"
+        },
+        "accountHolderName": null,
+        "accountHolderAddress": null
+      },
+      "routingChecksumValid": true,
+      "isVoided": true,
+      "isStarterCheck": null
+    }
+  ],
+  "idDocs": [
+    {
+      "schema": "id-doc-v1",
+      "file": "license.pdf",
+      "source": "text",
+      "documentType": "drivers_license",
+      "fields": {
+        "fullName": {
+          "value": "PAT EXAMPLE",
+          "raw": "PAT EXAMPLE",
+          "page": 1,
+          "quote": null
+        },
+        "dob": {
+          "value": "1980-01-02",
+          "raw": "01/02/1980",
+          "page": 1,
+          "quote": "DOB 01/02/1980"
+        },
+        "address": null,
+        "issuingState": {
+          "value": "CA",
+          "raw": "CALIFORNIA",
+          "page": 1,
+          "quote": "CALIFORNIA DRIVER LICENSE"
+        },
+        "issueDate": null,
+        "expirationDate": {
+          "value": "2030-01-02",
+          "raw": "01/02/2030",
+          "page": 1,
+          "quote": "EXP 01/02/2030"
+        },
+        "documentNumberLast4": {
+          "value": "4567",
+          "raw": "****4567",
+          "page": 1,
+          "quote": "DL ****4567",
+          "quoteRedacted": true
+        }
+      },
+      "isExpired": false
+    }
+  ],
+  "funderDocs": [
+    {
+      "schema": "funder-doc-v1",
+      "file": "contract.pdf",
+      "docType": "mca_contract",
+      "source": "text",
+      "fields": {
+        "funderName": {
+          "value": "Example Funding LLC",
+          "raw": "Example Funding LLC",
+          "page": 1,
+          "quote": "Funder Name: Example Funding LLC"
+        },
+        "merchantName": null,
+        "contractDate": {
+          "value": "2026-11-20",
+          "raw": "11/20/2026",
+          "page": 1,
+          "quote": "Dated: 11/20/2026"
+        },
+        "purchasePriceCents": {
+          "value": 5000000,
+          "raw": "$50,000.00",
+          "page": 1,
+          "quote": "$50,000.00"
+        },
+        "purchasedAmountCents": {
+          "value": 6750000,
+          "raw": "$67,500.00",
+          "page": 1,
+          "quote": "$67,500.00"
+        },
+        "factorRate": null,
+        "paymentAmountCents": null,
+        "paymentFrequency": null,
+        "specifiedPercentage": null,
+        "originationFeeCents": null,
+        "payoffAmountCents": null,
+        "goodThroughDate": null,
+        "releaseDate": null,
+        "accountLast4": {
+          "value": "9012",
+          "raw": "********9012",
+          "page": 1,
+          "quote": "********9012",
+          "quoteRedacted": true
+        }
+      }
+    }
+  ],
+  "arAging": [
+    {
+      "schema": "ar-aging-v1",
+      "file": "ar-aging.pdf",
+      "source": "text",
+      "asOfDate": {
+        "value": "2026-11-30",
+        "raw": "November 30, 2026",
+        "page": 1,
+        "quote": "As of November 30, 2026"
+      },
+      "bucketLabels": [
+        "Current",
+        "1 - 30",
+        "31 - 60",
+        "61 - 90",
+        "91 and over",
+        "Total"
+      ],
+      "customers": [
+        {
+          "name": "Alpha Co",
+          "page": 1,
+          "quote": "Alpha Co 1,000.00 1,000.00",
+          "currentCents": 100000,
+          "days1To30Cents": 0,
+          "days31To60Cents": 0,
+          "days61To90Cents": 0,
+          "days90PlusCents": 0,
+          "totalCents": 100000
+        },
+        {
+          "name": "Beta Inc",
+          "page": 1,
+          "quote": "Beta Inc 250.00 250.00",
+          "currentCents": 0,
+          "days1To30Cents": 0,
+          "days31To60Cents": 25000,
+          "days61To90Cents": 0,
+          "days90PlusCents": 0,
+          "totalCents": 25000
+        }
+      ],
+      "printedTotals": {
+        "currentCents": 100000,
+        "days1To30Cents": 0,
+        "days31To60Cents": 25000,
+        "days61To90Cents": 0,
+        "days90PlusCents": 0,
+        "totalCents": 125000
+      },
+      "computedTotals": {
+        "currentCents": 100000,
+        "days1To30Cents": 0,
+        "days31To60Cents": 25000,
+        "days61To90Cents": 0,
+        "days90PlusCents": 0,
+        "totalCents": 125000
+      },
+      "topDebtorName": "Alpha Co",
+      "topDebtorPct": 80,
+      "checks": [
+        {
+          "check": "row tie-out",
+          "result": "pass",
+          "detail": "2 of 2 rows: buckets sum to the row total"
+        },
+        {
+          "check": "column tie-out",
+          "result": "pass",
+          "detail": "every column sums to its printed total"
+        }
+      ]
+    }
+  ],
+  "crossDocChecks": [
+    {
+      "check": "routing number checksum",
+      "result": "pass",
+      "detail": "the ABA checksum holds for the routing number on this voided check",
+      "evidence": [
+        {
+          "file": "voided-check.pdf",
+          "page": 1,
+          "quote": ":011000015: ********9012\" 1001"
+        }
+      ]
+    },
+    {
+      "check": "voided check account vs bank statements",
+      "result": "untestable",
+      "detail": "no bank file in the batch shows an account number",
+      "evidence": [
+        {
+          "file": "voided-check.pdf",
+          "page": 1,
+          "quote": ":011000015: ********9012\" 1001"
+        }
+      ]
+    },
+    {
+      "check": "stated revenue vs bank inflows",
+      "result": "untestable",
+      "detail": "no full, verified calendar month of statements (never estimated from partial or unverified months)",
+      "evidence": [
+        {
+          "file": "application.pdf",
+          "page": 1,
+          "quote": "Monthly Revenue $80,000.00"
+        },
+        {
+          "file": "chase-export.csv",
+          "page": null,
+          "quote": null
+        }
+      ]
+    },
+    {
+      "check": "ID expiry",
+      "result": "pass",
+      "detail": "not expired as of 2026-12-06",
+      "evidence": [
+        {
+          "file": "license.pdf",
+          "page": 1,
+          "quote": "EXP 01/02/2030"
+        }
+      ]
+    },
+    {
+      "check": "owner name: application vs ID",
+      "result": "pass",
+      "detail": "the ID name matches an application owner (initials and suffixes ignored)",
+      "evidence": [
+        {
+          "file": "license.pdf",
+          "page": 1,
+          "quote": null
+        },
+        {
+          "file": "application.pdf",
+          "page": 1,
+          "quote": "Owner Name Pat Example"
+        }
+      ]
+    },
+    {
+      "check": "owner date of birth: application vs ID",
+      "result": "pass",
+      "detail": "the dates of birth match",
+      "evidence": [
+        {
+          "file": "application.pdf",
+          "page": 1,
+          "quote": "Date of Birth 01/02/1980"
+        },
+        {
+          "file": "license.pdf",
+          "page": 1,
+          "quote": "DOB 01/02/1980"
+        }
+      ]
+    },
+    {
+      "check": "business name: voided check holder vs application",
+      "result": "untestable",
+      "detail": "no name read on the voided check holder",
+      "evidence": [
+        {
+          "file": "voided-check.pdf",
+          "page": null,
+          "quote": null
+        },
+        {
+          "file": "application.pdf",
+          "page": 1,
+          "quote": "Business Legal Name: Acme Widgets LLC"
+        }
+      ]
+    },
+    {
+      "check": "business name: funder document merchant vs application",
+      "result": "untestable",
+      "detail": "no name read on the funder document merchant",
+      "evidence": [
+        {
+          "file": "contract.pdf",
+          "page": null,
+          "quote": null
+        },
+        {
+          "file": "application.pdf",
+          "page": 1,
+          "quote": "Business Legal Name: Acme Widgets LLC"
+        }
+      ]
+    },
+    {
+      "check": "funder document account vs bank statements",
+      "result": "untestable",
+      "detail": "no bank file in the batch shows an account number",
+      "evidence": [
+        {
+          "file": "contract.pdf",
+          "page": 1,
+          "quote": "********9012"
+        }
+      ]
+    },
+    {
+      "check": "MCA contract: remittances in bank activity",
+      "result": "untestable",
+      "detail": "no payment amount read on the contract",
+      "evidence": [
+        {
+          "file": "contract.pdf",
+          "page": null,
+          "quote": null
+        },
+        {
+          "file": "contract.pdf",
+          "page": 1,
+          "quote": "Dated: 11/20/2026"
+        }
+      ]
+    },
+    {
+      "check": "A/R aging row tie-out",
+      "result": "pass",
+      "detail": "2 of 2 rows: buckets sum to the row total",
+      "evidence": [
+        {
+          "file": "ar-aging.pdf",
+          "page": null,
+          "quote": null
+        }
+      ]
+    },
+    {
+      "check": "A/R aging column tie-out",
+      "result": "pass",
+      "detail": "every column sums to its printed total",
+      "evidence": [
+        {
+          "file": "ar-aging.pdf",
+          "page": null,
+          "quote": null
+        }
+      ]
+    },
+    {
+      "check": "A/R customer concentration",
+      "result": "review",
+      "detail": "the largest customer holds 80% of the aged total; review at 25% or more",
+      "evidence": [
+        {
+          "file": "ar-aging.pdf",
+          "page": 1,
+          "quote": "Alpha Co 1,000.00 1,000.00"
+        }
+      ]
+    }
+  ]
+}

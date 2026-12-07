@@ -76,7 +76,8 @@ function compare(a, b, opts = {}) {
     if (o === undefined) continue;
     // Pinned in the baseline but missing from the run counts as a change, not a pass.
     const diff = DATA.filter((d) => d in o && val(r, d) !== val(o, d));
-    const improved = rank(r.status) > rank(o.status);
+    // a file that stops reading as a statement is never an improvement: it hides its rows from the baseline
+    const improved = rank(r.status) > rank(o.status) && r.status !== "not-statement";
     if (diff.length && !(opts.allowImproved && improved))
       changed.push(`${k}: ` + diff.map((d) => `${d} ${val(o, d)} -> ${val(r, d)}`).join(", "));
     if (o.status === r.status) continue;
