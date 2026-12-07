@@ -554,7 +554,7 @@ var LG_DOC_KINDS=[
   ['application', /\b(application|applicant)\b|business information|legal\/corporate name|business legal name|pre-qualification/ig, true],
   ['ACH authorization form', /\bach (debit )?authorization|authorization for direct deposit/ig, true],
   ['funding contract', /purchase and sale of\s+(future\s+)?(receivables|receipts)|addendum to the agreement|merchant cash advance|revenue purchase|future receivables|security agreement|promissory note|loan agreement|\bguarant(y|or)\b|financing disclosure|sales.based financing|commercial financing|offer summary|authorization agreement\s+for\s+(automated|ach)|merchant agreement|settlement agreement/ig, true],
-  ['payoff / funder letter', /payoff\s+letter|zero balance letter|renewal payoff|remaining loan/ig, true],
+  ['payoff / funder letter', /payoff\s+(letter|statement|amount|quote)|zero\s+balance\s+letter|good\s+through|renewal\s+payoff|remaining\s+loan/ig, true],
   ['funding analysis', /behavioral read/ig, true],
   ['check copy or payment voucher', /CHECK NO\.:[\s\S]{0,80}ISSUE DATE:/ig, true],
   ['account verification letter', /full account and routing number|account verification letter|bank verification letter/ig, true],
@@ -563,7 +563,7 @@ var LG_DOC_KINDS=[
   ['tax return', /\bform (1120|1040|1065)|\bschedule c\b|\btax return\b|\bw-2\b|\b1099-?k\b/ig, true],
   ['ID document', /driver'?s? licen[cs]e|\bpassport\b|identification card/ig, true],
   ['corporate record', /articles of (organization|incorporation)|certificate of (formation|good standing|incorporation|organization)|operating agreement|secretary of state|\bUCC\b/ig, false],
-  ['receivables / invoice report', /\baging\b|\binvoices?\b|\breceivables?\b|\bpayoff\b|\bbalance due\b/ig, false],
+  ['receivables / invoice report', /\baging\b|\binvoices?\b|\breceivables?\b|\bbalance due\b/ig, false],
   ['financial report', /profit (and|&) loss|balance sheet|income statement|general ledger/ig, false],
   ['voided check', /\bvoid(ed)?\b/ig, false]];
 var LG_DOC_BEG=/\b(beginning|opening|previous|starting|prior)( statement| ledger)? balance\b|\bbalance (forward|last statement)\b/i;
@@ -602,6 +602,13 @@ function lgDocKind(f){
   // (one account split out of a statement keeps every page, most of them holding only the other
   // accounts' lines: the whole file's text layer was already checked before the split)
   if(withText*2<texts.length && !f.splitFrom) return { status:'needs-ocr', why:(texts.length-withText)+' of '+texts.length+' page(s) have no text layer or only a header' };
+  // a one-page image whose text layer is only a scanner stamp or e-sign footer ("Scanned with CamScanner"): a scanned
+  // check or ID that OCR must read. Not after OCR (its own sparse lines would send it back), and not when the few lines
+  // already name a document kind or banking terms.
+  var P0=f.prov && f.prov.pages && f.prov.pages[0], t0=texts.length===1 ? texts[0].join('\n') : '';
+  if(texts.length===1 && !f.splitFrom && !(f.ocrPages&&f.ocrPages.length) && !f.ocrMarkdown && P0 && P0.images>0 && texts[0].length<8 && t0.replace(/\s/g,'').length<300
+    && !t0.match(LG_DOC_BANK) && !LG_DOC_KINDS.some(function(K){ K[1].lastIndex=0; var hit=K[1].test(t0); K[1].lastIndex=0; return hit; }))
+    return { status:'needs-ocr', why:'one scanned page whose text layer is only a stamp or footer' };
   // a text layer whose font map is broken reads as symbols (see suspectPages)
   var broken=brokenTextLevel(f, texts.length);
   if(!(f.ocrPages&&f.ocrPages.length) && (broken==='whole' || broken==='most')) return { status:'needs-ocr', why:(broken==='whole'?'the text layer':(f.suspectPages.length+' of '+texts.length+' page(s)'))+' does not read as words (broken font map)' };
@@ -630,6 +637,8 @@ function lgDocKind(f){
   if(bank>=3 && datedLines>=10 && figs*5<datedLines) return { status:'unparsed', kind:'no amounts printed', why:datedLines+' dated lines but '+figs+' figures: the amount column was not printed (cut off at the page edge); print it in landscape or export a CSV' };
   if((LG_DOC_BEG.test(text)&&LG_DOC_END.test(text)) || (bank>=3&&rows>=3) || bank>=4 || (!p1k&&rows>=10&&bank>=1)) return { status:'unparsed', why:bank+' banking terms, '+rows+' dated rows' };
   var kind=p1k?p1k[0]:null; if(!kind) for(var m=0;m<LG_DOC_KINDS.length;m++) if(count(LG_DOC_KINDS[m][1],head) && (m>0||bureau>=3)){ kind=LG_DOC_KINDS[m][0]; break; }
+  // a check without VOID printed (or read): its bottom line carries a valid ABA routing number (lgMicrLine, src/packet-identity.js)
+  if(!kind && [].concat.apply([],texts).some(function(t){ return lgMicrLine(t); })) kind='voided check';
   return { status:'not-statement', kind:kind||'other document', why:'no statement summary, '+bank+' banking terms, '+rows+' dated rows' };
 }
 

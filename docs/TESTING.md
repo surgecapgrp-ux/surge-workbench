@@ -11,13 +11,14 @@ python3 workbench/underwriting/bundle.py --check
 node exparsed/build.mjs --check
 npm --prefix review-desk test
 node exparsed/tests/run-node.js
+node exparsed/tests/packet.js
 python3 -m unittest discover -s exparsed/underwriting/tests
 python3 exparsed/tests/test_mac_ocr_server.py
 ```
 
 Use your Python 3.10+ executable in place of `python3.12` if needed. The OCR endpoint tests use a fake Vision worker on a loopback port. The standalone schema test uses the optional Python package `jsonschema`.
 
-Use the headless CLIs with `node exparsed/cli/parse-ledger.mjs <file.csv|file.tsv>` and `python3 exparsed/underwriting/cli.py <LEDGER_V1.json>`.
+Use the headless CLIs with `node exparsed/cli/parse-ledger.mjs <file.csv|file.tsv>` and `python3 exparsed/underwriting/cli.py <LEDGER_V1.json>`. The packet CLI accepts `--packet <deal-packet-v1.json>` for `deal-packet-v1` validation.
 
 ## Chromium tests
 

@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 
 const at = rel => fileURLToPath(new URL(rel, import.meta.url));
-export const REGIONS = ['providers', 'extraction', 'readers', 'common-words', 'csv', 'csv-reader', 'formats', 'markdown-build', 'markdown-final', 'md-rows', 'ledger', 'finalize', 'ownership', 'read-file'];  // page order
+export const REGIONS = ['providers', 'extraction', 'readers', 'common-words', 'csv', 'csv-reader', 'formats', 'markdown-build', 'markdown-final', 'md-rows', 'ledger', 'finalize', 'ownership', 'packet-app', 'packet-identity', 'packet-funder-ar', 'packet-checks', 'read-file'];  // page order
 const PAGE_ONLY = ['ai-calls'];  // differs between the two pages on purpose; never stamped
 const PAGES = {'exparsed/exparsed.html': at('./exparsed.html'), 'workbench/exparsed/index.html': at('../workbench/exparsed/index.html')};
 

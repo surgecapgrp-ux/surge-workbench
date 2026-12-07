@@ -119,16 +119,25 @@ function getHeaderCandidates(f){
 //
 // Structured PII still runs first over the raw text so hit counts stay accurate even
 // when a match sits inside a line that is also a header candidate.
-function fileMarkdownFinal(f){
+// redact: an export's own setting (lgExportOpts); omitted, the "Redact before export" checkbox.
+// A setting that differs from the checkbox is computed fresh and leaves the page's cache and redaction counts alone.
+function fileMarkdownFinal(f, redact){
+  var ui=!!$optRedact.checked; redact=redact==null ? ui : !!redact;
+  if(redact!==ui){
+    if(!redact) return fileMarkdown(f);
+    var keep=[f.redactHits, f.redactHeaderLines, f.redactBoundaryFound], out=computeMarkdownFinal(f, true);
+    f.redactHits=keep[0]; f.redactHeaderLines=keep[1]; f.redactBoundaryFound=keep[2];
+    return out;
+  }
   var key=derivedKey(f);
   if(f._finalKey===key) return f._finalMd;
-  var md=computeMarkdownFinal(f);
+  var md=computeMarkdownFinal(f, redact);
   f._finalKey=key; f._finalMd=md;
   return md;
 }
-function computeMarkdownFinal(f){
+function computeMarkdownFinal(f, redact){
   var raw=fileMarkdown(f);
-  if(!raw || !$optRedact.checked){ f.redactHits=null; return raw; }
+  if(!raw || !redact){ f.redactHits=null; return raw; }
   var structured=redactStructuredPII(raw);
   f.redactHits=structured.hits;
   if(!headerRedactionApplies(f)){ f.redactHeaderLines=null; f.redactBoundaryFound=null; return structured.text; }

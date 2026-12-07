@@ -37,16 +37,16 @@ function lgAccountChildren(c, name, pages, ocr){
 async function readRecords(name, file, opts){
   var ocr=opts && opts.ocr, c=await readFileContent(file);
   var rec=recFromContent(name, file.size, c); rec.blob=file;
-  var recs=c.children ? c.children.map(function(k){ return [recFromContent(k.name, file.size, k.content), k.name]; }) : [[rec, name]];
+  var recs=c.children ? c.children.map(function(k){ return [childRecord(k, name, file.size), k.name]; }) : [[rec, name]];
   var needsOcr=ocr && !c.children && lgFileLedger(rec).status==='needs-ocr';
   var fallback=ocr && !c.children && !needsOcr && !!fileOcrNeed(rec).fallbackOcr;
   if(!(needsOcr || fallback)) return { content:c, recs:recs, via:'text' };
-  var r=await ocr(rec);
+  var r; try{ r=await ocr(rec); }catch(e){ r={ ok:false, message:String(e && e.message || e) }; }   // a hook that throws counts as OCR failing
   // a fallback keeps its text reading: OCR failing does not make a read file unread
   if(!r || !r.ok) return { content:c, recs:fallback ? [[rec, name]] : [], via:fallback ? 'text' : 'ocr', ocrFailed:'OCR failed: '+(r&&r.message||'no result') };
   Object.assign(rec, { ocrMarkdown:r.text, ocrPages:r.pages||null, ocrSecs:r.secs, ocrStatus:'done', ocrProvider:'Mac OCR' });
   var kids=r.pages && lgAccountChildren(c, name, r.pages, { ocrStatus:'done', ocrProvider:'Mac OCR', ocrSecs:r.secs });
-  recs=kids ? kids.map(function(k){ return [recFromContent(k.name, file.size, k.content), k.name]; }) : [[rec, name]];
+  recs=kids ? kids.map(function(k){ return [childRecord(k, name, file.size), k.name]; }) : [[rec, name]];
   return { content:c, recs:recs, via:'ocr' };
 }
 // One line per ledger a file reads to, for tests/batch/run.js: status, row count, posted totals in
@@ -69,3 +69,12 @@ async function batchReport(name, file, opts){
   return out;
 }
 function recFromContent(name, size, content){ var r=makeRec(name, size, null); Object.assign(r, content); r._content=content; r.status='done'; return r; }
+// A child of a file: an account or statement split from it (content), or a file re-imported from a ledger-v1 JSON or Markdown export.
+function childRecord(c, parentName, parentSize){
+  if(c.content) return recFromContent(c.name, parentSize, c.content);
+  var r=makeRec(c.name, (c.markdown||'').length, null);
+  r.status='done'; r.type='import'; r.importedFrom=parentName;
+  r.markdown=c.markdown||''; r.ledgerMarkdown=c.ledgerMarkdown||null; r.parsedLedger=c.parsedLedger||null;
+  if(c.provenance!==undefined) r.importedProvenance=c.provenance;
+  return r;
+}

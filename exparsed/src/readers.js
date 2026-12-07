@@ -29,14 +29,18 @@ function extract(file){
       chain=chain.then(function(){ return pdf.getMetadata().then(function(m){ var i=(m&&m.info)||{}; prov.producer=i.Producer||''; prov.creator=i.Creator||''; prov.created=lgPdfDate(i.CreationDate); prov.modified=lgPdfDate(i.ModDate); prov.encrypted=!!i.EncryptFilterName; }).catch(function(){}); });
       for(var p=1;p<=pdf.numPages;p++){
         (function(n){ chain=chain.then(function(){
-          return pdf.getPage(n).then(function(pg){ return pg.getTextContent().then(function(c){ var ls=pageToLines(c); pages.push({ lines:ls, hasText:ls.length>0 });
+          return pdf.getPage(n).then(function(pg){ return pg.getTextContent().then(function(c){ var ls=pageToLines(c), page={ lines:ls, hasText:ls.length>0 }; pages.push(page);
+            // the typed values of an unflattened form (AcroForm text fields): the text layer leaves them out
+            return pg.getAnnotations().then(function(an){ var fl=(an||[]).filter(function(a){ return a.subtype==='Widget' && a.fieldType==='Tx' && typeof a.fieldValue==='string' && a.fieldValue.trim(); })
+              .map(function(a){ return { name:String(a.fieldName||''), value:a.fieldValue.trim(), rect:(a.rect||[0,0,0,0]).slice(0,4) }; });
+              if(fl.length) page.fields=fl; }, function(){}).then(function(){
             return pg.getOperatorList().then(function(ol){
               var O=pdfjsLib.OPS, img=0, fonts={}, nf=0;
               var IMG=[O.paintImageXObject,O.paintInlineImageXObject,O.paintImageMaskXObject,O.paintImageXObjectRepeat,O.paintInlineImageXObjectGroup,O.paintImageMaskXObjectGroup,O.paintImageMaskXObjectRepeat];
               for(var q=0;q<ol.fnArray.length;q++){ var fn=ol.fnArray[q]; if(IMG.indexOf(fn)>=0) img++; else if(fn===O.setFont){ var fk=String(ol.argsArray[q]&&ol.argsArray[q][0]); if(!fonts[fk]){ fonts[fk]=1; nf++; } } }
               prov.pages.push({ n:n, hasText:ls.length>0, images:img, fonts:nf });
             }).catch(function(){ prov.pages.push({ n:n, hasText:ls.length>0, images:null, fonts:null }); })
-              .then(function(){ pg.cleanup(); });
+              .then(function(){ pg.cleanup(); }); });
           }); });
         }); })(p);
       }

@@ -1131,6 +1131,8 @@ class Schemas(unittest.TestCase):
             (LEDGER, "ledger.schema.json"),
             (JUDGMENTS, "judgments.schema.json"),
             (reviewed, "judgments.schema.json"),  # the review queue's provenance fields
+            # exparsed's deal-packet-v1 (workbench/tests/parse-ledger.test.mjs keeps this fixture equal to parsePacket's output)
+            (json.loads((ROOT / "tests" / "fixtures" / "sample_deal_packet.json").read_text()), "deal-packet-v1.schema.json"),
         ):
             jsonschema.validate(
                 doc, json.loads((ROOT / "schemas" / schema).read_text())

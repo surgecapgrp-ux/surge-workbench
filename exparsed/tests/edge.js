@@ -995,6 +995,11 @@ print((r10.length===2 && r10[0].cents===263887 && r10[0].desc==='1056' && r10[1]
       var comp=lgComputed(list).map(function(A){ return A.account; }).sort();
       return [lgFindAccount('Account Number : 123456789S0001'), Ls.account, Ls.shareKey, lgAcct4(Ls), Ls.status, Lk.map(lgAcct4), cov, comp]; },
     ['1234567890001', '1234567890001', '89-0001', '89-0001', 'verified', ['89-0001','89-0076'], [[['member-oct.pdf · 0001','member-nov-sheet.pdf'],'pass']], ['89-0001','89-0076']]);
+  eq('E41f the share sheet (89-0001) and the statement split into 89-0001+89-0076 pass "account last-4 consistent"; another member\'s share breaks it',
+    function(){ var c=function(list){ list.forEach(lgFileLedger); return lgCrossFile(list).filter(function(x){ return x.check==='account last-4 consistent across files'; }).map(function(x){ return x.result; }); };
+      var other={ name:'other-sheet.pdf', status:'done', type:'pdf', scanned:0, pages:sheet(FULL, nov, [L([at('Account Number : 987654321S0001',10)])]) };
+      return [c(parts().concat([sf])), c(parts().concat([other]))]; },
+    [['pass'], ['break']]);
   // regression (Slice 5b): "Description | Date | Status | Amount | Balance" keeps its description left of the date
   var DA=R(400), DBL=R(480);
   var dpg=[{ hasText:true, lines:[ L([at('Statement Period 11/01/2026 - 11/30/2026',300)]), L([at('Beginning Balance',50),DBL('$1,000.00')]), L([at('Ending Balance',50),DBL('$1,300.00')]),
