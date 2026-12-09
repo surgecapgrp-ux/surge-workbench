@@ -398,10 +398,14 @@ function lgBuild(f){
       var colL=lgParseColumnar(tp);
       if(isPrintout){
         var prL=lgParsePrintout(tp), head2=tp.slice(0,2).map(function(pg){ return (pg.lines||[]).map(function(l){ return l.text; }).join('\n'); }).join('\n');
-        var stmtLike=/\b(beginning|opening|previous)( statement)? balance\b/i.test(head2) && /\b(ending|closing|new|current)( statement)? balance\b/i.test(head2);
+        // (a mainframe summary prints "LAST STATEMENT 08/31/26 ..." and "THIS STATEMENT 09/30/26 ..." -- FIS)
+        var stmtLike=(/\b(beginning|opening|previous)( statement)? balance\b/i.test(head2) || /\blast statement \d{1,2}\/\d{1,2}\/\d{2,4} -?[\d,]+\.\d\d-?(?!\S)/i.test(head2)) && (/\b(ending|closing|new|current)( statement)? balance\b/i.test(head2) || /\bthis statement \d{1,2}\/\d{1,2}\/\d{2,4} -?[\d,]+\.\d\d-?(?!\S)/i.test(head2));
         [prL,colL].forEach(function(X){ if(X.rows && X.rows.length) lgFinalize(X); });
         textL=lgRowsRank(colL)>lgRowsRank(prL)||(lgRowsRank(colL)===lgRowsRank(prL)&&stmtLike)?colL:prL;
       } else textL=colL;
+      // Online printouts (Pending + Posted) print "Totals $x $y" that the columnar reader can take for statement sections.
+      var allT=tp.map(function(pg){ return (pg.lines||[]).map(function(l){ return l.text; }).join('\n'); }).join('\n');
+      if(/^Pending Transactions$/im.test(allT) && /^Posted Transactions$/im.test(allT)){ var cdcL=lgParseCreditDebitColumns(tp); if(cdcL && cdcL.rows && cdcL.rows.length){ lgFinalize(cdcL); if(textL.rows && textL.rows.length && !textL.checks) lgFinalize(textL); if(cdcL.rows.some(function(r){ return r.pending; }) && lgReadingRank(cdcL)>=2 && !(textL.summary && textL.summary.beginning!=null && textL.summary.ending!=null)) textL=cdcL; } }
       if(/Printed from/i.test(firstText) && textL.cls!=='printout') textL.note='printed-from header but no activity table found';
       if(textL.rows && textL.rows.length){
         if(!textL.checks) lgFinalize(textL);
@@ -1394,7 +1398,7 @@ function lgIntegrity(L){
         var ok=tot===exp.total && (exp.count==null || rs.length===exp.count);
         // a separately printed service charge / interest line the total leaves out
         var extra=kd==='debit'?S.serviceCharge:S.interestPaid;
-        if(!ok && extra && tot===exp.total+extra && rs.length===exp.count+1){ ok=true; exp={ count:exp.count+1, total:exp.total+extra, note:' (summary total + separately printed '+(kd==='debit'?'service charge':'interest')+' '+lgFmt(extra)+')' }; }
+        if(!ok && extra && tot===exp.total+extra && (exp.count==null || rs.length===exp.count+1)){ ok=true; exp={ count:exp.count==null?null:exp.count+1, total:exp.total+extra, note:' (summary total + separately printed '+(kd==='debit'?'service charge':'interest')+' '+lgFmt(extra)+')' }; }
         checks.push({ check:'total '+kd+'s vs summary', section:kd, dir:kd, result:ok?'pass':'break', detail:'rows '+rs.length+(exp.count==null?'':'/'+exp.count)+', '+lgFmt(tot)+' vs '+lgFmt(exp.total)+(exp.note||'')+(tot===exp.total?'':' (diff '+lgFmt(tot-exp.total)+', '+lgClassify(tot-exp.total,rs)+')'), page:ok?null:(rs[0]&&rs[0].page) }); });
     } else if(keys.length && L.rows.some(function(r){ return r.mixed; })){
       // A combined table cannot split checks from card spend from transfers the way the

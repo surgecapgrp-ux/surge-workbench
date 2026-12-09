@@ -1167,3 +1167,118 @@ print((r10.length===2 && r10[0].cents===263887 && r10[0].desc==='1056' && r10[1]
   print((sec(U)==='pass,pass' && U.checks.some(function(c){ return /only grouping/.test(c.detail||''); }) ? 'PASS ':'FAIL ')+'E47 the one grouping of sections that matches every summary line passes  '+sec(U));
   print((/break/.test(sec(A)) && !A.checks.some(function(c){ return /only grouping/.test(c.detail||''); }) ? 'PASS ':'FAIL ')+'E47 two groupings that both match: checked by name, still breaks  '+sec(A));
 })();
+
+// FIS / mainframe fixed-width statement (SouthState-style), all synthetic: a 13-digit account in the header and banner,
+// "LAST STATEMENT" / "THIS STATEMENT" balances, counts and totals beside the minimum and average balances, spaced-dash
+// section banners, DESCRIPTION | DATE | AMOUNT rows with wrapped lines, a three-across check grid with a "6229*09/04" gap
+// marker, and a three-across DAILY BALANCE grid. Three months chained, each as one run per line and as positioned items.
+(function(){
+  // Synthetic FIS/mainframe fixed-width statement: one run per printed line (Courier text layer).
+  function pad(s,n){ s=String(s); return s.length>=n?s:s+' '.repeat(n-s.length); }
+  function lpad(s,n){ s=String(s); return s.length>=n?s:' '.repeat(n-s.length)+s; }
+  function m2(c){ var n=(Math.abs(c)/100).toFixed(2).split('.'); return n[0].replace(/\B(?=(\d{3})+(?!\d))/g,',')+'.'+n[1]; }
+  function fisMonth(y, m, openCents){
+    var mm=('0'+m).slice(-2), last=new Date(y,m,0).getDate(), yy=String(y).slice(2), pm=m===1?12:m-1, pmm=('0'+pm).slice(-2), py=m===1?y-1:y, plast=new Date(py,pm,0).getDate();
+    var credits=[[2,500000,'REMOTE DEPOSIT CAPTURE','9:57'],[9,1250000,'ACH CREDIT EXAMPLE PAYMENTS SETTLEMENT',null],[16,375050,'MOBILE DEPOSIT','10:41'],[23,820000,'WIRE TRANSFER IN EXAMPLE HOLDINGS','REF 000123']];
+    var checks=[[6229,4,10175],[6246,2,8428],[6249,15,42000],[6250,17,12500],[6251,20,99900]];
+    var debits=[[5,150000,'ACH DEBIT EXAMPLE FUNDING LLC',null],[12,32999,'POS PURCHASE EXAMPLE','Services*866-555-0100'],[25,200000,'ONLINE TRANSFER TO SAVINGS','XXXX1234']];
+    var ev={}; function add(d,c){ ev[d]=(ev[d]||0)+c; }
+    credits.forEach(function(c){ add(c[0],c[1]); }); checks.forEach(function(c){ add(c[1],-c[2]); }); debits.forEach(function(c){ add(c[0],-c[1]); });
+    var bal=openCents, daily=[]; for(var d=1; d<=last; d++) if(ev[d]!=null){ bal+=ev[d]; daily.push([d,bal]); }
+    var close=bal, cr=credits.reduce(function(s,c){return s+c[1];},0), db=checks.reduce(function(s,c){return s+c[2];},0)+debits.reduce(function(s,c){return s+c[1];},0);
+    var md=function(d){ return mm+'/'+('0'+d).slice(-2); }, rule='='.repeat(78);
+    var p1=[ pad('',44)+'ACCOUNT: 8010001740001 '+mm+'/'+last+'/'+y, '', 'EXAMPLE TRADING CO LLC', 'PO BOX 100', 'ANYTOWN SC 29000', '', rule, lpad('SMALL BUS CHECKING ACCOUNT 8010001740001',58), rule,
+      pad('LAST STATEMENT '+pmm+'/'+plast+'/'+String(py).slice(2),30)+lpad(m2(openCents),16),
+      pad('MINIMUM BALANCE',30)+lpad(m2(openCents-100000),16)+lpad(credits.length+' CREDITS',14)+lpad(m2(cr),16),
+      pad('AVG AVAILABLE BALANCE',30)+lpad(m2(openCents),16)+lpad((checks.length+debits.length)+' DEBITS',14)+lpad(m2(db),16),
+      pad('AVERAGE BALANCE',30)+lpad(m2(openCents),16)+lpad('THIS STATEMENT '+mm+'/'+last+'/'+yy,24)+lpad(m2(close),16),
+      'TOTAL DAYS IN STATEMENT PERIOD '+mm+'/01/'+yy+' THROUGH '+mm+'/'+last+'/'+yy+': '+last, '',
+      '- - - - - - - - - - OTHER CREDITS - - - - - - - - - -', pad('DESCRIPTION',48)+pad('DATE',10)+lpad('AMOUNT',14) ];
+    credits.slice(0,2).forEach(function(c){ p1.push(pad(c[2],48)+pad(md(c[0]),10)+lpad(m2(c[1]),14)); if(c[3]) p1.push('    '+c[3]); });
+    var p2=[ pad('',44)+'ACCOUNT: 8010001740001 '+mm+'/'+last+'/'+y, pad('DESCRIPTION',48)+pad('DATE',10)+lpad('AMOUNT',14) ];
+    credits.slice(2).forEach(function(c){ p2.push(pad(c[2],48)+pad(md(c[0]),10)+lpad(m2(c[1]),14)); if(c[3]) p2.push('    '+c[3]); });
+    p2.push('', '- - - - - - - - - - - - - CHECKS - - - - - - - - - - - - -', 'CHECK #..DATE......AMOUNT   CHECK #..DATE......AMOUNT   CHECK #..DATE......AMOUNT');
+    // gap marker: the first check is glued "NNNN*MM/DD" (a check number missing before it)
+    var ck=function(c,i){ return (i===0 ? c[0]+'*'+md(c[1]) : pad(c[0],5)+md(c[1]))+lpad(m2(c[2]),12)+'   '; };
+    for(var i=0;i<checks.length;i+=3) p2.push(checks.slice(i,i+3).map(function(c,j){ return ck(c,i+j); }).join('').trimEnd());
+    var p3=[ pad('',44)+'ACCOUNT: 8010001740001 '+mm+'/'+last+'/'+y, '- - - - - - - - - - OTHER DEBITS - - - - - - - - - -', pad('DESCRIPTION',48)+pad('DATE',10)+lpad('AMOUNT',14) ];
+    debits.forEach(function(c){ p3.push(pad(c[2],48)+pad(md(c[0]),10)+lpad(m2(c[1]),14)); if(c[3]) p3.push('    '+c[3]); });
+    p3.push('', '- - - - - - - - - - DAILY BALANCE - - - - - - - - - -', 'DATE...........BALANCE   DATE...........BALANCE   DATE...........BALANCE');
+    for(var k=0;k<daily.length;k+=3) p3.push(daily.slice(k,k+3).map(function(x){ return md(x[0])+lpad(m2(x[1]),14)+'   '; }).join('').trimEnd());
+    return { pages:[p1,p2,p3], close:close, rows:credits.length+checks.length+debits.length, credits:credits.length, debits:checks.length+debits.length, daily:daily.length };
+  }
+  // one item per line at x=40, 6pt per character (Courier at 10pt)
+  function fisPages(M){ return M.pages.map(function(lines){ return { lines:lines.filter(function(t){ return t.trim(); }).map(function(t){ return { text:t, y:0, items:[{ s:t, x:40, w:t.length*6 }] }; }) }; }); }
+  // the same lines split at runs of 2+ spaces into items placed by column (6pt per character)
+  function fisPagesSplit(M){ return M.pages.map(function(lines){ return { lines:lines.filter(function(t){ return t.trim(); }).map(function(t){
+    var items=[], re=/\S+(?: \S+)*/g, m; while((m=re.exec(t))) items.push({ s:m[0], x:40+m.index*6, w:m[0].length*6 });
+    return { text:items.map(function(i){ return i.s; }).join(' '), y:0, items:items }; }) }; }); }
+  var open=10000000, res=[];
+  [[2026,9],[2026,10],[2026,11]].forEach(function(ym){ var M=fisMonth(ym[0], ym[1], open);
+    [fisPages, fisPagesSplit].forEach(function(shape){ var X=fin(lgParseColumnar(shape(M))), rows=X.rows||[], mm=('0'+ym[1]).slice(-2);
+      var by=function(re){ return rows.filter(function(r){ return re.test(r.desc||''); })[0]||{}; }, gap=by(/^6229/), wrapC=by(/^REMOTE DEPOSIT/), wrapD=by(/^POS PURCHASE/);
+      var bad=[X.status==='verified', rows.length===M.rows, rows.filter(function(r){ return r.signed>0; }).length===M.credits, rows.filter(function(r){ return r.signed<0; }).length===M.debits,
+        lgAcct4(X)==='0001', X.period && X.period.start===ym[0]+'-'+mm+'-01', X.summary.beginning===open, X.summary.ending===M.close,
+        X.summary.aggregate && X.summary.aggregate.credit.count===M.credits && X.summary.aggregate.debit.count===M.debits,
+        Object.keys(X.daily||{}).length===M.daily, (X.checks||[]).some(function(c){ return /daily roll-forward/.test(c.check) && c.result==='pass'; }),
+        gap.date===ym[0]+'-'+mm+'-04' && gap.signed===-10175, wrapC.desc==='REMOTE DEPOSIT CAPTURE 9:57' && wrapC.signed>0,
+        wrapD.desc==='POS PURCHASE EXAMPLE Services*866-555-0100' && wrapD.signed===-32999,
+        rows.every(function(r){ return /^\d{4}-\d\d-\d\d$/.test(r.date) && r.date.slice(5,7)===mm; })].map(function(v,i){ return v ? null : i; }).filter(function(i){ return i!=null; });
+      if(bad.length) res.push(ym[1]+'/'+shape.name+' fails '+bad.join(','));
+    });
+    open=M.close;
+  });
+  // through lgBuild: the account stops before the date beside it, and a statement that breaks once still beats the
+  // undated printout reading of the same lines
+  var M9=fisMonth(2026, 9, 10000000), built=function(pages){ return lgBuild({ type:'pdf', name:'fis.pdf', pages:pages.map(function(p){ p.hasText=true; return p; }) }); };
+  var brk=fisPagesSplit(M9); brk[0].lines.forEach(function(l){ if(/^REMOTE DEPOSIT/.test(l.text)) l.items.forEach(function(i){ i.s=i.s.replace('5,000.00','5,000.10'); }); });
+  [['clean', built(fisPagesSplit(M9)), 'verified'], ['one break', built(brk), 'breaks']].forEach(function(c){ var X=c[1];
+    if(!(X.cls==='statement' && X.status===c[2] && lgAcct4(X)==='0001' && X.rows.length===M9.rows && X.rows.every(function(r){ return /^2026-09-\d\d$/.test(r.date); })))
+      res.push('lgBuild '+c[0]+' '+JSON.stringify([X.cls, X.status, lgAcct4(X), X.rows.length])); });
+  if(lgFindAccount('ACCOUNT: 8010001740001 09/30/2026')!=='8010001740001') res.push('account bleeds into the date');
+  print((res.length?'FAIL ':'PASS ')+'E-FIS mainframe statement: 3 chained months verify (balances, counts, check gap marker, wrapped lines, daily grid, last four)'+(res.length?'  '+res.join('; '):''));
+})();
+
+// A "Summary of Account(s)" table printed across: account, type, then Beginning | Deposits | Interest Paid* | Withdrawals |
+// Fees | Ending. Fees are kept out of Withdrawals there, while the Withdrawals section lists them. All synthetic.
+(function(){
+  var p=[{ hasText:true, lines:[ L([at('Statement Period 10/01/2026 through 10/31/2026',300)]), L([at('Summary of Account(s)',40)]),
+    L([at('Account',40),at('Type',110),at('Beginning Balance',170),at('Deposits',270),at('Interest Paid*',315),at('Withdrawals',400),at('Fees',470),at('Ending Balance',510)]),
+    L([at('****1234',40),at('CK',110),at('$1,000.00',180),at('$500.00',270),at('$0.00',335),at('$200.00',405),at('$35.00',465),at('$1,265.00',515)]),
+    L([at('Deposits',40)]), L([at('Date',40),at('Description',100),A('Amount')]), L([at('10/05',40),at('Deposit',100),A('500.00')]),
+    L([at('Withdrawals',40)]), L([at('Date',40),at('Description',100),A('Amount')]), L([at('10/10',40),at('ACH Debit Example Supply',100),A('200.00')]),
+    L([at('10/31',40),at('Monthly Service Fee',100),A('20.00')]), L([at('10/31',40),at('Wire Fee',100),A('15.00')]) ]}];
+  var X=fin(lgParseColumnar(p)), S=X.summary||{}, ag=S.aggregate||{};
+  print((X.status==='verified' && S.beginning===100000 && S.ending===126500 && S.serviceCharge===3500 && S.interestPaid===0 && ag.credit && ag.credit.total===50000 && ag.debit && ag.debit.total===20000
+    && X.checks.filter(function(c){ return /^total (credit|debit)s vs summary$/.test(c.check) && c.result==='pass'; }).length===2 ? 'PASS ' : 'FAIL ')
+    +'E-HSUM horizontal account summary with fees inside Withdrawals verifies  '+JSON.stringify([X.status, S]));
+})();
+// An online activity printout (Deposits/Credits | Withdrawals/Debits | Ending Daily Balance): the account as a dotted mask under
+// "Account", pending and authorized rows stay pending, repeated Totals lines are no rows. All synthetic.
+(function(){
+  var cr=R(380), db=R(470), bl=R(560);
+  function hdr(){ return L([at('Date',40),at('Description',100),cr('Deposits/Credits'),db('Withdrawals/Debits'),bl('Ending Daily Balance')]); }
+  function row(d, desc, k, amt, bal){ var it=[at(d,40),at(desc,100)]; if(k==='c') it.push(at('$',330),cr(amt)); else it.push(at('$',420),db(amt)); if(bal) it.push(at('$',510),bl(bal)); return L(it); }
+  var X=lgBuild({ type:'pdf', name:'activity.pdf', pages:[{ hasText:true, lines:[ L([at('Account',40)]), L([at('Revenue',40)]), L([at('...4321',40)]),
+    L([at('Current posted balance $ 5,000.00',40)]), L([at('Pending Transactions',40)]), L([at('Received for Processing',40)]), hdr(),
+    row('10/22/26','MOBILE DEPOSIT EXAMPLE','c','300.00'), L([at('Authorized Transactions',40)]), row('10/21/26','POS PURCHASE EXAMPLE STORE','d','45.00'),
+    L([at('Totals $300.00 $45.00',40)]), L([at('Posted Transactions',40)]), hdr(),
+    row('10/20/26','ACH CREDIT EXAMPLE PAYMENTS','c','1,000.00','5,000.00'), row('10/19/26','ACH DEBIT EXAMPLE SUPPLY','d','250.00','4,000.00'),
+    row('10/18/26','WIRE IN EXAMPLE HOLDINGS','c','2,000.00','4,250.00'), row('10/17/26','ONLINE TRANSFER EXAMPLE','d','500.00','2,250.00'),
+    L([at('Totals $3,300.00 $795.00',40)]) ]}] });
+  var pend=X.rows.filter(function(r){ return r.date==='PENDING' && r.section==='pending'; }), posted=X.rows.filter(function(r){ return r.date!=='PENDING'; });
+  print((X.cls==='printout' && X.status==='verified' && lgAcct4(X)==='4321' && pend.length===2 && posted.length===4 && posted.every(function(r){ return /^2026-10-\d\d$/.test(r.date); })
+    && lgFindAccount('Account\n...4321')==='****4321' ? 'PASS ' : 'FAIL ')+'E-WFPR online printout: dotted account mask, pending and authorized kept pending, posted verified  '+JSON.stringify([X.cls, X.status, lgAcct4(X), pend.length, posted.length]));
+})();
+// A check image's caption after the daily balances ("No Check Image Available", "#0 10/20/2026 $1,234.56") is no day-end
+// balance. All synthetic.
+(function(){
+  var X=fin(lgParseColumnar([{ hasText:true, lines:[ L([at('Statement Period 10/01/2026 through 10/31/2026',300)]),
+    L([at('Beginning Balance',40),A('1,000.00')]), L([at('Ending Balance',40),A('1,300.00')]),
+    L([at('Deposits',40)]), L([at('Date',40),at('Description',100),A('Amount')]), L([at('10/20/2026',40),at('Deposit',100),A('300.00')]),
+    L([at('Daily Balance',40)]), L([at('Date',40),at('Balance',140)]), L([at('10/20/2026',40),at('1,300.00',140)]) ]},
+   { hasText:true, lines:[ L([at('No Check Image Available',40)]), L([at('#0',40),at('10/20/2026',100),at('$1,234.56',200)]) ]}]));
+  var d=(X.daily||{})['2026-10-20'];
+  print((X.status==='verified' && d && d.cents===130000 && lgDatePairs([{ s:'#0' }, { s:'10/20/2026' }, { s:'$1,234.56' }]).length===0 ? 'PASS ' : 'FAIL ')
+    +'E-CKIMG a check-image caption does not overwrite the day-end balance  '+JSON.stringify([X.status, d && d.cents]));
+})();

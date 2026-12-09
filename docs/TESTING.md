@@ -18,6 +18,13 @@ python3 exparsed/tests/test_mac_ocr_server.py
 
 Use your Python 3.10+ executable in place of `python3.12` if needed. The OCR endpoint tests use a fake Vision worker on a loopback port. The standalone schema test uses the optional Python package `jsonschema`.
 
+`exparsed/tests/edge.js` holds synthetic layout tests, among them:
+
+- `E-FIS`: mainframe summary (`LAST STATEMENT` / `THIS STATEMENT`, right-half credit and debit totals) and a glued check gap (`6229*09/04`).
+- `E-HSUM`: horizontal `Summary of Account(s)` with a masked account (`****1234`) and `Type`, `Fees` and `Interest Paid` columns.
+- `E-WFPR`: online printout with a dotted account mask (`...4321`) and pending rows.
+- `E-CKIMG`: check-image caption after daily balances is not read as rows.
+
 Use the headless CLIs with `node exparsed/cli/parse-ledger.mjs <file.csv|file.tsv>` and `python3 exparsed/underwriting/cli.py <LEDGER_V1.json>`. The packet CLI accepts `--packet <deal-packet-v1.json>` for `deal-packet-v1` validation.
 
 ## Chromium tests
