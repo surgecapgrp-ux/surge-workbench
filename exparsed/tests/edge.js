@@ -1282,3 +1282,60 @@ print((r10.length===2 && r10[0].cents===263887 && r10[0].desc==='1056' && r10[1]
   print((X.status==='verified' && d && d.cents===130000 && lgDatePairs([{ s:'#0' }, { s:'10/20/2026' }, { s:'$1,234.56' }]).length===0 ? 'PASS ' : 'FAIL ')
     +'E-CKIMG a check-image caption does not overwrite the day-end balance  '+JSON.stringify([X.status, d && d.cents]));
 })();
+// A summary that prints its fee as "Service Fee", with a "Service Charges and Itemized Fees" box under it that
+// breaks the fee down again: the box is no rows, and the fee row the debits list ties to the summary. All synthetic.
+(function(){
+  var X=lgBuild({ type:'pdf', name:'wstar.pdf', pages:[{ hasText:true, lines:[ L([at('Statement Period 11/01/2026 through 11/30/2026',300)]),
+    L([at('Beginning Balance 1,000.00',40)]), L([at('1 Deposits/Credits 500.00',40)]), L([at('1 Checks/Debits 200.00',40)]), L([at('Service Fee 24.00',40)]),
+    L([at('Ending Balance 1,276.00',40)]),
+    L([at('Service Charges and Itemized Fees',40)]), L([at('11/30',40),at('Monthly Maintenance',100),A('20.00')]), L([at('11/30',40),at('Paper Statement',100),A('4.00')]),
+    L([at('Deposits/Credits',40)]), L([at('Date',40),at('Description',100),A('Amount')]), L([at('11/05',40),at('Deposit Example',100),A('500.00')]),
+    L([at('Checks/Debits',40)]), L([at('Date',40),at('Description',100),A('Amount')]), L([at('11/10',40),at('ACH Debit Example Supply',100),A('200.00')]),
+    L([at('11/30',40),at('Service Fee',100),A('24.00-SC')]) ]}] });
+  var cr=X.rows.filter(function(r){ return r.kind==='credit'; }), db=X.rows.filter(function(r){ return r.kind==='debit'; });
+  print((X.status==='verified' && cr.length===1 && db.length===2 && (X.summary||{}).serviceCharge===2400 ? 'PASS ' : 'FAIL ')
+    +'E-WSTAR "Service Fee" summary ties the fee row; the itemized fee box is no rows  '+JSON.stringify([X.cls, X.status, cr.length, db.length, (X.summary||{}).serviceCharge]));
+})();
+// A statement dated by "Statement Date - " and "Beginning/Ending Balance on MM/DD/YY", overdrawn at the start "($1,000.00)", a
+// masked account after "Checking - ", two fee rows that make up the summary's "Service Charge", and "Average Ledger". All synthetic.
+(function(){
+  function pages(beg, end, avgLab){ return [{ hasText:true, lines:[ L([at('Statement Date - 11/30/2026',300)]), L([at('SMALL BUSINESS Checking - XXXXXX1234',40)]),
+    L([at('Beginning Balance on 11/02/26 '+beg,40)]), L([at('1 Deposits/Credits 3,654.15',40)]), L([at('2 Checks/Debits 150.00',40)]),
+    L([at('Service Charge $4.15',40)]), L([at(end,40)]), L([at(avgLab,40)]),
+    L([at('Deposits/Credits',40)]), L([at('Date',40),at('Description',100),A('Amount')]), L([at('11/05',40),at('Deposit Example',100),A('3,654.15')]),
+    L([at('Checks/Debits',40)]), L([at('Date',40),at('Description',100),A('Amount')]), L([at('11/10',40),at('Check 101',100),A('100.00')]),
+    L([at('11/12',40),at('Check 102',100),A('50.00')]), L([at('11/30',40),at('Maintenance Fee',100),A('(3.00)')]), L([at('11/30',40),at('Interest on Overdrafts',100),A('(1.15)')]) ]}]; }
+  var res=[], f={ type:'pdf', name:'fub.pdf', pages:pages('($1,000.00)','Ending Balance on 11/30/26 $2,500.00','Average Ledger $1,234.56') }, X=lgBuild(f), P=lgPrintedExtras(f)||{};
+  if(!(X.status==='verified' && lgAcct4(X)==='1234' && X.period && X.period.start && X.rows.every(function(r){ return !/^YYYY-/.test(r.date); }) && (X.summary||{}).beginning===-100000 && P.avgBalance===123456))
+    res.push(JSON.stringify([X.cls, X.status, lgAcct4(X), X.period, (X.summary||{}).beginning, P.avgBalance]));
+  var f2={ type:'pdf', name:'fub2.pdf', pages:pages('$ 1,000.00','Resulting Balance $ 500.00-','Avg Ledger Balance $ 500.00-') }, X2=lgBuild(f2), P2=lgPrintedExtras(f2)||{};
+  if(!((X2.summary||{}).ending===-50000 && P2.avgBalance===-50000)) res.push('resulting '+JSON.stringify([(X2.summary||{}).ending, P2.avgBalance]));
+  print((res.length?'FAIL ':'PASS ')+'E-FUB statement date, dated and overdrawn balances, masked account, two fee rows make the service charge, average ledger'+(res.length?'  '+res.join('; '):''));
+})();
+// Account number beside a card number: "Account Number" glued to the word before it, the card's mask never taken,
+// a bare mask below a card line still found, a dotted mask after "Checking". All synthetic.
+(function(){
+  var res=[], c=[
+    ['a', 'Example Bank AssociationAccount Number 1-234-5678-0834\nCard Number: xxxx-xxxx-xxxx-6426', '0834'],
+    ['b', 'Gold Business Checking …0834', '0834'], ['b2', 'Gold Business Checking ...0834', '0834'],
+    ['c', 'Card Number: xxxx-xxxx-xxxx-6426\nStatement summary\nXXXXXX0834', '0834'],
+    ['card only', 'Card Number: xxxx-xxxx-xxxx-6426', null], ['subaccount', 'SUBACCOUNT NUMBER 5555', null]];
+  c.forEach(function(x){ var a=lgFindAccount(x[1]); if((a?a.slice(-4):null)!==x[2]) res.push(x[0]+' '+JSON.stringify(a)); });
+  if(lgFindAccount('Gold Business Checking …0834')!=='****0834') res.push('dotted mask kept masked');
+  print((res.length?'FAIL ':'PASS ')+'E-USB-ACCT account number over card number, glued label, dotted mask'+(res.length?'  '+res.join('; '):''));
+})();
+// "Statement Ending 11/30/2026" dates the month; yearless "Dec 07" printout rows take their year from a printed
+// date, and stay undated with none (no "YYYY-" period). All synthetic.
+(function(){
+  var res=[], P=lgFindPeriod('Statement Ending 11/30/2026');
+  if(!P || P.start!=='2026-11-01' || P.end!=='2026-11-30') res.push('period '+JSON.stringify(P));
+  function pr(head){ return [{ lines:(head?[L([at(head,50)])]:[]).concat([
+    L([at('Date',50),at('Description',120),at('Amount',380),at('Type',450),at('Balance',520)]),
+    L([at('Dec 07',50),at('Card purchase Example',120),at('-25.00',380),at('Debit',450),at('$1,175.00',520)]),
+    L([at('Nov 30',50),at('Deposit Example',120),at('200.00',380),at('Deposit',450),at('$1,200.00',520)]) ]) }]; }
+  var A=lgParsePrintout(pr('Statement Ending 12/31/2026')), ds=A.rows.map(function(r){ return r.date; });
+  if(ds.join()!=='2026-12-07,2026-11-30') res.push('anchored '+JSON.stringify(ds));
+  var N=lgParsePrintout(pr(null));
+  if(N.period!==null || N.rows.some(function(r){ return /YYYY/.test(r.date||''); })) res.push('no anchor '+JSON.stringify([N.period, N.rows.map(function(r){ return r.date; })]));
+  print((res.length?'FAIL ':'PASS ')+'E-FLG-MTD Statement Ending period; yearless printout dates anchored, undated without a year'+(res.length?'  '+res.join('; '):''));
+})();

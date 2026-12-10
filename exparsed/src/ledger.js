@@ -70,18 +70,21 @@ function lgFindPeriod(text){
   if(!(a&&b) || a>b || (new Date(b)-new Date(a))/864e5>400) return null;
   return { start:a, end:b };
 }
-var LG_PERIOD_ENDING_RE=new RegExp('\\bPeriod Ending:?\\s+('+LG_MON+' \\d{1,2}(?:, ?| )\\d{4}|\\d{1,2}[\\/-]\\d{1,2}[\\/-]\\d{2,4})(?![\\d\\/-])','i');
+var LG_PERIOD_ENDING_RE=new RegExp('\\b(?:Period|Statement) Ending:?\\s+('+LG_MON+' \\d{1,2}(?:, ?| )\\d{4}|\\d{1,2}[\\/-]\\d{1,2}[\\/-]\\d{2,4})(?![\\d\\/-])','i');
 function lgPeriodEnding(text){ var m=String(text||'').replace(/\*\*/g,'').match(LG_PERIOD_ENDING_RE); return m ? (lgParseLongDate(m[1])||lgDateIso(m[1])) : null; }
 // When lgFindPeriod gives no period, a mid-month "Period Ending 01/15/2027" still says which year an
 // MM/DD row is in: { start, end } both that day, passed to lgIsoFromMMDD only -- never kept as the period.
-function lgFindPeriodAnchor(text){ var pe=lgPeriodEnding(text); return pe ? { start:pe, end:pe } : null; }
+// "Statement Date - 11/30/2026" only anchors the year: a statement date that falls on a month's last day is not
+// always the end of a calendar-month cycle, so it never becomes the period
+var LG_STMT_DATE_RE=new RegExp('\\bStatement Date\\s*[-:]\\s*('+LG_MON+' \\d{1,2}(?:, ?| )\\d{4}|\\d{1,2}[\\/-]\\d{1,2}[\\/-]\\d{2,4})(?![\\d\\/-])','i');
+function lgFindPeriodAnchor(text){ var m, pe=lgPeriodEnding(text)||((m=String(text||'').replace(/\*\*/g,'').match(LG_STMT_DATE_RE)) ? (lgParseLongDate(m[1])||lgDateIso(m[1])) : null); return pe ? { start:pe, end:pe } : null; }
 
 // Account number, in the forms banks print it: "Account Number: 0001234567" (or "Número De Cuenta:"), "Acct # 1234",
 // "Member Number 0000123456", "Checking Account 1234567890", "account ending in 1234",
 // "XXXXXX1234" / "****1234". Needs 4+ digits; returns digits and mask characters only.
 var LG_ACCT_RES=[
   /\b(?:Account (?:Number|No\.?|#)|N[uú]mero de cuenta|Cuenta (?:N[uú]mero|No\.?|#))[:\s]*([\dXx*•\- ]{4,}?)(?=\s{2,}|\s*$|\s+[A-Za-z])/im,
-  /\b(?:Acct|Account|Member|Checking|Savings)\.?\s*(?:Number|No\.?|#|ID)?\s*[:#]?\s*((?:[Xx*•]+[\s-]?)?\d[\d\- ]{2,}\d)\b(?![.,]\d)(?!\d*\/)/i,   // (never into a date after it: "ACCOUNT: 8010001740001 09/30/2026")
+  /\b(?:Acct|Account|Member|Checking|Savings)\.?\s*(?:Number|No\.?|#|ID)?\s*[:#]?\s*((?:[Xx*•]+[\s-]?|\.{3}|…)?\d[\d\- ]{2,}\d)\b(?![.,]\d)(?!\d*\/)/i,   // (never into a date after it: "ACCOUNT: 8010001740001 09/30/2026")
   /\b(?:ending in|ending|ends in)\s*:?\s*[Xx*•\.]*(\d{4})\b/i,
   /(?:^|[^\w])([Xx*•]{3,}[\s-]?\d{4})\b/
 ];
@@ -91,9 +94,14 @@ var LG_ACCT_ALNUM_RE=/\bAccount\s+(?:Number|No\.?|#)\s*:?\s*(\d{4,})([A-Z])(\d{4
 function lgFindAccount(text){
   var t=String(text||'').replace(/\*\*/g,''), an=t.match(LG_ACCT_ALNUM_RE);
   if(an) return an[1]+an[3];
+  // ("AssociationAccount Number ..." -- the space lost in the text layer; case-sensitive so "SUBACCOUNT NUMBER" stays out)
+  var gl=t.match(/(?<=[a-z])Account (?:Number|No\.?|#)[:\s]*([\dXx*•\- ]{4,}?)(?=\s{2,}|\s*$|\s+[A-Za-z])/m);
   for(var i=0;i<LG_ACCT_RES.length;i++){
-    var m=t.match(LG_ACCT_RES[i]); if(!m) continue;
+    // (a bare mask on a card line is the card, not the account: "Card Number: xxxx-xxxx-xxxx-1234")
+    var m=i===0&&!t.match(LG_ACCT_RES[0]) ? gl : i===3 ? [...t.matchAll(/(?:^|[^\w])([Xx*•]{3,}[\s-]?\d{4})\b/gm)].filter(function(x){ var ln=t.slice(t.lastIndexOf('\n', x.index)+1, t.indexOf('\n', x.index)<0?t.length:t.indexOf('\n', x.index)); return !/\bCard\s*(?:Number|No\.?|#)|\bCard\s+[Xx*•-]+\d{4}\b/i.test(ln); })[0] : t.match(LG_ACCT_RES[i]);
+    if(!m) continue;
     var a=m[1].replace(/[^\dXx*•]/g,'').replace(/•/g,'*');
+    if(i===1 && /^(?:\.{3}|…)/.test(m[1])) a='****'+a;
     if((a.match(/\d/g)||[]).length>=4) return a;
   }
   // a dotted mask under an "Account" heading, a line or two down ("Account" / "Revenue" / "...4572" -- an online printout)
@@ -207,6 +215,8 @@ function lgSectionOf(text){
   if(/^CHECK IMAGES\b/.test(u)) return { key:'images', kind:'images', label:t };
   // Navy Federal's "Items Paid": every debit of the activity listed again (date, type, amount, two across)
   if(/^ITEMS PAID$/.test(u)) return { key:'images', kind:'images', label:t };
+  // a summary's "Service Charges and Itemized Fees" box: a breakdown of the fee the debits already list
+  if(/^SERVICE CHARGES AND ITEMIZED FEES$/.test(u)) return { key:'images', kind:'images', label:t };
   // a credit union's "Cleared Share Draft Recap": the drafts (checks) the activity already lists, four across
   if(/^(CLEARED )?(SHARE DRAFTS?|CHECKS?) RECAP$/.test(u)) return { key:'images', kind:'images', label:t };
   if(/^CHECKS? TRANSACTIONS$|^CHECKS (PAID|CLEARED|PROCESSED)$|^PAID CHECKS$|^CHECKS AND SUBSTITUTE CHECKS$|^CHECKS IN (CHECK |SERIAL )?(NUMBER|NUMERICAL) ORDER$|^CHECKS PRESENTED (CONVENTIONALLY|ELECTRONICALLY)$|^CHECKS BY NUMBER$/.test(u)) return { key:'chk', kind:'debit', label:t };
@@ -735,7 +745,7 @@ function lgParseColumnar(pages, opts){
         // 3229534023" -- Navy Federal, which lists each of the member's accounts in turn)
         var noMoney=!items.some(function(it){ return lgIsMoney(it.s); });
         var ah=noMoney && (text.match(/^[^a-z\d]*\b(?:[A-Z]+ )*(?:CHECKING|SAVINGS|MONEY MARKET)\b[^a-z\d]*?(\d{8,17})\s*$/)
-          || lgNorm(text).match(/^(?:[A-Z][A-Za-z]* )*(?:Checking|Savings|Money Market)(?: Account)? - (\d{8,17})$/));
+          || lgNorm(text).match(/^(?:[A-Z][A-Za-z]* )*(?:Checking|Savings|Money Market)(?: Account)? - (\d{8,17}|[Xx*•]{2,13}\d{4,17})$/));
         if(ah){
           if(!mainAcct){ mainAcct=ah[1]; acct=ah[1]; sec=null; cols=null; lastRow=null; }
           else if(ah[1]!==mainAcct && rows.length) otherAcct=ah[1];
@@ -784,11 +794,11 @@ function lgParseColumnar(pages, opts){
           // "Service Charge 10.00  Interest Paid .00", "LESS CYCLE SERVICE CHARGE $16.40" (First
           // Security Bank): some summaries keep these out of the Checks/Debits and Deposits/Credits
           // totals; the direction check allows for them
-          var scm=U.match(/^(?:LESS\s+)?(?:CYCLE |MONTHLY )?SERVICE CHARGES?[\s.]+\$?([\d,]*\.\d{2})(?!\d)/)||U.match(/^(?:ANALYSIS OR )?MAINTENANCE FEES? FOR (?:THE )?PERIOD\s+\$?([\d,]*\.\d{2})(?!\d)/), ipm=U.match(/\bINTEREST PAID\s+\$?([\d,]*\.\d{2})(?!\d)/);
+          var scm=U.match(/^(?:LESS\s+)?(?:CYCLE |MONTHLY )?SERVICE (?:CHARGES?|FEES?)[\s.]+\$?([\d,]*\.\d{2})(?!\d)/)||U.match(/^(?:ANALYSIS OR )?MAINTENANCE FEES? FOR (?:THE )?PERIOD\s+\$?([\d,]*\.\d{2})(?!\d)/), ipm=U.match(/\bINTEREST PAID\s+\$?([\d,]*\.\d{2})(?!\d)/);
           if(scm || (ipm && /^SERVICE CHARGE|^INTEREST PAID/.test(U))){ if(scm && lgCents('0'+scm[1])) summary.serviceCharge=lgCents('0'+scm[1]); if(ipm) summary.interestPaid=lgCents('0'+ipm[1]); return true; }
-          var ON='(?: ON (?:[A-Z]{3,9}\\.? \\d{1,2}(?:, ?\\d{4})?|\\d{1,2}\\/\\d{1,2}(?:\\/\\d{2,4})?))?';
-          if((sm=U.match(new RegExp('^(?:PREVIOUS|BEGINNING|OPENING|STARTING)(?: STATEMENT)? BALANCE\\b'+ON+'[^\\d$\\-]*\\$?\\s*([\\d,]+\\.\\d{2}-?)(?:\\s|$)')))){ summary.beginning=lgCents(sm[1]); return true; }
-          if((sm=U.match(new RegExp('^(?:CURRENT|ENDING|CLOSING|NEW)(?: STATEMENT)? BALANCE\\b'+ON+'[^\\d$\\-]*\\$?\\s*([\\d,]+\\.\\d{2}-?)(?:\\s|$)')))){ summary.ending=lgCents(sm[1]); return true; }
+          var ON='(?: ON ([A-Z]{3,9}\\.? \\d{1,2}(?:, ?\\d{4})?|\\d{1,2}\\/\\d{1,2}(?:\\/\\d{2,4})?))?', AMT='[^\\d$\\-(]*(\\(?\\$?\\s*[\\d,]+\\.\\d{2}\\)?-?)(?:\\s|$)', onY=function(d){ return d && /^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(d) ? d : null; };
+          if((sm=U.match(new RegExp('^(?:PREVIOUS|BEGINNING|OPENING|STARTING)(?: STATEMENT)? BALANCE\\b'+ON+AMT)))){ summary.beginning=lgCents(sm[2]); begOn=begOn||onY(sm[1]); return true; }
+          if((sm=U.match(new RegExp('^(?:CURRENT|ENDING|CLOSING|NEW|RESULTING)(?: STATEMENT)? BALANCE\\b'+ON+AMT)))){ summary.ending=lgCents(sm[2]); endOn=endOn||onY(sm[1]); return true; }
           if((sm=U.match(/^(\d+)\s+(?:DEPOSITS?|CREDIT(?:S|\(S\))?|DEPOSITS?\s*(?:\/|AND)\s*(?:OTHER )?CREDITS?)(?: THIS (?:PERIOD|STATEMENT))?\s+\$?([\d,]+\.\d{2})(?:\s|$)/))){ summary.aggregate=summary.aggregate||{}; summary.aggregate.credit={ count:+sm[1], total:lgCents(sm[2]) }; return true; }
           if((sm=U.match(/^(\d+)\s+(?:CHECKS?|DEBIT(?:S|\(S\))?|WITHDRAWALS?|CHECKS?\s*(?:\/|AND)\s*(?:OTHER )?(?:DEBITS?|WITHDRAWALS?))(?: THIS (?:PERIOD|STATEMENT))?\s+\$?([\d,]+\.\d{2})(?:\s|$)/))){ summary.aggregate=summary.aggregate||{}; summary.aggregate.debit={ count:+sm[1], total:lgCents(sm[2]) }; return true; }
         }
@@ -1768,6 +1778,8 @@ function lgJoinWrappedCents(pages){
 }
 function lgParsePrintout(pages){
   pages=lgJoinWrappedCents(pages);
+  // (a printed period or date gives yearless "Dec 07" rows their year; with none they stay undated)
+  var headText=pages.slice(0,2).map(function(pg){ return (pg.lines||[]).map(function(l){ return l.text; }).join('\n'); }).join('\n'), anchor=lgFindPeriod(headText)||lgFindPeriodAnchor(headText);
   var cols=null, cellGrid=false, closingAt=null, acctNo=null, others=[], calendar=null, rows=[], curDate=null, last=null, header={}, acct=null, headerDone=false, inPending=false, meta={ filter:null, requested:null, perPage:null, pageShown:null, closingFrom:null };
   pages.forEach(function(pg,pi){
     var L=pg.lines||[];
@@ -1892,7 +1904,7 @@ function lgParsePrintout(pages){
         var ds=byCol.date.map(function(it){return it.s;}).join(' ');
         // (DecisionLogic marks a pending row at the start of its description: "(PENDING) ACH HOLD ...")
         var pendDesc=/^\(PENDING\)/i.test(byCol.desc.map(function(it){ return it.s.trim(); }).join(' '));
-        if(inPending || /pending/i.test(ds) || pendDesc) curDate='PENDING'; else { var iso=lgParseLongDate(ds)||lgParseDayFirst(ds)||lgUSDate(ds.trim()); if(iso) curDate=iso; }
+        if(inPending || /pending/i.test(ds) || pendDesc) curDate='PENDING'; else { var iso=lgParseLongDate(ds)||lgParseDayFirst(ds)||lgUSDate(ds.trim()), dt=!iso && lgDateTok(ds.trim()); if(dt && (dt.iso||anchor)) iso=dt.iso||lgIsoFromMMDD(dt.mmdd, anchor); if(iso) curDate=iso; }
         var balStr=byCol.bal.map(function(it){return it.s.trim();}).join('');
         last={ date:curDate, section:(curDate==='PENDING'?'pending':(amtC<0?'debit':'credit')), kind:(amtC<0?'debit':'credit'),
                cents:Math.abs(amtC), signed:amtC, balance:(/\d\.\d\d/.test(balStr)?lgCents(balStr):null),
