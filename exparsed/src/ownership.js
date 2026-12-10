@@ -226,7 +226,7 @@ function lgPrintedExtras(f){
   var avg=null, fees=[], seen={};
   lines.forEach(function(t){
     var m;
-    if(avg==null && (m=t.match(/\b(Average(?: Daily| Ledger)? Balance(?: This (?:Statement|Period)| for (?:this )?(?:statement|period))?|Avg\.? Daily Balance)\b\s*:?\s*(.*)$/i)) && !/collected|available|year to date|ytd/i.test(m[1])){
+    if(avg==null && (m=t.match(/\b(Average(?: Daily| Ledger)? Balance(?: This (?:Statement|Period)| for (?:this )?(?:statement|period))?|Average Ledger|Avg\.? (?:Daily|Ledger) Balance)\b\s*:?\s*(.*)$/i)) && !/collected|available|year to date|ytd/i.test(m[1])){
       var a=lgPrintedAmts(m[2]); if(a.length) avg={ cents:a[0], label:m[1] };
     }
     if((m=t.match(/^\s*(Total\b[^$\d]*?\b(?:NSF|Overdraft|Returned Item|Return Item|Paid Item|Insufficient Funds)\b[^$\d]*?\bFees?\b)\s*:?\s*(.*)$/i))){

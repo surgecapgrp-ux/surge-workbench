@@ -2353,18 +2353,21 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       if(!(a&&b) || a>b || (new Date(b)-new Date(a))/864e5>400) return null;
       return { start:a, end:b };
     }
-    var LG_PERIOD_ENDING_RE=new RegExp('\\bPeriod Ending:?\\s+('+LG_MON+' \\d{1,2}(?:, ?| )\\d{4}|\\d{1,2}[\\/-]\\d{1,2}[\\/-]\\d{2,4})(?![\\d\\/-])','i');
+    var LG_PERIOD_ENDING_RE=new RegExp('\\b(?:Period|Statement) Ending:?\\s+('+LG_MON+' \\d{1,2}(?:, ?| )\\d{4}|\\d{1,2}[\\/-]\\d{1,2}[\\/-]\\d{2,4})(?![\\d\\/-])','i');
     function lgPeriodEnding(text){ var m=String(text||'').replace(/\*\*/g,'').match(LG_PERIOD_ENDING_RE); return m ? (lgParseLongDate(m[1])||lgDateIso(m[1])) : null; }
     // When lgFindPeriod gives no period, a mid-month "Period Ending 01/15/2027" still says which year an
     // MM/DD row is in: { start, end } both that day, passed to lgIsoFromMMDD only -- never kept as the period.
-    function lgFindPeriodAnchor(text){ var pe=lgPeriodEnding(text); return pe ? { start:pe, end:pe } : null; }
+    // "Statement Date - 11/30/2026" only anchors the year: a statement date that falls on a month's last day is not
+    // always the end of a calendar-month cycle, so it never becomes the period
+    var LG_STMT_DATE_RE=new RegExp('\\bStatement Date\\s*[-:]\\s*('+LG_MON+' \\d{1,2}(?:, ?| )\\d{4}|\\d{1,2}[\\/-]\\d{1,2}[\\/-]\\d{2,4})(?![\\d\\/-])','i');
+    function lgFindPeriodAnchor(text){ var m, pe=lgPeriodEnding(text)||((m=String(text||'').replace(/\*\*/g,'').match(LG_STMT_DATE_RE)) ? (lgParseLongDate(m[1])||lgDateIso(m[1])) : null); return pe ? { start:pe, end:pe } : null; }
 
     // Account number, in the forms banks print it: "Account Number: 0001234567" (or "Número De Cuenta:"), "Acct # 1234",
     // "Member Number 0000123456", "Checking Account 1234567890", "account ending in 1234",
     // "XXXXXX1234" / "****1234". Needs 4+ digits; returns digits and mask characters only.
     var LG_ACCT_RES=[
       /\b(?:Account (?:Number|No\.?|#)|N[uú]mero de cuenta|Cuenta (?:N[uú]mero|No\.?|#))[:\s]*([\dXx*•\- ]{4,}?)(?=\s{2,}|\s*$|\s+[A-Za-z])/im,
-      /\b(?:Acct|Account|Member|Checking|Savings)\.?\s*(?:Number|No\.?|#|ID)?\s*[:#]?\s*((?:[Xx*•]+[\s-]?)?\d[\d\- ]{2,}\d)\b(?![.,]\d)(?!\d*\/)/i,   // (never into a date after it: "ACCOUNT: 8010001740001 09/30/2026")
+      /\b(?:Acct|Account|Member|Checking|Savings)\.?\s*(?:Number|No\.?|#|ID)?\s*[:#]?\s*((?:[Xx*•]+[\s-]?|\.{3}|…)?\d[\d\- ]{2,}\d)\b(?![.,]\d)(?!\d*\/)/i,   // (never into a date after it: "ACCOUNT: 8010001740001 09/30/2026")
       /\b(?:ending in|ending|ends in)\s*:?\s*[Xx*•\.]*(\d{4})\b/i,
       /(?:^|[^\w])([Xx*•]{3,}[\s-]?\d{4})\b/
     ];
@@ -2374,9 +2377,14 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     function lgFindAccount(text){
       var t=String(text||'').replace(/\*\*/g,''), an=t.match(LG_ACCT_ALNUM_RE);
       if(an) return an[1]+an[3];
+      // ("AssociationAccount Number ..." -- the space lost in the text layer; case-sensitive so "SUBACCOUNT NUMBER" stays out)
+      var gl=t.match(/(?<=[a-z])Account (?:Number|No\.?|#)[:\s]*([\dXx*•\- ]{4,}?)(?=\s{2,}|\s*$|\s+[A-Za-z])/m);
       for(var i=0;i<LG_ACCT_RES.length;i++){
-        var m=t.match(LG_ACCT_RES[i]); if(!m) continue;
+        // (a bare mask on a card line is the card, not the account: "Card Number: xxxx-xxxx-xxxx-1234")
+        var m=i===0&&!t.match(LG_ACCT_RES[0]) ? gl : i===3 ? [...t.matchAll(/(?:^|[^\w])([Xx*•]{3,}[\s-]?\d{4})\b/gm)].filter(function(x){ var ln=t.slice(t.lastIndexOf('\n', x.index)+1, t.indexOf('\n', x.index)<0?t.length:t.indexOf('\n', x.index)); return !/\bCard\s*(?:Number|No\.?|#)|\bCard\s+[Xx*•-]+\d{4}\b/i.test(ln); })[0] : t.match(LG_ACCT_RES[i]);
+        if(!m) continue;
         var a=m[1].replace(/[^\dXx*•]/g,'').replace(/•/g,'*');
+        if(i===1 && /^(?:\.{3}|…)/.test(m[1])) a='****'+a;
         if((a.match(/\d/g)||[]).length>=4) return a;
       }
       // a dotted mask under an "Account" heading, a line or two down ("Account" / "Revenue" / "...4572" -- an online printout)
@@ -2490,6 +2498,8 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       if(/^CHECK IMAGES\b/.test(u)) return { key:'images', kind:'images', label:t };
       // Navy Federal's "Items Paid": every debit of the activity listed again (date, type, amount, two across)
       if(/^ITEMS PAID$/.test(u)) return { key:'images', kind:'images', label:t };
+      // a summary's "Service Charges and Itemized Fees" box: a breakdown of the fee the debits already list
+      if(/^SERVICE CHARGES AND ITEMIZED FEES$/.test(u)) return { key:'images', kind:'images', label:t };
       // a credit union's "Cleared Share Draft Recap": the drafts (checks) the activity already lists, four across
       if(/^(CLEARED )?(SHARE DRAFTS?|CHECKS?) RECAP$/.test(u)) return { key:'images', kind:'images', label:t };
       if(/^CHECKS? TRANSACTIONS$|^CHECKS (PAID|CLEARED|PROCESSED)$|^PAID CHECKS$|^CHECKS AND SUBSTITUTE CHECKS$|^CHECKS IN (CHECK |SERIAL )?(NUMBER|NUMERICAL) ORDER$|^CHECKS PRESENTED (CONVENTIONALLY|ELECTRONICALLY)$|^CHECKS BY NUMBER$/.test(u)) return { key:'chk', kind:'debit', label:t };
@@ -3018,7 +3028,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
             // 3229534023" -- Navy Federal, which lists each of the member's accounts in turn)
             var noMoney=!items.some(function(it){ return lgIsMoney(it.s); });
             var ah=noMoney && (text.match(/^[^a-z\d]*\b(?:[A-Z]+ )*(?:CHECKING|SAVINGS|MONEY MARKET)\b[^a-z\d]*?(\d{8,17})\s*$/)
-              || lgNorm(text).match(/^(?:[A-Z][A-Za-z]* )*(?:Checking|Savings|Money Market)(?: Account)? - (\d{8,17})$/));
+              || lgNorm(text).match(/^(?:[A-Z][A-Za-z]* )*(?:Checking|Savings|Money Market)(?: Account)? - (\d{8,17}|[Xx*•]{2,13}\d{4,17})$/));
             if(ah){
               if(!mainAcct){ mainAcct=ah[1]; acct=ah[1]; sec=null; cols=null; lastRow=null; }
               else if(ah[1]!==mainAcct && rows.length) otherAcct=ah[1];
@@ -3067,11 +3077,11 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
               // "Service Charge 10.00  Interest Paid .00", "LESS CYCLE SERVICE CHARGE $16.40" (First
               // Security Bank): some summaries keep these out of the Checks/Debits and Deposits/Credits
               // totals; the direction check allows for them
-              var scm=U.match(/^(?:LESS\s+)?(?:CYCLE |MONTHLY )?SERVICE CHARGES?[\s.]+\$?([\d,]*\.\d{2})(?!\d)/)||U.match(/^(?:ANALYSIS OR )?MAINTENANCE FEES? FOR (?:THE )?PERIOD\s+\$?([\d,]*\.\d{2})(?!\d)/), ipm=U.match(/\bINTEREST PAID\s+\$?([\d,]*\.\d{2})(?!\d)/);
+              var scm=U.match(/^(?:LESS\s+)?(?:CYCLE |MONTHLY )?SERVICE (?:CHARGES?|FEES?)[\s.]+\$?([\d,]*\.\d{2})(?!\d)/)||U.match(/^(?:ANALYSIS OR )?MAINTENANCE FEES? FOR (?:THE )?PERIOD\s+\$?([\d,]*\.\d{2})(?!\d)/), ipm=U.match(/\bINTEREST PAID\s+\$?([\d,]*\.\d{2})(?!\d)/);
               if(scm || (ipm && /^SERVICE CHARGE|^INTEREST PAID/.test(U))){ if(scm && lgCents('0'+scm[1])) summary.serviceCharge=lgCents('0'+scm[1]); if(ipm) summary.interestPaid=lgCents('0'+ipm[1]); return true; }
-              var ON='(?: ON (?:[A-Z]{3,9}\\.? \\d{1,2}(?:, ?\\d{4})?|\\d{1,2}\\/\\d{1,2}(?:\\/\\d{2,4})?))?';
-              if((sm=U.match(new RegExp('^(?:PREVIOUS|BEGINNING|OPENING|STARTING)(?: STATEMENT)? BALANCE\\b'+ON+'[^\\d$\\-]*\\$?\\s*([\\d,]+\\.\\d{2}-?)(?:\\s|$)')))){ summary.beginning=lgCents(sm[1]); return true; }
-              if((sm=U.match(new RegExp('^(?:CURRENT|ENDING|CLOSING|NEW)(?: STATEMENT)? BALANCE\\b'+ON+'[^\\d$\\-]*\\$?\\s*([\\d,]+\\.\\d{2}-?)(?:\\s|$)')))){ summary.ending=lgCents(sm[1]); return true; }
+              var ON='(?: ON ([A-Z]{3,9}\\.? \\d{1,2}(?:, ?\\d{4})?|\\d{1,2}\\/\\d{1,2}(?:\\/\\d{2,4})?))?', AMT='[^\\d$\\-(]*(\\(?\\$?\\s*[\\d,]+\\.\\d{2}\\)?-?)(?:\\s|$)', onY=function(d){ return d && /^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(d) ? d : null; };
+              if((sm=U.match(new RegExp('^(?:PREVIOUS|BEGINNING|OPENING|STARTING)(?: STATEMENT)? BALANCE\\b'+ON+AMT)))){ summary.beginning=lgCents(sm[2]); begOn=begOn||onY(sm[1]); return true; }
+              if((sm=U.match(new RegExp('^(?:CURRENT|ENDING|CLOSING|NEW|RESULTING)(?: STATEMENT)? BALANCE\\b'+ON+AMT)))){ summary.ending=lgCents(sm[2]); endOn=endOn||onY(sm[1]); return true; }
               if((sm=U.match(/^(\d+)\s+(?:DEPOSITS?|CREDIT(?:S|\(S\))?|DEPOSITS?\s*(?:\/|AND)\s*(?:OTHER )?CREDITS?)(?: THIS (?:PERIOD|STATEMENT))?\s+\$?([\d,]+\.\d{2})(?:\s|$)/))){ summary.aggregate=summary.aggregate||{}; summary.aggregate.credit={ count:+sm[1], total:lgCents(sm[2]) }; return true; }
               if((sm=U.match(/^(\d+)\s+(?:CHECKS?|DEBIT(?:S|\(S\))?|WITHDRAWALS?|CHECKS?\s*(?:\/|AND)\s*(?:OTHER )?(?:DEBITS?|WITHDRAWALS?))(?: THIS (?:PERIOD|STATEMENT))?\s+\$?([\d,]+\.\d{2})(?:\s|$)/))){ summary.aggregate=summary.aggregate||{}; summary.aggregate.debit={ count:+sm[1], total:lgCents(sm[2]) }; return true; }
             }
@@ -4051,6 +4061,8 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     }
     function lgParsePrintout(pages){
       pages=lgJoinWrappedCents(pages);
+      // (a printed period or date gives yearless "Dec 07" rows their year; with none they stay undated)
+      var headText=pages.slice(0,2).map(function(pg){ return (pg.lines||[]).map(function(l){ return l.text; }).join('\n'); }).join('\n'), anchor=lgFindPeriod(headText)||lgFindPeriodAnchor(headText);
       var cols=null, cellGrid=false, closingAt=null, acctNo=null, others=[], calendar=null, rows=[], curDate=null, last=null, header={}, acct=null, headerDone=false, inPending=false, meta={ filter:null, requested:null, perPage:null, pageShown:null, closingFrom:null };
       pages.forEach(function(pg,pi){
         var L=pg.lines||[];
@@ -4175,7 +4187,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
             var ds=byCol.date.map(function(it){return it.s;}).join(' ');
             // (DecisionLogic marks a pending row at the start of its description: "(PENDING) ACH HOLD ...")
             var pendDesc=/^\(PENDING\)/i.test(byCol.desc.map(function(it){ return it.s.trim(); }).join(' '));
-            if(inPending || /pending/i.test(ds) || pendDesc) curDate='PENDING'; else { var iso=lgParseLongDate(ds)||lgParseDayFirst(ds)||lgUSDate(ds.trim()); if(iso) curDate=iso; }
+            if(inPending || /pending/i.test(ds) || pendDesc) curDate='PENDING'; else { var iso=lgParseLongDate(ds)||lgParseDayFirst(ds)||lgUSDate(ds.trim()), dt=!iso && lgDateTok(ds.trim()); if(dt && (dt.iso||anchor)) iso=dt.iso||lgIsoFromMMDD(dt.mmdd, anchor); if(iso) curDate=iso; }
             var balStr=byCol.bal.map(function(it){return it.s.trim();}).join('');
             last={ date:curDate, section:(curDate==='PENDING'?'pending':(amtC<0?'debit':'credit')), kind:(amtC<0?'debit':'credit'),
                    cents:Math.abs(amtC), signed:amtC, balance:(/\d\.\d\d/.test(balStr)?lgCents(balStr):null),
@@ -5088,7 +5100,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
           if(isPrintout){
             var prL=lgParsePrintout(tp), head2=tp.slice(0,2).map(function(pg){ return (pg.lines||[]).map(function(l){ return l.text; }).join('\n'); }).join('\n');
             // (a mainframe summary prints "LAST STATEMENT 08/31/26 ..." and "THIS STATEMENT 09/30/26 ..." -- FIS)
-            var stmtLike=(/\b(beginning|opening|previous)( statement)? balance\b/i.test(head2) || /\blast statement \d{1,2}\/\d{1,2}\/\d{2,4} -?[\d,]+\.\d\d-?(?!\S)/i.test(head2)) && (/\b(ending|closing|new|current)( statement)? balance\b/i.test(head2) || /\bthis statement \d{1,2}\/\d{1,2}\/\d{2,4} -?[\d,]+\.\d\d-?(?!\S)/i.test(head2));
+            var stmtLike=(/\b(beginning|opening|previous)( statement)? balance\b/i.test(head2) || /\blast statement \d{1,2}\/\d{1,2}\/\d{2,4} -?[\d,]+\.\d\d-?(?!\S)/i.test(head2)) && (/\b(ending|closing|new|current|resulting)( statement)? balance\b/i.test(head2) || /\bthis statement \d{1,2}\/\d{1,2}\/\d{2,4} -?[\d,]+\.\d\d-?(?!\S)/i.test(head2));
             [prL,colL].forEach(function(X){ if(X.rows && X.rows.length) lgFinalize(X); });
             textL=lgRowsRank(colL)>lgRowsRank(prL)||(lgRowsRank(colL)===lgRowsRank(prL)&&stmtLike)?colL:prL;
           } else textL=colL;
@@ -5260,7 +5272,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       ['financial report', /profit (and|&) loss|balance sheet|income statement|general ledger/ig, false],
       ['voided check', /\bvoid(ed)?\b/ig, false]];
     var LG_DOC_BEG=/\b(beginning|opening|previous|starting|prior)( statement| ledger)? balance\b|\bbalance (forward|last statement)\b/i;
-    var LG_DOC_END=/\b(ending|closing|new|current)( statement| ledger)? balance\b|\bbalance this statement\b/i;
+    var LG_DOC_END=/\b(ending|closing|new|current|resulting)( statement| ledger)? balance\b|\bbalance this statement\b/i;
     var LG_DOC_BANK=/\b(available balance|current balance|ledger balance|statement period|account statement|account summary|account activity|transaction (history|details|search)|posted|pending|routing number|account number|checking|savings|deposits?|withdrawals?|debits?|credits?|posting date|post date|previous balance|statement of account|statement dates?|transactions?|daily balance|running balance|date range)\b/ig;
     // (a long reference number may lead the date: "202609030 9/3/2026 PREAUTHO ..."; a printout may
     // print the month and the day on lines of their own: "AUG" / "31")
@@ -6087,7 +6099,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
             var ok=tot===exp.total && (exp.count==null || rs.length===exp.count);
             // a separately printed service charge / interest line the total leaves out
             var extra=kd==='debit'?S.serviceCharge:S.interestPaid;
-            if(!ok && extra && tot===exp.total+extra && (exp.count==null || rs.length===exp.count+1)){ ok=true; exp={ count:exp.count==null?null:exp.count+1, total:exp.total+extra, note:' (summary total + separately printed '+(kd==='debit'?'service charge':'interest')+' '+lgFmt(extra)+')' }; }
+            if(!ok && extra && tot===exp.total+extra && (exp.count==null || (rs.length>exp.count && rs.length<=exp.count+4))){ ok=true; exp={ count:exp.count==null?null:rs.length, total:exp.total+extra, note:' (summary total + separately printed '+(kd==='debit'?'service charge':'interest')+' '+lgFmt(extra)+')' }; }
             checks.push({ check:'total '+kd+'s vs summary', section:kd, dir:kd, result:ok?'pass':'break', detail:'rows '+rs.length+(exp.count==null?'':'/'+exp.count)+', '+lgFmt(tot)+' vs '+lgFmt(exp.total)+(exp.note||'')+(tot===exp.total?'':' (diff '+lgFmt(tot-exp.total)+', '+lgClassify(tot-exp.total,rs)+')'), page:ok?null:(rs[0]&&rs[0].page) }); });
         } else if(keys.length && L.rows.some(function(r){ return r.mixed; })){
           // A combined table cannot split checks from card spend from transfers the way the
@@ -6558,7 +6570,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var avg=null, fees=[], seen={};
       lines.forEach(function(t){
         var m;
-        if(avg==null && (m=t.match(/\b(Average(?: Daily| Ledger)? Balance(?: This (?:Statement|Period)| for (?:this )?(?:statement|period))?|Avg\.? Daily Balance)\b\s*:?\s*(.*)$/i)) && !/collected|available|year to date|ytd/i.test(m[1])){
+        if(avg==null && (m=t.match(/\b(Average(?: Daily| Ledger)? Balance(?: This (?:Statement|Period)| for (?:this )?(?:statement|period))?|Average Ledger|Avg\.? (?:Daily|Ledger) Balance)\b\s*:?\s*(.*)$/i)) && !/collected|available|year to date|ytd/i.test(m[1])){
           var a=lgPrintedAmts(m[2]); if(a.length) avg={ cents:a[0], label:m[1] };
         }
         if((m=t.match(/^\s*(Total\b[^$\d]*?\b(?:NSF|Overdraft|Returned Item|Return Item|Paid Item|Insufficient Funds)\b[^$\d]*?\bFees?\b)\s*:?\s*(.*)$/i))){

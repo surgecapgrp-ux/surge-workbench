@@ -118,6 +118,13 @@ const local = (u) => /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/)/.test(u
     await p.click("#exportBtn");
     const dp = await download("#downloadPacket"), P = JSON.parse(dp.text);
     expect("export: deal-packet.json is deal-packet-v1", dp.name === "deal-packet.json" && P.schema === "deal-packet-v1" && P.crossDocChecks.length > 0, [dp.name, P.schema]);
+    const noTs = (t) => JSON.stringify(JSON.parse(t, (k, v) => (typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(v) ? 0 : v)));
+    await p.click("#exportBtn"); const aj = await download("#downloadAllJson");
+    await p.click("#exportBtn"); const lj = await download("#downloadLedger");
+    await p.click("#exportBtn"); expect("export: Full pack is enabled", await p.locator("#downloadFullPack").isEnabled());
+    const fp = await download("#downloadFullPack"), F = JSON.parse(fp.text);
+    expect("export: full-pack.json holds the three exports unchanged", fp.name === "full-pack.json" && F.schema === "exparsed-full-pack-v1" &&
+      noTs(JSON.stringify(F.converted)) === noTs(aj.text) && noTs(JSON.stringify(F.ledger)) === noTs(lj.text) && noTs(JSON.stringify(F.dealPacket)) === noTs(dp.text), [fp.name, F.schema]);
     const hr = await download("#uwDlHtml");
     expect("export: underwriting-report.html has tables and checks, no script", hr.name === "underwriting-report.html" && /<table/.test(hr.text) && /Cross-document checks/.test(hr.text) && !/<script/i.test(hr.text), hr.name);
 
