@@ -182,7 +182,8 @@ function lgPdfDate(s){ var m=String(s||'').match(/D:(\d{4})(\d{2})(\d{2})(\d{2})
 
 /* ---------- export shapes ---------- */
 // Export options. An omitted field follows the page toggle, so the export buttons match the screen.
-// Underwriting passes {redact:false, compact:false}: the engine needs ORIG ID and stable txn ids.
+// Underwriting passes {compact:false} (the engine needs ORIG ID and stable txn ids) and the Redact toggle: with Redact on,
+// the engine, the AI it asks and its report see only what a redacted export would.
 function lgExportOpts(o){ o=o||{};
   return { redact:o.redact!=null ? !!o.redact : !!(typeof $optRedact!=="undefined" && $optRedact && $optRedact.checked),
     compact:o.compact!=null ? !!o.compact : !!(typeof $optCompactDesc!=='undefined' && $optCompactDesc && $optCompactDesc.checked) }; }
@@ -226,6 +227,7 @@ function lgPrintedExtras(f){
   var avg=null, fees=[], seen={};
   lines.forEach(function(t){
     var m;
+    if(t.length>512) return;   // (a summary line is short; the fee pattern below is not linear on a long one)
     if(avg==null && (m=t.match(/\b(Average(?: Daily| Ledger)? Balance(?: This (?:Statement|Period)| for (?:this )?(?:statement|period))?|Average Ledger|Avg\.? (?:Daily|Ledger) Balance)\b\s*:?\s*(.*)$/i)) && !/collected|available|year to date|ytd/i.test(m[1])){
       var a=lgPrintedAmts(m[2]); if(a.length) avg={ cents:a[0], label:m[1] };
     }
@@ -372,7 +374,11 @@ function lgIsBizDay(iso){
   var y=d.getUTCFullYear(); if(!LG_HOL_CACHE[y]) LG_HOL_CACHE[y]=lgFedHolidays(y);
   return !LG_HOL_CACHE[y][iso];
 }
-function lgDays(a,b){ var out=[]; for(var d=a; d<=b; d=lgAddDays(d,1)) out.push(d); return out; }
+// Every day from a to b. Not real days: none. Spans over ~10 years keep the last 3660 days (a misread year must not hang the page).
+var LG_DAYS_MAX=3660;
+function lgDays(a,b){ if(!lgIsoOk(a) || !lgIsoOk(b)) return [];
+  if((Date.parse(b)-Date.parse(a))/864e5>LG_DAYS_MAX) a=lgAddDays(b,-LG_DAYS_MAX);
+  var out=[]; for(var d=a; d<=b; d=lgAddDays(d,1)) out.push(d); return out; }
 function lgMonthOf(iso){ return iso.slice(0,7); }
 
 function lgComputed(list){
@@ -657,6 +663,7 @@ function ocrRetry(call, hooks, label, retryNetwork){
 // Mac OCR uploads it, Chrome refuses the upload ("Failed to fetch") on every try. addFiles reads
 // each file into memory at once with this, and the copy is read and uploaded instead.
 function memoryCopy(file){
+  if(file.size>MAX_FILE_BYTES) return Promise.reject(new Error('file too large ('+(file.size/1048576).toFixed(1)+' MB, limit '+MAX_FILE_BYTES/1048576+' MB)'));
   return file.arrayBuffer().then(function(buf){ return new File([buf], file.name, { type:file.type, lastModified:file.lastModified }); });
 }
 // Reads a whole file in one streamed request to a cloud model (Claude, OpenRouter) through a port.

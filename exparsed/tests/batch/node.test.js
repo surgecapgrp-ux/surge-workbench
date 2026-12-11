@@ -2,6 +2,7 @@
 // 1. XML/QFX: Chrome's DOMParser reports malformed XML as a <parsererror>; the xmldom stand-in must send
 //    the same files down the same "could not be parsed" path. Expected values are Chrome's (run 2026-12-06).
 // 2. The 7 sample statements read with --node match samples-baseline.jsonl (status, rows, totals).
+// 3. Intake bounds on zips and merged cells (below).
 const fs = require("fs"), os = require("os"), path = require("path"), cp = require("child_process");
 let fails = 0;
 const t = (name, ok, info) => { if (!ok) fails++; console.log((ok ? "PASS " : "FAIL ") + "node: " + name + (ok ? "" : "   " + info)); };
@@ -28,6 +29,22 @@ const CASES = {
     const got = JSON.stringify([!!c.xmlError, c.nodeCount, out.map((o) => [o.status, o.rows, o.credits, o.debits])]);
     t(`${name} reads as Chrome does`, got === JSON.stringify([xmlError, nodeCount, [line]]), got);
   }
+  // 3. Intake bounds: a zip claiming a huge unpacked size is refused before it inflates, and the next file still reads;
+  //    a sparse sheet with a hostile !merges list (2000 merges over the whole grid) reads in well under 100 ms.
+  const X = require("../../vendor/xlsx.full.min.js"), book = (ws) => { const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, "S"); return X.write(wb, { type: "buffer", bookType: "xlsx" }); };
+  const ws = { "!ref": "A1:B2", A1: { t: "s", v: "Date" }, B1: { t: "s", v: "Amount" }, A2: { t: "s", v: "01/05/2026" }, B2: { t: "n", v: 5 } };
+  const bomb = Buffer.from(book(ws)), cd = bomb.indexOf(Buffer.from([0x50, 0x4b, 1, 2]));
+  bomb.writeUInt32LE(0xFFFFFF00, cd + 24);
+  const refused = await ctx.readFileContent(new File([bomb], "bomb.xlsx")).then(() => "read", (e) => e.message);
+  const next = await ctx.batchReport("chase-export.xlsx", new File([fs.readFileSync(path.join(__dirname, "..", "samples", "chase-export.xlsx"))], "chase-export.xlsx"), {});
+  const big = { name: "big.pdf", size: 200 * 1048576, type: "application/pdf", arrayBuffer: () => { throw new Error("read"); } };
+  const c1 = await ctx.memoryCopy(big).then(() => "copied", (e) => e.message), c2 = await ctx.readFileContent(big).then(() => "read", (e) => e.message);
+  const after = await ctx.batchReport("chase-export.xlsx", new File([fs.readFileSync(path.join(__dirname, "..", "samples", "chase-export.xlsx"))], "chase-export.xlsx"), {});
+  t("an over-size file is refused unread, and the next file still reads", /file too large/.test(c1) && /file too large/.test(c2) && after.length && after[0].rows > 0, JSON.stringify([c1, c2]));
+  t("an over-large zip is refused, and the next file still reads", /too large once unpacked/.test(refused) && next.length && next[0].rows > 0, JSON.stringify([refused, next]));
+  ws["!merges"] = Array.from({ length: 2000 }, () => ({ s: { r: 0, c: 0 }, e: { r: 1048575, c: 16383 } }));
+  const t0 = Date.now(), mc = await ctx.readFileContent(new File([book(ws)], "merges.xlsx")), ms = Date.now() - t0;
+  t("hostile !merges are clamped to the sheet and read fast", ms < 100 && /Date/.test(mc.markdown || ""), ms + "ms");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "node-")), out = path.join(dir, "samples.jsonl"), run = path.join(__dirname, "run.js");
   const r1 = cp.spawnSync(process.execPath, [run, path.join(__dirname, "..", "samples"), out, "--node"], { encoding: "utf8" });
   const r2 = cp.spawnSync(process.execPath, [run, "compare", path.join(__dirname, "samples-baseline.jsonl"), out, "--counts"], { encoding: "utf8" });

@@ -532,6 +532,7 @@ Writes DIR/questions.json, DIR/audit.json, DIR/report.md. Exit 0 on success,
 """
 
 import argparse
+from bisect import bisect_left, bisect_right
 import hashlib
 import importlib.util
 import json
@@ -912,6 +913,21 @@ def canonical_ledger_bytes(obj):
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
+def in_window(xs, ds, lo, hi):
+    """The items of xs (in date order; ds their dates) dated lo..hi inclusive, in order."""
+    return xs[bisect_left(ds, lo):bisect_right(ds, hi)]
+
+
+def finite(v, what):
+    """A Decimal from a ledger value. Infinity and NaN are refused: they would poison every sum."""
+    try:
+        x = D(str(v))
+    except InvalidOperation:
+        raise UWError(f"{what}: not a number") from None
+    require(x.is_finite(), f"{what}: not a finite number")
+    return x
+
+
 class UWError(Exception):
     pass
 
@@ -974,11 +990,11 @@ class Cal:
 
     def diff(self, a, b):
         """Business days after a, up to and including b. 0 when b <= a."""
-        n, d = 0, a
-        while d < b:
-            d += timedelta(1)
-            n += self.is_bd(d)
-        return n
+        if b <= a:
+            return 0
+        weeks, rem = divmod((b - a).days, 7)   # every whole week holds 5 weekdays
+        n = weeks * 5 + sum((a + timedelta(i)).weekday() < 5 for i in range(1, rem + 1))
+        return n - sum(1 for h in self.h if a < h <= b and h.weekday() < 5)
 
 
 @dataclass
@@ -1164,6 +1180,10 @@ class _Engine:
         self.self_check()
 
     # ---- 1. load, coverage, integrity -------------------------------------------------------------
+    def acct_window(self, acct, lo, hi):
+        """This account's transactions dated lo..hi inclusive, in ledger order."""
+        return in_window(self.acct_txns.get(acct, []), self.acct_dates.get(acct, []), lo, hi)
+
     def load(self, led):
         require(isinstance(led, dict), "ledger: top level must be an object")
         require(
@@ -1225,6 +1245,7 @@ class _Engine:
                 bal = None if r.get("balance") in (None, "") else D(str(r["balance"]))
             except InvalidOperation:
                 raise UWError(f"transaction {r['txn_id']}: bad amount or balance")
+            require(amt.is_finite() and (bal is None or bal.is_finite()), f"transaction {r['txn_id']}: bad amount or balance")
             require(amt > 0, f"transaction {r['txn_id']}: amount must be positive")
             sig = (r["account_id"], r["date"], amt, r["direction"], r["description"])
             if r["txn_id"] in seen:
@@ -1256,6 +1277,15 @@ class _Engine:
         self.txns.sort(key=lambda t: (t.date, t.seq))
         self.by_id = {t.id: t for t in self.txns}
         self.end = self.txns[-1].date
+        max_span = 3660  # an input bound, not policy (kept out of POLICY_HASH): ~10 years bounds every day-by-day loop
+        first = min([self.txns[0].date] + [s for a in self.accts.values() for s, _ in a["statements"]])
+        last = max([self.end] + [e for a in self.accts.values() for _, e in a["statements"]])
+        require((last - first).days <= max_span, f"ledger: dates span {(last - first).days} days (limit {max_span})")
+        # each account's transactions in ledger order, and their dates, for date-window lookups
+        self.acct_txns = defaultdict(list)
+        for t in self.txns:
+            self.acct_txns[t.acct].append(t)
+        self.acct_dates = {a: [t.date for t in xs] for a, xs in self.acct_txns.items()}
         self.live_start = self.cal.add(self.end, 1 - LIVE_WINDOW_BD)  # V1.7 P5: 10 bd counting the end day
         self.acct_end = {aid: max(e for _, e in a["statements"]) for aid, a in self.accts.items()}
         for a, n in self.dropped.items():
@@ -1290,6 +1320,7 @@ class _Engine:
             aid = span["account"]
             d, end = date.fromisoformat(span["start"]), date.fromisoformat(span["end"])
             opening, closing = D(span["opening"]), D(span["closing"])
+            require(opening.is_finite() and closing.is_finite(), f"verified period {aid}: opening or closing is not a finite number")
             balances = {}
             prior = self.verified_eod[aid].get(d-timedelta(1))
             if prior is not None and abs(prior-opening) > D("0.05"):
@@ -1395,11 +1426,9 @@ class _Engine:
             lo = self.cal.add(c.date, -RETURN_MATCH_BD)
             cands = [
                 t
-                for t in self.txns
+                for t in self.acct_window(c.acct, lo, c.date)
                 if t.dir == "debit"
-                and t.acct == c.acct
                 and t.amt == c.amt
-                and lo <= t.date <= c.date
                 and not t.returned_by
                 and t.tag != "FEE_NSF_OD"
             ]
@@ -1818,7 +1847,7 @@ class _Engine:
             amt = D(str(terms.get("amount", "")).replace(",", "").replace("$", "")).quantize(D("0.01"))
         except InvalidOperation:
             amt = D(0)
-        require(amt > 0, f"{what}: terms.amount must be a positive number")
+        require(amt.is_finite() and amt > 0, f"{what}: terms.amount must be a positive number")
         ev = self.verify_quote(dict(kind="document", doc_id=q["doc_id"], quote=terms.get("quote", "")), [], what)
         require(states_amount(ev["quote"], amt), f"{what}: quote does not state amount {amt}")
         ans.update(funder=funder.upper(), amount=amt, quote=ev["quote"])
@@ -2068,10 +2097,15 @@ class _Engine:
             p.cost = sum(recent, D(0))
             p.notes.append(f"Variable remittance: cost = cleared debits in the 20 bd to {mdy(w_end)}")
             # V1.7 D11: a separate adverse scenario, the highest 20 bd of cleared debits in the series.
-            p.adverse = max(
-                sum((x.amt for x in c if self.cal.add(t.date, -20) < x.date <= t.date), D(0))
-                for t in c
-            )
+            # (two pointers over c in date order: each window is (t - 20 bd, t], so both ends only move forward)
+            xs, p.adverse, run, j, k = sorted(c, key=lambda x: x.date), None, D(0), 0, 0
+            for t in xs:
+                while k < len(xs) and xs[k].date <= t.date:
+                    run, k = run + xs[k].amt, k + 1
+                lo = self.cal.add(t.date, -20)
+                while xs[j].date <= lo:
+                    run, j = run - xs[j].amt, j + 1
+                p.adverse = run if p.adverse is None else max(p.adverse, run)
             if p.adverse > p.cost:
                 p.notes.append(f"Variable remittance: adverse scenario {usd(p.adverse)}/mo (highest 20 bd), not in stack")
             if self.cal.diff(c[-1].date, end) > 2 * normal:
@@ -2261,24 +2295,24 @@ class _Engine:
         triggers = [tr for p in self.positions for tr in p.triggers]
         pos = {p.pid: p for p in self.positions}
         credits = [t for t in self.txns if t.dir == "credit"]
+        credit_dates = [t.date for t in credits]
         pairs = defaultdict(list)  # trigger_id -> scored credits
         self.searches = []
         for tr in triggers:
             lo = self.cal.add(tr["date"], -FUNDING_WINDOW_BD)
-            found = []
-            for c in credits:
-                if lo <= c.date <= tr["date"]:
-                    sc = self.score(c, pos[tr["position"]], tr)
-                    if sc["points"] >= 1:
-                        found.append(sc)
+            found, window = [], in_window(credits, credit_dates, lo, tr["date"])
+            for c in window:
+                sc = self.score(c, pos[tr["position"]], tr)
+                if sc["points"] >= 1:
+                    found.append(sc)
             found.sort(key=lambda s: (-s["points"], s["bd_gap"]))
             pairs[tr["trigger_id"]] = found
             # V1.7 expanded window: +/-30 calendar days outside the primary window, INVESTIGATE only.
             xlo, xhi = tr["date"] - timedelta(EXPANDED_WINDOW_CAL), tr["date"] + timedelta(EXPANDED_WINDOW_CAL)
             wide = [
                 dict(sc, after_trigger=c.date > tr["date"])
-                for c in credits
-                if xlo <= c.date <= xhi and not (lo <= c.date <= tr["date"])
+                for c in in_window(credits, credit_dates, xlo, xhi)
+                if not (lo <= c.date <= tr["date"])
                 and (sc := self.score(c, pos[tr["position"]], tr))["points"] >= 3
             ]
             self.searches.append(
@@ -2288,7 +2322,7 @@ class _Engine:
                     anchor=tr["trigger_id"],
                     window=[lo, tr["date"]],
                     accounts=list(self.accts),
-                    credits_scanned=sum(lo <= c.date <= tr["date"] for c in credits),
+                    credits_scanned=len(window),
                     candidates=found,
                     outcome="",
                     expanded_window=[xlo, xhi],
@@ -2576,7 +2610,7 @@ class _Engine:
                 (t.amt for t in self.txns if t.acct == c["account"] and t.dir == "credit" and t.month == k),
                 D(0),
             )
-            theirs = D(str(c["gross_inflows"]))
+            theirs = finite(c["gross_inflows"], f"exparsed_computed {c['account']} {c['month']}: gross_inflows")
             compared += 1
             if ours != theirs:
                 mismatches.append(dict(account=c["account"], month=c["month"], engine=ours, exparsed=theirs))
@@ -2951,11 +2985,10 @@ class _Engine:
             hi = self.cal.add(rc.date, CURE_WINDOW_BD)
             later = [
                 t
-                for t in self.txns
+                for t in self.acct_window(first.acct, rc.date, hi)
                 if t.dir == "debit"
                 and not t.returned_by
-                and t.acct == first.acct and (t.norm == first.norm or (first.orig_id and first.orig_id==t.orig_id))
-                and rc.date <= t.date <= hi
+                and (t.norm == first.norm or (first.orig_id and first.orig_id==t.orig_id))
                 and (t.date, t.seq) > (rc.date, rc.seq)
             ]
             p = pos_of.get(first.id)
@@ -3078,9 +3111,8 @@ class _Engine:
                 continue
             outs = [
                 t
-                for t in self.txns
+                for t in self.acct_window(c.acct, c.date, c.date + timedelta(FLIGHT_DAYS))
                 if t.dir == "debit"
-                and t.acct == c.acct
                 and t.id not in used and not t.returned_by
                 and (t.tag in ("OWNER_DRAW", "OTHER") or AMBIGUOUS_RE.match(t.tag))
                 and (t.date, t.seq) > (c.date, c.seq)
@@ -3139,7 +3171,7 @@ class _Engine:
         for a, bals in self.eod.items():
             low = sorted(bals, key=lambda d: (bals[d], d))[:THIN_DAY_COUNT]
             for d in sorted(set(low) | {d for (x, d) in ret_day if x == a}):
-                day = [t for t in self.txns if t.acct == a and t.date == d]
+                day = self.acct_window(a, d, d)
                 ids = lambda f: [t.id for t in day if f(t)]
                 fin_ret = [e for e in ret_day.get((a, d), []) if finance(self.by_id[e["attempts"][0]])]
                 owner_out = ids(lambda t: t.dir == "debit" and t.tag in ("OWNER_DRAW", "TRANSFER_OUT") and not t.returned_by)
@@ -3160,12 +3192,11 @@ class _Engine:
             if e["cls"] != "A" or att.dir != "debit" or not finance(att):
                 continue
             lo = self.cal.add(att.date, -SWEEP_RETURN_BD)
-            for o in self.txns:
-                if not (o.acct == att.acct and o.dir == "debit" and o.tag in ("OWNER_DRAW", "TRANSFER_OUT")
-                        and not o.returned_by and lo <= o.date <= att.date):
+            for o in self.acct_window(att.acct, lo, att.date):
+                if not (o.dir == "debit" and o.tag in ("OWNER_DRAW", "TRANSFER_OUT") and not o.returned_by):
                     continue
-                deps = [c for c in self.txns if c.acct == o.acct and is_external_credit(c)
-                        and o.date - timedelta(FLIGHT_DAYS) <= c.date <= o.date and (c.date, c.seq) < (o.date, o.seq)]
+                deps = [c for c in self.acct_window(o.acct, o.date - timedelta(FLIGHT_DAYS), o.date)
+                        if is_external_credit(c) and (c.date, c.seq) < (o.date, o.seq)]
                 if not deps:
                     continue
                 c = max(deps, key=lambda t: t.amt)
@@ -5605,6 +5636,21 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     }
     /* @test-end */
     /* @test-begin readers */
+    // Intake bounds: a dropped file is untrusted, and one file must not exhaust the tab.
+    var MAX_FILE_BYTES=100*1048576, MAX_PDF_PAGES=1000, ZIP_ENTRY_MAX=100*1048576, ZIP_TOTAL_MAX=300*1048576;
+    // A zip (xlsx, docx, ods) is checked from its central directory before anything inflates it.
+    function zipBoundsCheck(u){
+      if(!(u[0]===0x50 && u[1]===0x4B && u[2]===3 && u[3]===4)) return;   // not a zip: .xls is CFB, bounded by MAX_FILE_BYTES
+      var dv=new DataView(u.buffer, u.byteOffset, u.byteLength), e=-1, total=0;
+      for(var i=u.length-22;i>=Math.max(0,u.length-65557);i--) if(dv.getUint32(i,true)===0x06054b50){ e=i; break; }
+      if(e<0) throw new Error('damaged zip file (no central directory)');
+      for(var n=dv.getUint16(e+10,true), p=dv.getUint32(e+16,true), k=0;k<n;k++){
+        if(p+46>u.length || dv.getUint32(p,true)!==0x02014b50) throw new Error('damaged zip file (central directory)');
+        var sz=dv.getUint32(p+24,true); total+=sz;
+        if(sz>ZIP_ENTRY_MAX || total>ZIP_TOTAL_MAX) throw new Error('file too large once unpacked (limit '+ZIP_TOTAL_MAX/1048576+' MB)');
+        p+=46+dv.getUint16(p+28,true)+dv.getUint16(p+30,true)+dv.getUint16(p+32,true);
+      }
+    }
     function extract(file){
       return pdfWorkerReady().then(function(){ return file.arrayBuffer(); }).then(function(buf){ return pdfjsLib.getDocument({
         data:new Uint8Array(buf),
@@ -5630,6 +5676,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         standardFontDataUrl:PDFJS_STANDARD_FONTS
       }).promise.catch(function(e){ if(e && typeof e==='object') e.openFailed=true; throw e; }); })
         .then(function(pdf){
+          if(pdf.numPages>MAX_PDF_PAGES){ try{ pdf.destroy(); }catch(e){} throw new Error('PDF has '+pdf.numPages+' pages (limit '+MAX_PDF_PAGES+')'); }
           var pages=[], chain=Promise.resolve(), prov={ pages:[] };
           // Provenance: producer metadata plus per-page construction (text runs, fonts, image
           // objects). Read-only and best-effort -- a failure here never blocks extraction.
@@ -5697,6 +5744,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     function extractDocx(file, rec){
       return loadSheetJS().then(function(XLSX){
         return file.arrayBuffer().then(function(buf){
+          zipBoundsCheck(new Uint8Array(buf));
           var cfb=XLSX.CFB.read(new Uint8Array(buf), { type:'array' }), ix=cfb.FullPaths.findIndex(function(q){ return /\/word\/document\.xml$/.test(q); }), ent=ix>=0?cfb.FileIndex[ix]:null;
           if(!ent || !ent.content) throw new Error('an Office file saved with a .pdf name (no Word text inside)');
           var xml=new TextDecoder('utf-8').decode(ent.content);
@@ -5982,21 +6030,28 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     function extractSpreadsheet(file, rec){
       return loadSheetJS().then(function(XLSX){
         return file.arrayBuffer().then(function(buf){
+          zipBoundsCheck(new Uint8Array(buf));
           var wb=XLSX.read(new Uint8Array(buf), { type:'array', cellDates:false });
           var sections=[];
-          var mergeCount=0, best=null;
+          var mergeCount=0, best=null, filled=0;
           wb.SheetNames.forEach(function(name){
             var ws=wb.Sheets[name];
             // Propagate merged-cell anchor values across the merge range so column headers
             // that visually span multiple columns appear above each column in the markdown.
             if(ws['!merges']){
               mergeCount+=ws['!merges'].length;
+              // Bounded: a merge is clamped to the sheet's range, and a file's merges fill at most 200k cells
+              // (a header spans a few columns; a hostile !merges list must not hang the tab).
+              var ref=ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']) : null;
               ws['!merges'].forEach(function(mg){
                 var anchor=XLSX.utils.encode_cell({r:mg.s.r, c:mg.s.c});
                 var anchorCell=ws[anchor];
-                if(!anchorCell) return;
-                for(var r=mg.s.r; r<=mg.e.r; r++){
-                  for(var c=mg.s.c; c<=mg.e.c; c++){
+                if(!anchorCell || !ref) return;
+                var er=Math.min(mg.e.r, ref.e.r), ec=Math.min(mg.e.c, ref.e.c), n=(er-mg.s.r+1)*(ec-mg.s.c+1);
+                if(n>20000 || filled+n>200000) return;
+                filled+=n;
+                for(var r=mg.s.r; r<=er; r++){
+                  for(var c=mg.s.c; c<=ec; c++){
                     if(r===mg.s.r && c===mg.s.c) continue;
                     var addr=XLSX.utils.encode_cell({r:r, c:c});
                     // Fill covered cells that are absent OR empty. Real xlsx omits
@@ -6488,7 +6543,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       return out;
     }
     function isMdSep(line){
-      return /^\s*\|?[\s:|-]+\|[\s:|-]*\|?\s*$/.test(line) && /---/.test(line);
+      return /^[\s:|-]+$/.test(line) && line.indexOf('|')>=0 && line.indexOf('---')>=0;   // (one character class: linear)
     }
     /* @test-end */
     function parseMarkdownTables(md){
@@ -6730,6 +6785,8 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       });
       return best;
     }
+    // A real calendar day: "2026-02-30" or "0000-99-99" is not (round trip through a UTC Date).
+    function lgIsoOk(s){ var d=new Date(s+'T00:00:00Z'); return /^\d{4}-\d\d-\d\d$/.test(s) && !isNaN(d) && d.toISOString().slice(0,10)===s; }
     function lgAddDays(iso,n){ var d=new Date(iso+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()+n); return d.toISOString().slice(0,10); }
     function lgNorm(s){ return String(s||'').replace(/\s+/g,' ').trim(); }
 
@@ -6756,6 +6813,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       t=t.replace(/\s*\([+\-−–]\)\s*$/,'');
       // a heading framed on BOTH sides by a rule of 3+ dashes, rules, dots or bullets ("_..... MISC DEBITS ------",
       // an OCR'd scan): the frame goes. A rule on one side only is left, so a dotted leader never becomes a heading.
+      if(t.length>160) return null;   // (a heading is at most 72 characters once its frame goes; bounds the frame regexes below)
       var framed=t.match(/^\s*[-–—_.·•=~]{3,}\s*(.*?[A-Za-z].*?)\s*[-–—_.·•=~]{3,}\s*$/);
       if(framed) t=framed[1];
       // a heading framed by runs of dashes ("- - - - DEPOSITS & MISC CREDITS - - - -" -- First National Bank Texas)
@@ -8539,16 +8597,29 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // when no figure starts right after it: "12.34 - 100.00" is -12.34 and 100.00, never 12.34 and -100.00, while
     // "12.34 -100.00" / "12.34 -$100.00" keep the leading sign on the second. A figure never starts on a bare space.
     var LG_LINE_MONEY_RE=/\(?(?:[−–-]\s?)?(?:\$\s?)?\d{1,3}(?:,\d{3})+\.\d{2}\)?(?:-|[−–](?![\d$])|\s[−–-](?![\d$(])|\s?(?:CR|DR)\b)?|\(?(?:[−–-]\s?)?(?:\$\s?)?\d+\.\d{2}\)?(?:-|[−–](?![\d$])|\s[−–-](?![\d$(])|\s?(?:CR|DR)\b)?/g;
+    // [start, end) of each open...close span, left to right, as /open[\s\S]*?close/gi matched them -- by index, so
+    // a missing close costs one scan, not one per opening tag (each needle's next position is kept).
+    function lgSpans(s, opens, closes){
+      var lo=s.toLowerCase(), out=[], pos=0, at={};
+      function first(list, from){ var m=-1, len=0;
+        list.forEach(function(x){ if(!(x in at) || (at[x]>=0 && at[x]<from)) at[x]=lo.indexOf(x, from); if(at[x]>=0 && (m<0 || at[x]<m)){ m=at[x]; len=x.length; } });
+        return [m, len]; }
+      for(;;){ var a=first(opens, pos)[0]; if(a<0) break; var b=first(closes, a+1); if(b[0]<0) break; out.push([a, b[0]+b[1]]); pos=b[0]+b[1]; }
+      return out;
+    }
     function lgHtmlTablesToPipes(md){
       if(!/<table/i.test(md)) return md;
-      return md.replace(/<table[\s\S]*?<\/table>/gi, function(t){
-        return '\n'+(t.match(/<tr[\s\S]*?<\/tr>/gi)||[]).map(function(r){
-          var cells=(r.match(/<t[dh][^>]*>[\s\S]*?<\/t[dh]>/gi)||[]).map(function(c){
-            return c.replace(/<[^>]+>/g,' ').replace(/&nbsp;/g,' ').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim().replace(/\|/g,'/');
+      var out='', last=0;
+      lgSpans(md, ['<table'], ['</table>']).forEach(function(p){ var t=md.slice(p[0], p[1]);
+        out+=md.slice(last, p[0])+'\n'+lgSpans(t, ['<tr'], ['</tr>']).map(function(q){ var r=t.slice(q[0], q[1]);
+          var cells=lgSpans(r, ['<td','<th'], ['</td>','</th>']).map(function(c){
+            return r.slice(c[0], c[1]).replace(/<[^<>]*>/g,' ').replace(/&nbsp;/g,' ').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim().replace(/\|/g,'/');
           });
           return '| '+cells.join(' | ')+' |';
         }).join('\n')+'\n';
+        last=p[1];
       });
+      return out+md.slice(last);
     }
     // Table header cells -> column indexes.
     function lgCellHeader(cells){
@@ -8758,7 +8829,10 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       // left out. Its running-balance chain can't be re-tested across the gap, so the checks it
       // passed with every row present are carried over, and the carry-over is stated.
       if(x.combinedTable) rows.forEach(function(r){ r.mixed=true; });
-      if(x.rowsOmitted) L.carry={ checks:x.checks||[], status:x.status, reviewPages:x.reviewPages||[], omitted:x.rowsOmitted, note:'checks carried from the export ('+x.rowsOmitted+')' };
+      // Only a file with no rows left carries them: any row present is re-checked, never vouched for by the file.
+      var okChecks=Array.isArray(x.checks) && x.checks.every(function(c){ return c && typeof c==='object' && typeof c.check==='string' && typeof c.result==='string'; });
+      if(x.rowsOmitted>0 && !rows.length && okChecks && ['verified','partial','breaks','untestable'].indexOf(x.status)>=0)
+        L.carry={ checks:x.checks, status:x.status, reviewPages:Array.isArray(x.reviewPages)?x.reviewPages:[], omitted:x.rowsOmitted, note:'checks carried from the export ('+x.rowsOmitted+')' };
       return L;
     }
 
@@ -8942,7 +9016,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // OFX 2.x (XML), or 1.x SGML after lgOfxToXml(). OFX carries a closing (ledger) balance but
     // no opening balance, so the roll-forward cannot be tested: these ledgers export as
     // UNVERIFIED by design.
-    function lgOfxDate(s){ var m=String(s||'').match(/^(\d{4})(\d{2})(\d{2})/); return m?m[1]+'-'+m[2]+'-'+m[3]:null; }
+    function lgOfxDate(s){ var m=String(s||'').match(/^(\d{4})(\d{2})(\d{2})/), d=m&&m[1]+'-'+m[2]+'-'+m[3]; return d&&lgIsoOk(d)?d:null; }
     function lgFromOfx(doc){
       var trs=lgXAll(doc,'STMTTRN'); if(!trs.length) return null;
       var rows=[];
@@ -9379,7 +9453,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
           // (a file whose every row was left out as a duplicate still carries its checks)
           if(P.cls!=='unparsed' && ((P.rows && P.rows.length) || carry)){
             lgFinalize(P);
-            if(carry){ P.checks=carry.checks; P.status=carry.status; P.reviewPages=carry.reviewPages; P.note=carry.note; P.carriedOmission=carry.omitted; }
+            if(carry && !(P.rows && P.rows.length)){ P.checks=carry.checks; P.status=carry.status; P.reviewPages=carry.reviewPages; P.note=carry.note; P.carriedOmission=carry.omitted; }
             return P;
           }
         }catch(e){ err=String(e&&e.message||e); }
@@ -10614,14 +10688,14 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       // the day's rows are first chained in whatever order makes each balance follow from the one
       // before -- each row is still tested once; only a day no order explains is tested as listed.)
       function run(seq){
-        var anchor=opening, pend=0, segN=0, tested=0, covered=0, brk=[];
+        var anchor=opening, pend=0, segN=0, tested=0, covered=0, brk=[], failedTo=-1;   // (a day no order explains is not re-tried from each of its rows)
         for(var i=0;i<seq.length;i++){ var r=seq[i];
-          if(anchor!=null && pend===0 && r.balance!=null && r.date && r.date!=='PENDING'){
+          if(i>=failedTo && anchor!=null && pend===0 && r.balance!=null && r.date && r.date!=='PENDING'){
             var e=i; while(e<seq.length && seq[e].date===r.date && seq[e].balance!=null) e++;
-            if(e-i>=2){ var left=seq.slice(i,e), a=anchor, ok=true;
+            if(e-i>=2 && e-i<=500){ var left=seq.slice(i,e), a=anchor, ok=true;
               while(left.length){ var hit=-1; for(var q=0;q<left.length;q++) if(a+left[q].signed===left[q].balance){ hit=q; break; }
                 if(hit<0){ ok=false; break; } a=left[hit].balance; left.splice(hit,1); }
-              if(ok){ tested+=e-i; covered+=e-i; anchor=a; i=e-1; continue; } } }
+              if(ok){ tested+=e-i; covered+=e-i; anchor=a; i=e-1; continue; } failedTo=e; } }
           pend+=r.signed; segN++; if(r.balance==null) continue;
           if(anchor!=null){ tested++; covered+=segN;
             if(anchor+pend!==r.balance){
@@ -10831,7 +10905,8 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
 
     /* ---------- export shapes ---------- */
     // Export options. An omitted field follows the page toggle, so the export buttons match the screen.
-    // Underwriting passes {redact:false, compact:false}: the engine needs ORIG ID and stable txn ids.
+    // Underwriting passes {compact:false} (the engine needs ORIG ID and stable txn ids) and the Redact toggle: with Redact on,
+    // the engine, the AI it asks and its report see only what a redacted export would.
     function lgExportOpts(o){ o=o||{};
       return { redact:o.redact!=null ? !!o.redact : !!(typeof $optRedact!=="undefined" && $optRedact && $optRedact.checked),
         compact:o.compact!=null ? !!o.compact : !!(typeof $optCompactDesc!=='undefined' && $optCompactDesc && $optCompactDesc.checked) }; }
@@ -10875,6 +10950,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var avg=null, fees=[], seen={};
       lines.forEach(function(t){
         var m;
+        if(t.length>512) return;   // (a summary line is short; the fee pattern below is not linear on a long one)
         if(avg==null && (m=t.match(/\b(Average(?: Daily| Ledger)? Balance(?: This (?:Statement|Period)| for (?:this )?(?:statement|period))?|Average Ledger|Avg\.? (?:Daily|Ledger) Balance)\b\s*:?\s*(.*)$/i)) && !/collected|available|year to date|ytd/i.test(m[1])){
           var a=lgPrintedAmts(m[2]); if(a.length) avg={ cents:a[0], label:m[1] };
         }
@@ -11021,7 +11097,11 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var y=d.getUTCFullYear(); if(!LG_HOL_CACHE[y]) LG_HOL_CACHE[y]=lgFedHolidays(y);
       return !LG_HOL_CACHE[y][iso];
     }
-    function lgDays(a,b){ var out=[]; for(var d=a; d<=b; d=lgAddDays(d,1)) out.push(d); return out; }
+    // Every day from a to b. Not real days: none. Spans over ~10 years keep the last 3660 days (a misread year must not hang the page).
+    var LG_DAYS_MAX=3660;
+    function lgDays(a,b){ if(!lgIsoOk(a) || !lgIsoOk(b)) return [];
+      if((Date.parse(b)-Date.parse(a))/864e5>LG_DAYS_MAX) a=lgAddDays(b,-LG_DAYS_MAX);
+      var out=[]; for(var d=a; d<=b; d=lgAddDays(d,1)) out.push(d); return out; }
     function lgMonthOf(iso){ return iso.slice(0,7); }
 
     function lgComputed(list){
@@ -11306,6 +11386,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // Mac OCR uploads it, Chrome refuses the upload ("Failed to fetch") on every try. addFiles reads
     // each file into memory at once with this, and the copy is read and uploaded instead.
     function memoryCopy(file){
+      if(file.size>MAX_FILE_BYTES) return Promise.reject(new Error('file too large ('+(file.size/1048576).toFixed(1)+' MB, limit '+MAX_FILE_BYTES/1048576+' MB)'));
       return file.arrayBuffer().then(function(buf){ return new File([buf], file.name, { type:file.type, lastModified:file.lastModified }); });
     }
     // Reads a whole file in one streamed request to a cloud model (Claude, OpenRouter) through a port.
@@ -11784,7 +11865,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       body.push('<header><h1>Underwriting report</h1><p class="sub">Generated by exparsed · '+uwEsc(at||new Date().toISOString())+'</p></header>');
       body.push('<section><h2>Capacity summary</h2>'+kv([['Status', r.status||'—'], ['Monthly headline capacity', money(cap.headline)], ['Conservative capacity', money(cap.conservative)],
         ['Binding constraint', cap.binding||'—'], ['Open questions', r.open_questions==null?'—':r.open_questions],
-        ['Packet data', !P ? 'no deal packet' : P.redacted ? 'redacted' : 'not redacted']])+'</section>');
+        ['Statement data', r.redacted ? 'redacted' : 'not redacted'], ['Packet data', !P ? 'no deal packet' : P.redacted && r.redacted ? 'redacted' : 'not redacted']])+'</section>');
       body.push('<section class="report"><h2>Engine report</h2>'+uwMdHtml(r.report)+'</section>');
       var ans=(judgments && judgments.answers)||[];
       if(ans.length) body.push('<section><h2>Judgment provenance</h2><table><thead><tr><th>Question</th><th>Answered by</th><th>Answer</th><th>Reviewer reason</th><th>Superseded model answer</th></tr></thead><tbody>'
@@ -12786,6 +12867,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // account (lgAccountChildren); recFromContent makes a list record from a content.
     function readFileContent(file){
       var c={ type:null, pages:[], scanned:0, error:null, markdown:null, rowCount:0, sheetCount:0, mergeCount:0, delim:null, nodeCount:0, xmlError:false };
+      if(file.size>MAX_FILE_BYTES) return Promise.reject(Object.assign(new Error('file too large (limit '+MAX_FILE_BYTES/1048576+' MB)'), { content:c }));
       return dispatchFile(file, c).then(function(){
         if(c.type==='pdf' && !c.error && !c.children && !c.suspectText && c.pages.length && c.scanned!==c.pages.length){
           var kids=lgAccountChildren(c, file.name, c.pages, null); if(kids) c.children=kids; }
@@ -12873,7 +12955,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var arr=Array.prototype.slice.call(list).filter(function(f){ return ALLOWED.test(f.name); });
       if(!arr.length) return;
       var queue=[];
-      arr.forEach(function(file){ var rec=makeRec(file.name, file.size, file); files.push(rec); queue.push({ rec:rec, copy:memoryCopy(file) }); });
+      arr.forEach(function(file){ var rec=makeRec(file.name, file.size, file); files.push(rec); var copy=memoryCopy(file); copy.catch(function(){}); queue.push({ rec:rec, copy:copy }); });   // (a refused copy is reported when its turn comes)
       if(selectedId===null&&files.length) selectedId=files[0].id;
       renderAll(); processQueue(queue,0,importGen);
     }
@@ -14051,7 +14133,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var list=ledgerFiles();
       if(uw.busy) return;
       if(!list.length){ uwSetStatus('err', 'Load statements first.'); return; }
-      var prov=aiProviderChoice, cfg=aiCfg(), ledgerText=JSON.stringify(lgLedgerExport(list, { redact:false, compact:false })), gen=uw.gen;
+      var prov=aiProviderChoice, cfg=aiCfg(), redacted=!!$optRedact.checked, ledgerText=JSON.stringify(lgLedgerExport(list, { redact:redacted, compact:false })), gen=uw.gen;
       uw.busy=true; $uwRun.disabled=true;
       uwSetStatus('', uw.py ? 'Running the engine…' : 'Loading the Python engine (first run downloads about 10 MB)…');
       uwLoadPython().then(function(){
@@ -14062,7 +14144,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         if(gen!==uw.gen || !out) return;
         var r=out.result;
         if(!r.ok){ uw.result=uw.judgments=null; uw.charSetAside=null; $uwReport.textContent=''; uwRenderQueue(); uwSetStatus('err', 'Engine stopped: '+r.error); return; }   // no stale report from an earlier run
-        uw.result=r; uw.judgments=out.judgments||null; uw.ledgerText=ledgerText; uw.sig=uwBatchSig(list); uw.charSetAside=null;
+        r.redacted=redacted; uw.result=r; uw.judgments=out.judgments||null; uw.ledgerText=ledgerText; uw.sig=uwBatchSig(list); uw.charSetAside=null;
         $uwReport.textContent=r.report;
         uwRenderQueue();
         if(!$packetPanel.hidden) renderPacket();
@@ -14233,7 +14315,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         if(!r.ok){ uwSetStatus('err', 'Answers rejected: '+r.error+' (report unchanged)'); return; }
         if(setAside) uw.charSetAside=setAside;
         else if(picks.some(function(p){ return p.type==='character' && p.tag; })) uw.charSetAside=null;
-        uw.result=r; uw.judgments=j; $uwReport.textContent=r.report; $uwDlJudg.disabled=false;
+        r.redacted=uw.result.redacted; /* the same ledger text, so the same redaction */ uw.result=r; uw.judgments=j; $uwReport.textContent=r.report; $uwDlJudg.disabled=false;
         var h=r.audit.capacity.headline;
         uwSetStatus('ok', r.status+' · HEADLINE '+(h==null?'—':'$'+Math.round(+h).toLocaleString())+'/mo · '+r.open_questions+' open question(s) · underwriter answers applied'
           +(setAside?' · the character read was set aside because the payment evidence changed':''));

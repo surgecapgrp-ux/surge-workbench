@@ -63,6 +63,10 @@ _LOCAL_ORIGIN_RE = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)
 # GETs carry no Origin, but its Host header still names attacker.example (security re-review 2026-11-09, finding 1).
 _LOCAL_HOST_RE = re.compile(r"^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$")
 TEMP_PREFIX = "macocr_"
+# The longest one helper answer may take. A page reads in ~0.2 s and the helper stops its re-reads at 45 s,
+# so a helper silent this long is stalled: it is killed (the next request starts a fresh one), so a stuck
+# page cannot hold the worker lock and every later request behind it.
+ASK_TIMEOUT = 120
 DPI_RANGE = (150, 450)
 
 
@@ -113,6 +117,22 @@ class Worker:
     def recognize(self, path):
         return self.ask(path)
 
+    def _readline(self):
+        """The helper's next line ("" when it exited), or None after ASK_TIMEOUT s of silence."""
+        box, proc = [], self.proc
+        t = threading.Thread(target=lambda: box.append(proc.stdout.readline()), daemon=True)
+        t.start()
+        t.join(ASK_TIMEOUT)
+        return box[0] if box else None
+
+    def _stop(self):
+        try:
+            self.proc.kill()
+            self.proc.wait(5)
+        except Exception:
+            pass
+        self.proc = None
+
     def caps(self):
         """What the helper accepts, asked once (lazily, under the lock). An older helper reads
         "caps" as an image path and answers an error: that is kept as {}, and is not retried."""
@@ -124,7 +144,10 @@ class Worker:
                         self._start()
                     self.proc.stdin.write("caps\n")
                     self.proc.stdin.flush()
-                    line = self.proc.stdout.readline()
+                    line = self._readline()
+                    if line is None:
+                        self._stop()
+                        return self._caps
                     got = json.loads(line) if line else {}
                     if isinstance(got, dict) and "error" not in got:
                         self._caps = got
@@ -140,15 +163,18 @@ class Worker:
                 try:
                     self.proc.stdin.write(request + "\n")
                     self.proc.stdin.flush()
-                    line = self.proc.stdout.readline()
+                    line = self._readline()
+                    if line is None:   # stalled: not retried (the same page would stall again)
+                        print(f"[ocr]  helper silent for {ASK_TIMEOUT}s, restarting", flush=True)
+                        self._stop()
+                        return {"error": f"the OCR helper took over {ASK_TIMEOUT} s on this page and was restarted"}
                     if line:
                         result = json.loads(line)
-                        if "error" in result and attempt == 0:
+                        if "error" in result and attempt == 0 and not result.get("refused"):
                             # A helper whose Vision session went bad keeps failing; a new one
                             # starts clean. Retry the request once in a fresh helper.
                             print(f"[ocr]  helper error, restarting: {result['error']}", flush=True)
-                            self.proc.kill()
-                            self.proc = None
+                            self._stop()
                             continue
                         return result
                 except (BrokenPipeError, ValueError):
@@ -389,7 +415,7 @@ def make_handler(worker, store):
                 except OSError:
                     pass
             if "error" in result:
-                self._json(500, {"error": {"message": result["error"]}})
+                self._json(413 if result.get("refused") else 500, {"error": {"message": result["error"]}})
                 return
             print(f"[ocr]  page read in {result.get('secs', 0):.2f}s · {len(result.get('lines', []))} lines", flush=True)
             self._json(200, result)

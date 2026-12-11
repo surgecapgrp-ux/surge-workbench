@@ -18,11 +18,19 @@
 // Coordinates are image pixels, top-left origin, with the page's skew removed (a scan fed
 // in a degree or two crooked would otherwise drift a whole row up or down across the page,
 // and the extractor groups text into rows by height on the page).
+// Bounds (one helper serves every request in turn, so one page must not hold it): a page image
+// over 12000 px a side or 40 Mpx is refused before it is decoded ({"error":..., "refused":true}),
+// and a page's re-reads stop after 120 strips or crops, or 45 s ("rereadCapped": true).
 import Foundation
 import Vision
 import CoreML
 import AppKit
 import PDFKit
+import ImageIO
+
+let maxSide = 12_000, maxPixels = 40_000_000, maxRereads = 120, maxRereadSecs = 45.0
+func tooBig(_ w: Int, _ h: Int) -> Bool { w <= 0 || h <= 0 || w > maxSide || h > maxSide || w * h > maxPixels }
+func refusedSize(_ w: Int, _ h: Int) -> [String: Any] { ["error": "page image too large (\(w)x\(h) px; limit \(maxSide) a side, \(maxPixels / 1_000_000) Mpx)", "refused": true] }
 
 struct Quad { var cx: Double; var cy: Double; var w: Double; var h: Double; var angle: Double }
 
@@ -222,6 +230,9 @@ func pdfPage(_ path: String, _ index: Int, dpi: Int? = nil) -> Any {
 }
 
 func recognize(_ path: String) -> Any {
+    if let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
+       let p = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+       let w = p[kCGImagePropertyPixelWidth] as? Int, let h = p[kCGImagePropertyPixelHeight] as? Int, tooBig(w, h) { return refusedSize(w, h) }
     guard let img = NSImage(contentsOfFile: path),
           let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return ["error": "could not decode the page image"] }
     return recognize(cg)
@@ -229,6 +240,7 @@ func recognize(_ path: String) -> Any {
 
 func recognize(_ image: CGImage) -> Any {
     let t0 = Date()
+    if tooBig(image.width, image.height) { return refusedSize(image.width, image.height) }
     var cg = image
     // A page scanned sideways or upside down: Vision still reads its lines, at 90° or 180°, and
     // the margin rule below would throw them all away (an AIA G702 fed in turned: no text
@@ -321,14 +333,19 @@ func recognize(_ image: CGImage) -> Any {
         let first = r.min { obs[$0].box.cx - obs[$0].box.w / 2 < obs[$1].box.cx - obs[$1].box.w / 2 }!
         return matches(leadingDate, obs[first].text) && r.contains { hasAmount(obs[$0].text) }
     }.count
-    var reread_ = 0
+    var reread_ = 0, rereads = 0, capped = false
+    func budgeted(_ rect: CGRect, margin: Int = 0, scale: Double = 2) -> [Obs]? {
+        if rereads >= maxRereads || Date().timeIntervalSince(t0) > maxRereadSecs { capped = true; return nil }
+        rereads += 1
+        return reread(cg, rect, margin: margin, scale: scale)
+    }
     for r in rowsOf {
         let first = r.min { obs[$0].box.cx - obs[$0].box.w / 2 < obs[$1].box.cx - obs[$1].box.w / 2 }!
         let bad = r.contains { implausible(obs[$0].text) }
         let noAmount = datedWithAmount >= 3 && matches(leadingDate, obs[first].text) && !r.contains { hasAmount(obs[$0].text) }
         if !bad && !noAmount { continue }
         let top = r.map { H - (obs[$0].box.cy + obs[$0].box.h / 2) }.min()!, bottom = r.map { H - (obs[$0].box.cy - obs[$0].box.h / 2) }.max()!
-        let strip = reread(cg, CGRect(x: 0, y: top - medH * 0.45, width: W, height: bottom - top + medH * 0.9))
+        guard let strip = budgeted(CGRect(x: 0, y: top - medH * 0.45, width: W, height: bottom - top + medH * 0.9)) else { break }
         reread_ += 1
         for n in strip where !implausible(n.text) {
             // the same text block: a clean reading replaces a garbled one -- a figure only by a figure
@@ -361,7 +378,7 @@ func recognize(_ image: CGImage) -> Any {
         return datedWithAmount >= 3 && matches(leadingDate, obs[first].text) && !row.contains { hasAmount(obs[$0].text) }
     }
     let numberish = try! NSRegularExpression(pattern: "^[-+($]*\\d[\\d.,]{2,}\\)?-?$")
-    for i in obs.indices {
+    cells: for i in obs.indices {
         let t = obs[i].text, bare = !hasAmount(t) && matches(numberish, t) && datedNoAmount(i)
         guard implausible(t) || bare else { continue }
         let b = obs[i].box
@@ -376,7 +393,7 @@ func recognize(_ image: CGImage) -> Any {
         var done = false
         for w in widths where !done { for k in [2.0, 3.0, 1.0] where !done {
             let rect = CGRect(x: b.cx - b.w / 2 - b.h * 0.15, y: H - b.cy - b.h * 0.6, width: w + b.h * 0.3, height: b.h * 1.2)
-            let cell = reread(cg, rect, margin: Int(b.h * 2), scale: k)
+            guard let cell = budgeted(rect, margin: Int(b.h * 2), scale: k) else { break cells }
             let text = cell.filter { !implausible($0.text) }.sorted { $0.box.cx < $1.box.cx }.map { $0.text }.joined(separator: " ")
             if text.isEmpty || implausible(text) || (!bare && abs(Double(text.count - clean)) > 3) { continue }
             if bare && !hasAmount(text) { continue }
@@ -406,7 +423,7 @@ func recognize(_ image: CGImage) -> Any {
         return d
     }
     return ["w": W, "h": H, "secs": Date().timeIntervalSince(t0), "skew": skew * 180 / .pi, "sideways": sideways,
-            "turned": turned * 90, "replaced": replaced, "added": added, "reread": reread_, "implausible": obs.filter { implausible($0.text) }.count, "lines": lines]
+            "turned": turned * 90, "replaced": replaced, "added": added, "reread": reread_, "implausible": obs.filter { implausible($0.text) }.count, "rereadCapped": capped, "lines": lines]
 }
 
 while let line = readLine() {

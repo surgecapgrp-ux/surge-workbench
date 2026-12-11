@@ -2,7 +2,8 @@
 //  1. Packet panel: cross-document checks render, ownership shows "%", a citation opens its file in #output.
 //  2. Underwrite: the Pyodide engine runs, and the stated revenue check switches to the engine's true revenue.
 //  3. Review queue: a document question takes a reviewer answer with a reason; judgments.json records both.
-//  4. Exports: deal-packet.json (deal-packet-v1) and underwriting-report.html (tables, checks, no script).
+//  4. Exports: deal-packet.json (deal-packet-v1) and underwriting-report.html (tables, checks, no script); with Redact on,
+//     the synthetic email in the statements reaches neither the engine's ledger input nor the report.
 //  5. New Batch closes the Packet panel.
 //  6. Served from a remote HTTPS host: OCR defaults to Claude, the App block is hidden, and nothing goes to localhost.
 // Every file is synthetic (three monthly statements, an application, a voided check, an ID, an MCA contract, an AR aging), written to a temp dir and removed at the end. PYODIDE_DIR (optional) serves
@@ -45,7 +46,7 @@ function statementPdf(y, m, open) {
   for (let d = 1; d <= last; d++) {
     const dt = `${mm}/${String(d).padStart(2, "0")}/${y}`, wd = new Date(y, m - 1, d).getDay();
     if (wd > 0 && wd < 6) { bal += 320000; rows.push([[50, dt], [110, "ACH Credit Example Payments Settlement"], [Dp, money(320000), "r"], [B, money(bal), "r"]]); }
-    if (d % 7 === 3) { bal -= 180000; rows.push([[50, dt], [110, "ACH Debit Example Supply Co"], [W, money(180000), "r"], [B, money(bal), "r"]]); }
+    if (d % 7 === 3) { bal -= 180000; rows.push([[50, dt], [110, "ACH Debit Example Supply Co ap@example.com"], [W, money(180000), "r"], [B, money(bal), "r"]]); }
   }
   rows.push([[50, `${mm}/${last}/${y}`], [110, "Ending Balance"], [B, money(bal), "r"]]);
   const cells = []; rows.forEach((r, i) => r.forEach(([x, t, al]) => cells.push([t, al === "r" ? x - [...t].reduce((w, c) => w + HW(c), 0) * 9 / 1000 : x, 760 - i * 13])));
@@ -104,7 +105,9 @@ const local = (u) => /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/)/.test(u
     expect("queue: the MCA contract asks a document question", await q.count() === 1, await p.locator("#uwQueue .uwqt").allTextContents());
     if (await q.count()) {
       await q.locator("details summary").first().click();
-      expect("queue: the document text opens", /PURCHASE AND SALE/.test(await q.locator("details p").first().textContent()));
+      const docText = await q.locator("details p").first().textContent();
+      // (Redact before export is on: the contract's header lines reach the engine masked, its body as read)
+      expect("queue: the document text opens, header masked", /\[REDACTED\]/.test(docText) && /Purchased Amount/.test(docText) && !/PURCHASE AND SALE/.test(docText), docText.slice(0, 300));
       await q.locator("select").first().selectOption("UNRELATED");
       await q.locator('input[placeholder="Reason (optional)"]').fill("  synthetic   reviewer reason ");
       await p.click("#uwQueue .uwbar button");
@@ -126,6 +129,8 @@ const local = (u) => /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/)/.test(u
     expect("export: full-pack.json holds the three exports unchanged", fp.name === "full-pack.json" && F.schema === "exparsed-full-pack-v1" &&
       noTs(JSON.stringify(F.converted)) === noTs(aj.text) && noTs(JSON.stringify(F.ledger)) === noTs(lj.text) && noTs(JSON.stringify(F.dealPacket)) === noTs(dp.text), [fp.name, F.schema]);
     const hr = await download("#uwDlHtml");
+    const leak = /ap@example\.com/, au = await download("#uwDlAudit");
+    expect("redact: the engine's audit (its ledger input) and underwriting-report.html carry no unredacted email", /EXAMPLE SUPPLY/i.test(au.text) && !leak.test(au.text) && !leak.test(hr.text) && /Statement data<\/th><td>redacted/.test(hr.text), [leak.test(au.text), leak.test(hr.text)]);
     expect("export: underwriting-report.html has tables and checks, no script", hr.name === "underwriting-report.html" && /<table/.test(hr.text) && /Cross-document checks/.test(hr.text) && !/<script/i.test(hr.text), hr.name);
 
     // 5. New Batch

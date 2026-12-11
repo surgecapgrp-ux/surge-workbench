@@ -246,6 +246,72 @@ class WorkerCaps(unittest.TestCase):
             self.assertRaises(ValueError, srv_mod.page_dpi, q)
 
 
+class StallProc(FakeProc):  # snip:safe — a helper stuck on a page: says nothing until it is killed
+    def __init__(self):
+        super().__init__([])
+        self.gone = threading.Event()
+
+    def readline(self):
+        self.gone.wait(10)
+        return ""
+
+    def kill(self):
+        self.killed = True
+        self.gone.set()
+
+
+class WorkerBounds(unittest.TestCase):
+    """A stalled helper is killed after ASK_TIMEOUT and the next request reads in a fresh one; an oversized
+    request or a page the helper refuses is answered 413, and the next /ocr or /pdf still succeeds."""
+    PAGE = json.dumps({"image": "data:image/png;base64,AAAA"}).encode()
+
+    def make(self, procs):
+        w, started = srv_mod.Worker(), []
+
+        def start():
+            started.append(procs.pop(0))
+            w.proc = started[-1]
+        w._start = start
+        return w, started
+
+    def test_stalled_helper_is_restarted_and_the_next_request_reads(self):
+        ok = {"lines": ["SYNTHETIC LINE"], "secs": 0}
+        w, started = self.make([StallProc(), FakeProc([ok, {"pages": 1}, {"dpi": [150, 450]}, ok])])   # /ocr, count, caps, page
+        httpd, base = serve(w)
+        try:
+            with mock.patch.object(srv_mod, "ASK_TIMEOUT", 0.3):
+                code, body = call(base, "POST", "/ocr", data=self.PAGE)
+                self.assertEqual(code, 500)
+                self.assertIn(b"restarted", body)
+                self.assertTrue(started[0].killed)
+                self.assertEqual(call(base, "POST", "/ocr", data=self.PAGE)[0], 200)
+                code, body = call(base, "POST", "/pdf", data=b"%PDF-1.4 synthetic")
+                self.assertEqual((code, json.loads(body)["pages"]), (200, 1))
+                self.assertEqual(call(base, "GET", f"/pdf/{json.loads(body)['id']}/0")[0], 200)
+                self.assertEqual(len(started), 2)
+                self.assertTrue(w.lock.acquire(blocking=False))
+                w.lock.release()
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_oversized_input_is_refused_and_the_next_request_reads(self):
+        ok = {"lines": ["SYNTHETIC LINE"], "secs": 0}
+        w, started = self.make([FakeProc([{"error": "page image too large", "refused": True}, ok, {"pages": 1}, {}])])   # refused, /ocr, count, caps
+        httpd, base = serve(w)
+        try:
+            with mock.patch.object(srv_mod, "MAX_BODY_BYTES", len(self.PAGE)), mock.patch.object(srv_mod, "MAX_PDF_BYTES", 32):
+                self.assertEqual(call(base, "POST", "/ocr", data=self.PAGE + b" " * 64)[0], 413)
+                self.assertEqual(call(base, "POST", "/pdf", data=b"%PDF" + b" " * 64)[0], 413)
+                self.assertEqual(call(base, "POST", "/ocr", data=self.PAGE)[0], 413)   # the helper refused the page: no restart
+                self.assertEqual(call(base, "POST", "/ocr", data=self.PAGE)[0], 200)
+                self.assertEqual(call(base, "POST", "/pdf", data=b"%PDF-1.4 synthetic")[0], 200)
+                self.assertEqual((len(started), started[0].killed), (1, False))
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+
 class ListensOnThisMacOnly(unittest.TestCase):
     """main() must bind 127.0.0.1. Bound to 0.0.0.0, anyone on the office network could post statement PDFs."""
 

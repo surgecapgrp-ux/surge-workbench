@@ -1,3 +1,18 @@
+// Intake bounds: a dropped file is untrusted, and one file must not exhaust the tab.
+var MAX_FILE_BYTES=100*1048576, MAX_PDF_PAGES=1000, ZIP_ENTRY_MAX=100*1048576, ZIP_TOTAL_MAX=300*1048576;
+// A zip (xlsx, docx, ods) is checked from its central directory before anything inflates it.
+function zipBoundsCheck(u){
+  if(!(u[0]===0x50 && u[1]===0x4B && u[2]===3 && u[3]===4)) return;   // not a zip: .xls is CFB, bounded by MAX_FILE_BYTES
+  var dv=new DataView(u.buffer, u.byteOffset, u.byteLength), e=-1, total=0;
+  for(var i=u.length-22;i>=Math.max(0,u.length-65557);i--) if(dv.getUint32(i,true)===0x06054b50){ e=i; break; }
+  if(e<0) throw new Error('damaged zip file (no central directory)');
+  for(var n=dv.getUint16(e+10,true), p=dv.getUint32(e+16,true), k=0;k<n;k++){
+    if(p+46>u.length || dv.getUint32(p,true)!==0x02014b50) throw new Error('damaged zip file (central directory)');
+    var sz=dv.getUint32(p+24,true); total+=sz;
+    if(sz>ZIP_ENTRY_MAX || total>ZIP_TOTAL_MAX) throw new Error('file too large once unpacked (limit '+ZIP_TOTAL_MAX/1048576+' MB)');
+    p+=46+dv.getUint16(p+28,true)+dv.getUint16(p+30,true)+dv.getUint16(p+32,true);
+  }
+}
 function extract(file){
   return pdfWorkerReady().then(function(){ return file.arrayBuffer(); }).then(function(buf){ return pdfjsLib.getDocument({
     data:new Uint8Array(buf),
@@ -23,6 +38,7 @@ function extract(file){
     standardFontDataUrl:PDFJS_STANDARD_FONTS
   }).promise.catch(function(e){ if(e && typeof e==='object') e.openFailed=true; throw e; }); })
     .then(function(pdf){
+      if(pdf.numPages>MAX_PDF_PAGES){ try{ pdf.destroy(); }catch(e){} throw new Error('PDF has '+pdf.numPages+' pages (limit '+MAX_PDF_PAGES+')'); }
       var pages=[], chain=Promise.resolve(), prov={ pages:[] };
       // Provenance: producer metadata plus per-page construction (text runs, fonts, image
       // objects). Read-only and best-effort -- a failure here never blocks extraction.
@@ -90,6 +106,7 @@ function sniffKind(file){
 function extractDocx(file, rec){
   return loadSheetJS().then(function(XLSX){
     return file.arrayBuffer().then(function(buf){
+      zipBoundsCheck(new Uint8Array(buf));
       var cfb=XLSX.CFB.read(new Uint8Array(buf), { type:'array' }), ix=cfb.FullPaths.findIndex(function(q){ return /\/word\/document\.xml$/.test(q); }), ent=ix>=0?cfb.FileIndex[ix]:null;
       if(!ent || !ent.content) throw new Error('an Office file saved with a .pdf name (no Word text inside)');
       var xml=new TextDecoder('utf-8').decode(ent.content);
