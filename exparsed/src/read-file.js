@@ -11,6 +11,7 @@ function makeRec(name, size, blob){
 // account (lgAccountChildren); recFromContent makes a list record from a content.
 function readFileContent(file){
   var c={ type:null, pages:[], scanned:0, error:null, markdown:null, rowCount:0, sheetCount:0, mergeCount:0, delim:null, nodeCount:0, xmlError:false };
+  if(file.size>MAX_FILE_BYTES) return Promise.reject(Object.assign(new Error('file too large (limit '+MAX_FILE_BYTES/1048576+' MB)'), { content:c }));
   return dispatchFile(file, c).then(function(){
     if(c.type==='pdf' && !c.error && !c.children && !c.suspectText && c.pages.length && c.scanned!==c.pages.length){
       var kids=lgAccountChildren(c, file.name, c.pages, null); if(kids) c.children=kids; }

@@ -1339,3 +1339,43 @@ print((r10.length===2 && r10[0].cents===263887 && r10[0].desc==='1056' && r10[1]
   if(N.period!==null || N.rows.some(function(r){ return /YYYY/.test(r.date||''); })) res.push('no anchor '+JSON.stringify([N.period, N.rows.map(function(r){ return r.date; })]));
   print((res.length?'FAIL ':'PASS ')+'E-FLG-MTD Statement Ending period; yearless printout dates anchored, undated without a year'+(res.length?'  '+res.join('; '):''));
 })();
+// Re-imported export: forged status/checks never outrank rows that are present; an all-omitted file keeps its carry. All synthetic.
+(function(){
+  var res=[], forged=[{ check:'forged', result:'pass' }];
+  var x={ name:'s', 'class':'statement', columns:'date|section|amount|balance|page|description', rowsOmitted:1, status:'verified', checks:forged,
+    summary:{ beginning:1000, ending:1100, sections:{ dep:{ label:'Deposits', count:1, total:100 } } }, rows:['2026-01-05|dep|250.00||1|SYNTHETIC DEPOSIT'] };
+  var B=lgBuild({ parsedLedger:lgFromLedgerExportFile(x) });
+  if(B.status!=='breaks' || B.carriedOmission || B.checks.some(function(c){ return c.check==='forged'; })) res.push('rows present '+JSON.stringify([B.status, B.carriedOmission]));
+  var y={ name:'p', 'class':'printout', columns:'date|section|amount|balance|page|description', rowsOmitted:5, status:'verified', checks:forged, rows:[] };
+  var C=lgBuild({ parsedLedger:lgFromLedgerExportFile(y) });
+  if(C.carriedOmission!==5 || C.note!=='checks carried from the export (5)' || C.status!=='verified') res.push('all omitted '+JSON.stringify([C.carriedOmission, C.note, C.status]));
+  var z=JSON.parse(JSON.stringify(y)); z.status='hacked'; z.checks=[{ nope:1 }];
+  if(lgFromLedgerExportFile(z).carry) res.push('invalid status/checks carried');
+  print((res.length?'FAIL ':'PASS ')+'E-CARRY re-import carry only for an all-omitted file, with a valid status and checks'+(res.length?'  '+res.join('; '):''));
+})();
+// Adversarial inputs finish fast (< 100 ms each) and ordinary ones read as before. All synthetic.
+(function(){
+  var res=[];
+  function fast(name, fn){ var t0=Date.now(), v; try{ v=fn(); }catch(e){ res.push(name+' threw '+e.message); return; } var ms=Date.now()-t0; if(ms>=100) res.push(name+' '+ms+'ms'); return v; }
+  var rows=[]; for(var i=0;i<3000;i++) rows.push({ date:'2026-01-05', signed:100, balance:7, page:1 });
+  var ch=fast('balance chain, one day no order explains', function(){ return lgBalanceChain(rows, 0, false); });
+  if(ch && ch.tested!==3000) res.push('chain tested '+ch.tested);
+  var ok=lgBalanceChain([{ date:'2026-01-05', signed:50, balance:150 }, { date:'2026-01-05', signed:100, balance:100 }], 0, false);
+  if(ok.breaks.length) res.push('same-day reorder lost');
+  fast('lgSectionOf framed run', function(){ return lgSectionOf('---'+' a'.repeat(20000)+' x'); });
+  if(lgSectionOf('_..... MISC DEBITS ------')==null) res.push('framed heading lost');
+  fast('html tables: opens without closes', function(){ return lgHtmlTablesToPipes('<table'.repeat(20000)); });
+  fast('html tables: rows and cells without closes', function(){ return lgHtmlTablesToPipes('<table>'+'<tr><td>1 <'.repeat(20000)+'</table>'); });
+  var h=lgHtmlTablesToPipes('x<table><thead><tr><th>Date</th><th>Amt</th></tr></thead><tr><td>01/05</td><td><b>A|B</b></td></tr></table>y');
+  if(h!=='x\n| Date | Amt |\n| 01/05 | A/B |\ny') res.push('html tables '+JSON.stringify(h));
+  fast('isMdSep long', function(){ return isMdSep(' '.repeat(50000)+'|x'); });
+  if(!isMdSep('|---|:---:|') || !isMdSep(' --- | --- ') || isMdSep('| a |') || isMdSep('|-|')) res.push('isMdSep');
+  if(lgOfxDate('00009999')!==null || lgOfxDate('20260230')!==null || lgOfxDate('20260105120000[-5:EST]')!=='2026-01-05') res.push('lgOfxDate');
+  var span=fast('lgDays multi-century', function(){ return lgDays('0100-01-01','2026-01-01'); });
+  if(span && (span.length!==3661 || span[span.length-1]!=='2026-01-01')) res.push('lgDays span '+span.length);
+  if(lgDays('0000-99-99','2026-01-01').length || lgDays('2026-01-30','2026-02-02').join()!=='2026-01-30,2026-01-31,2026-02-01,2026-02-02') res.push('lgDays bounds');
+  fast('lgPrintedExtras long line', function(){ return lgPrintedExtras({ pages:[{ hasText:true, lines:[{ text:'Total NSF'+' x'.repeat(50000) }] }] }); });
+  var P=lgPrintedExtras({ pages:[{ hasText:true, lines:[{ text:'Total Overdraft Fees $35.00 $70.00' }] }] });
+  if(!P || P.feePeriod!==3500) res.push('fee line '+JSON.stringify(P));
+  print((res.length?'FAIL ':'PASS ')+'E-BOUNDS adversarial inputs < 100 ms; tables, separators, dates and fees read as before'+(res.length?'  '+res.join('; '):''));
+})();

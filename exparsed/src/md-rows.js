@@ -23,5 +23,5 @@ function uniqueHeaders(headers){
   return out;
 }
 function isMdSep(line){
-  return /^\s*\|?[\s:|-]+\|[\s:|-]*\|?\s*$/.test(line) && /---/.test(line);
+  return /^[\s:|-]+$/.test(line) && line.indexOf('|')>=0 && line.indexOf('---')>=0;   // (one character class: linear)
 }

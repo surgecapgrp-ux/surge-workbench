@@ -28,6 +28,15 @@ Use your Python 3.10+ executable in place of `python3.12` if needed. The OCR end
 
 Use the headless CLIs with `node exparsed/cli/parse-ledger.mjs <file.csv|file.tsv>` and `python3 exparsed/underwriting/cli.py <LEDGER_V1.json>`. The packet CLI accepts `--packet <deal-packet-v1.json>` for `deal-packet-v1` validation.
 
+## Synthetic regression tests for audit fixes
+
+- In `exparsed/tests/edge.js`, `E-CARRY` checks that imported status cannot override checks from transaction rows. It also covers exports that omit all rows.
+- In the same file, `E-BOUNDS` covers parser ReDoS, balance order, HTML tables, Markdown separators, dates, and printed summaries. It exercises `lgBalanceChain`, `lgHtmlTablesToPipes`, `isMdSep`, `lgOfxDate`, `lgDays`, and `lgPrintedExtras`.
+- `exparsed/tests/batch/node.test.js` checks intake limits for ZIP expansion and merged cells. It checks that the next file loads after a ZIP rejection.
+- `exparsed/tests/test_mac_ocr_server.py` checks worker timeout, restart, and recovery after oversized input. It uses a fake worker. The pixel and reread caps in `exparsed/mac_ocr.swift` require separate verification with the native helper.
+- `exparsed/underwriting/tests/test_bounds.py` checks that the engine rejects non-finite values and excessive date spans. It compares business-day calculations with a daily count.
+- With **Redact before export** on, `exparsed/tests/browser/packet-e2e.js` checks that the underwriting audit and HTML report omit the synthetic email address.
+
 ## Chromium tests
 
 Install the locked test packages and the matching Chromium build.

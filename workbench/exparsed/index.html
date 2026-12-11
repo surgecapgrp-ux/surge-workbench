@@ -1300,6 +1300,21 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     }
     /* @test-end */
     /* @test-begin readers */
+    // Intake bounds: a dropped file is untrusted, and one file must not exhaust the tab.
+    var MAX_FILE_BYTES=100*1048576, MAX_PDF_PAGES=1000, ZIP_ENTRY_MAX=100*1048576, ZIP_TOTAL_MAX=300*1048576;
+    // A zip (xlsx, docx, ods) is checked from its central directory before anything inflates it.
+    function zipBoundsCheck(u){
+      if(!(u[0]===0x50 && u[1]===0x4B && u[2]===3 && u[3]===4)) return;   // not a zip: .xls is CFB, bounded by MAX_FILE_BYTES
+      var dv=new DataView(u.buffer, u.byteOffset, u.byteLength), e=-1, total=0;
+      for(var i=u.length-22;i>=Math.max(0,u.length-65557);i--) if(dv.getUint32(i,true)===0x06054b50){ e=i; break; }
+      if(e<0) throw new Error('damaged zip file (no central directory)');
+      for(var n=dv.getUint16(e+10,true), p=dv.getUint32(e+16,true), k=0;k<n;k++){
+        if(p+46>u.length || dv.getUint32(p,true)!==0x02014b50) throw new Error('damaged zip file (central directory)');
+        var sz=dv.getUint32(p+24,true); total+=sz;
+        if(sz>ZIP_ENTRY_MAX || total>ZIP_TOTAL_MAX) throw new Error('file too large once unpacked (limit '+ZIP_TOTAL_MAX/1048576+' MB)');
+        p+=46+dv.getUint16(p+28,true)+dv.getUint16(p+30,true)+dv.getUint16(p+32,true);
+      }
+    }
     function extract(file){
       return pdfWorkerReady().then(function(){ return file.arrayBuffer(); }).then(function(buf){ return pdfjsLib.getDocument({
         data:new Uint8Array(buf),
@@ -1325,6 +1340,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         standardFontDataUrl:PDFJS_STANDARD_FONTS
       }).promise.catch(function(e){ if(e && typeof e==='object') e.openFailed=true; throw e; }); })
         .then(function(pdf){
+          if(pdf.numPages>MAX_PDF_PAGES){ try{ pdf.destroy(); }catch(e){} throw new Error('PDF has '+pdf.numPages+' pages (limit '+MAX_PDF_PAGES+')'); }
           var pages=[], chain=Promise.resolve(), prov={ pages:[] };
           // Provenance: producer metadata plus per-page construction (text runs, fonts, image
           // objects). Read-only and best-effort -- a failure here never blocks extraction.
@@ -1392,6 +1408,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     function extractDocx(file, rec){
       return loadSheetJS().then(function(XLSX){
         return file.arrayBuffer().then(function(buf){
+          zipBoundsCheck(new Uint8Array(buf));
           var cfb=XLSX.CFB.read(new Uint8Array(buf), { type:'array' }), ix=cfb.FullPaths.findIndex(function(q){ return /\/word\/document\.xml$/.test(q); }), ent=ix>=0?cfb.FileIndex[ix]:null;
           if(!ent || !ent.content) throw new Error('an Office file saved with a .pdf name (no Word text inside)');
           var xml=new TextDecoder('utf-8').decode(ent.content);
@@ -1677,21 +1694,28 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     function extractSpreadsheet(file, rec){
       return loadSheetJS().then(function(XLSX){
         return file.arrayBuffer().then(function(buf){
+          zipBoundsCheck(new Uint8Array(buf));
           var wb=XLSX.read(new Uint8Array(buf), { type:'array', cellDates:false });
           var sections=[];
-          var mergeCount=0, best=null;
+          var mergeCount=0, best=null, filled=0;
           wb.SheetNames.forEach(function(name){
             var ws=wb.Sheets[name];
             // Propagate merged-cell anchor values across the merge range so column headers
             // that visually span multiple columns appear above each column in the markdown.
             if(ws['!merges']){
               mergeCount+=ws['!merges'].length;
+              // Bounded: a merge is clamped to the sheet's range, and a file's merges fill at most 200k cells
+              // (a header spans a few columns; a hostile !merges list must not hang the tab).
+              var ref=ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']) : null;
               ws['!merges'].forEach(function(mg){
                 var anchor=XLSX.utils.encode_cell({r:mg.s.r, c:mg.s.c});
                 var anchorCell=ws[anchor];
-                if(!anchorCell) return;
-                for(var r=mg.s.r; r<=mg.e.r; r++){
-                  for(var c=mg.s.c; c<=mg.e.c; c++){
+                if(!anchorCell || !ref) return;
+                var er=Math.min(mg.e.r, ref.e.r), ec=Math.min(mg.e.c, ref.e.c), n=(er-mg.s.r+1)*(ec-mg.s.c+1);
+                if(n>20000 || filled+n>200000) return;
+                filled+=n;
+                for(var r=mg.s.r; r<=er; r++){
+                  for(var c=mg.s.c; c<=ec; c++){
                     if(r===mg.s.r && c===mg.s.c) continue;
                     var addr=XLSX.utils.encode_cell({r:r, c:c});
                     // Fill covered cells that are absent OR empty. Real xlsx omits
@@ -2183,7 +2207,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       return out;
     }
     function isMdSep(line){
-      return /^\s*\|?[\s:|-]+\|[\s:|-]*\|?\s*$/.test(line) && /---/.test(line);
+      return /^[\s:|-]+$/.test(line) && line.indexOf('|')>=0 && line.indexOf('---')>=0;   // (one character class: linear)
     }
     /* @test-end */
     function parseMarkdownTables(md){
@@ -2425,6 +2449,8 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       });
       return best;
     }
+    // A real calendar day: "2026-02-30" or "0000-99-99" is not (round trip through a UTC Date).
+    function lgIsoOk(s){ var d=new Date(s+'T00:00:00Z'); return /^\d{4}-\d\d-\d\d$/.test(s) && !isNaN(d) && d.toISOString().slice(0,10)===s; }
     function lgAddDays(iso,n){ var d=new Date(iso+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()+n); return d.toISOString().slice(0,10); }
     function lgNorm(s){ return String(s||'').replace(/\s+/g,' ').trim(); }
 
@@ -2451,6 +2477,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       t=t.replace(/\s*\([+\-−–]\)\s*$/,'');
       // a heading framed on BOTH sides by a rule of 3+ dashes, rules, dots or bullets ("_..... MISC DEBITS ------",
       // an OCR'd scan): the frame goes. A rule on one side only is left, so a dotted leader never becomes a heading.
+      if(t.length>160) return null;   // (a heading is at most 72 characters once its frame goes; bounds the frame regexes below)
       var framed=t.match(/^\s*[-–—_.·•=~]{3,}\s*(.*?[A-Za-z].*?)\s*[-–—_.·•=~]{3,}\s*$/);
       if(framed) t=framed[1];
       // a heading framed by runs of dashes ("- - - - DEPOSITS & MISC CREDITS - - - -" -- First National Bank Texas)
@@ -4234,16 +4261,29 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // when no figure starts right after it: "12.34 - 100.00" is -12.34 and 100.00, never 12.34 and -100.00, while
     // "12.34 -100.00" / "12.34 -$100.00" keep the leading sign on the second. A figure never starts on a bare space.
     var LG_LINE_MONEY_RE=/\(?(?:[−–-]\s?)?(?:\$\s?)?\d{1,3}(?:,\d{3})+\.\d{2}\)?(?:-|[−–](?![\d$])|\s[−–-](?![\d$(])|\s?(?:CR|DR)\b)?|\(?(?:[−–-]\s?)?(?:\$\s?)?\d+\.\d{2}\)?(?:-|[−–](?![\d$])|\s[−–-](?![\d$(])|\s?(?:CR|DR)\b)?/g;
+    // [start, end) of each open...close span, left to right, as /open[\s\S]*?close/gi matched them -- by index, so
+    // a missing close costs one scan, not one per opening tag (each needle's next position is kept).
+    function lgSpans(s, opens, closes){
+      var lo=s.toLowerCase(), out=[], pos=0, at={};
+      function first(list, from){ var m=-1, len=0;
+        list.forEach(function(x){ if(!(x in at) || (at[x]>=0 && at[x]<from)) at[x]=lo.indexOf(x, from); if(at[x]>=0 && (m<0 || at[x]<m)){ m=at[x]; len=x.length; } });
+        return [m, len]; }
+      for(;;){ var a=first(opens, pos)[0]; if(a<0) break; var b=first(closes, a+1); if(b[0]<0) break; out.push([a, b[0]+b[1]]); pos=b[0]+b[1]; }
+      return out;
+    }
     function lgHtmlTablesToPipes(md){
       if(!/<table/i.test(md)) return md;
-      return md.replace(/<table[\s\S]*?<\/table>/gi, function(t){
-        return '\n'+(t.match(/<tr[\s\S]*?<\/tr>/gi)||[]).map(function(r){
-          var cells=(r.match(/<t[dh][^>]*>[\s\S]*?<\/t[dh]>/gi)||[]).map(function(c){
-            return c.replace(/<[^>]+>/g,' ').replace(/&nbsp;/g,' ').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim().replace(/\|/g,'/');
+      var out='', last=0;
+      lgSpans(md, ['<table'], ['</table>']).forEach(function(p){ var t=md.slice(p[0], p[1]);
+        out+=md.slice(last, p[0])+'\n'+lgSpans(t, ['<tr'], ['</tr>']).map(function(q){ var r=t.slice(q[0], q[1]);
+          var cells=lgSpans(r, ['<td','<th'], ['</td>','</th>']).map(function(c){
+            return r.slice(c[0], c[1]).replace(/<[^<>]*>/g,' ').replace(/&nbsp;/g,' ').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim().replace(/\|/g,'/');
           });
           return '| '+cells.join(' | ')+' |';
         }).join('\n')+'\n';
+        last=p[1];
       });
+      return out+md.slice(last);
     }
     // Table header cells -> column indexes.
     function lgCellHeader(cells){
@@ -4453,7 +4493,10 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       // left out. Its running-balance chain can't be re-tested across the gap, so the checks it
       // passed with every row present are carried over, and the carry-over is stated.
       if(x.combinedTable) rows.forEach(function(r){ r.mixed=true; });
-      if(x.rowsOmitted) L.carry={ checks:x.checks||[], status:x.status, reviewPages:x.reviewPages||[], omitted:x.rowsOmitted, note:'checks carried from the export ('+x.rowsOmitted+')' };
+      // Only a file with no rows left carries them: any row present is re-checked, never vouched for by the file.
+      var okChecks=Array.isArray(x.checks) && x.checks.every(function(c){ return c && typeof c==='object' && typeof c.check==='string' && typeof c.result==='string'; });
+      if(x.rowsOmitted>0 && !rows.length && okChecks && ['verified','partial','breaks','untestable'].indexOf(x.status)>=0)
+        L.carry={ checks:x.checks, status:x.status, reviewPages:Array.isArray(x.reviewPages)?x.reviewPages:[], omitted:x.rowsOmitted, note:'checks carried from the export ('+x.rowsOmitted+')' };
       return L;
     }
 
@@ -4637,7 +4680,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // OFX 2.x (XML), or 1.x SGML after lgOfxToXml(). OFX carries a closing (ledger) balance but
     // no opening balance, so the roll-forward cannot be tested: these ledgers export as
     // UNVERIFIED by design.
-    function lgOfxDate(s){ var m=String(s||'').match(/^(\d{4})(\d{2})(\d{2})/); return m?m[1]+'-'+m[2]+'-'+m[3]:null; }
+    function lgOfxDate(s){ var m=String(s||'').match(/^(\d{4})(\d{2})(\d{2})/), d=m&&m[1]+'-'+m[2]+'-'+m[3]; return d&&lgIsoOk(d)?d:null; }
     function lgFromOfx(doc){
       var trs=lgXAll(doc,'STMTTRN'); if(!trs.length) return null;
       var rows=[];
@@ -5074,7 +5117,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
           // (a file whose every row was left out as a duplicate still carries its checks)
           if(P.cls!=='unparsed' && ((P.rows && P.rows.length) || carry)){
             lgFinalize(P);
-            if(carry){ P.checks=carry.checks; P.status=carry.status; P.reviewPages=carry.reviewPages; P.note=carry.note; P.carriedOmission=carry.omitted; }
+            if(carry && !(P.rows && P.rows.length)){ P.checks=carry.checks; P.status=carry.status; P.reviewPages=carry.reviewPages; P.note=carry.note; P.carriedOmission=carry.omitted; }
             return P;
           }
         }catch(e){ err=String(e&&e.message||e); }
@@ -6309,14 +6352,14 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       // the day's rows are first chained in whatever order makes each balance follow from the one
       // before -- each row is still tested once; only a day no order explains is tested as listed.)
       function run(seq){
-        var anchor=opening, pend=0, segN=0, tested=0, covered=0, brk=[];
+        var anchor=opening, pend=0, segN=0, tested=0, covered=0, brk=[], failedTo=-1;   // (a day no order explains is not re-tried from each of its rows)
         for(var i=0;i<seq.length;i++){ var r=seq[i];
-          if(anchor!=null && pend===0 && r.balance!=null && r.date && r.date!=='PENDING'){
+          if(i>=failedTo && anchor!=null && pend===0 && r.balance!=null && r.date && r.date!=='PENDING'){
             var e=i; while(e<seq.length && seq[e].date===r.date && seq[e].balance!=null) e++;
-            if(e-i>=2){ var left=seq.slice(i,e), a=anchor, ok=true;
+            if(e-i>=2 && e-i<=500){ var left=seq.slice(i,e), a=anchor, ok=true;
               while(left.length){ var hit=-1; for(var q=0;q<left.length;q++) if(a+left[q].signed===left[q].balance){ hit=q; break; }
                 if(hit<0){ ok=false; break; } a=left[hit].balance; left.splice(hit,1); }
-              if(ok){ tested+=e-i; covered+=e-i; anchor=a; i=e-1; continue; } } }
+              if(ok){ tested+=e-i; covered+=e-i; anchor=a; i=e-1; continue; } failedTo=e; } }
           pend+=r.signed; segN++; if(r.balance==null) continue;
           if(anchor!=null){ tested++; covered+=segN;
             if(anchor+pend!==r.balance){
@@ -6526,7 +6569,8 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
 
     /* ---------- export shapes ---------- */
     // Export options. An omitted field follows the page toggle, so the export buttons match the screen.
-    // Underwriting passes {redact:false, compact:false}: the engine needs ORIG ID and stable txn ids.
+    // Underwriting passes {compact:false} (the engine needs ORIG ID and stable txn ids) and the Redact toggle: with Redact on,
+    // the engine, the AI it asks and its report see only what a redacted export would.
     function lgExportOpts(o){ o=o||{};
       return { redact:o.redact!=null ? !!o.redact : !!(typeof $optRedact!=="undefined" && $optRedact && $optRedact.checked),
         compact:o.compact!=null ? !!o.compact : !!(typeof $optCompactDesc!=='undefined' && $optCompactDesc && $optCompactDesc.checked) }; }
@@ -6570,6 +6614,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var avg=null, fees=[], seen={};
       lines.forEach(function(t){
         var m;
+        if(t.length>512) return;   // (a summary line is short; the fee pattern below is not linear on a long one)
         if(avg==null && (m=t.match(/\b(Average(?: Daily| Ledger)? Balance(?: This (?:Statement|Period)| for (?:this )?(?:statement|period))?|Average Ledger|Avg\.? (?:Daily|Ledger) Balance)\b\s*:?\s*(.*)$/i)) && !/collected|available|year to date|ytd/i.test(m[1])){
           var a=lgPrintedAmts(m[2]); if(a.length) avg={ cents:a[0], label:m[1] };
         }
@@ -6716,7 +6761,11 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var y=d.getUTCFullYear(); if(!LG_HOL_CACHE[y]) LG_HOL_CACHE[y]=lgFedHolidays(y);
       return !LG_HOL_CACHE[y][iso];
     }
-    function lgDays(a,b){ var out=[]; for(var d=a; d<=b; d=lgAddDays(d,1)) out.push(d); return out; }
+    // Every day from a to b. Not real days: none. Spans over ~10 years keep the last 3660 days (a misread year must not hang the page).
+    var LG_DAYS_MAX=3660;
+    function lgDays(a,b){ if(!lgIsoOk(a) || !lgIsoOk(b)) return [];
+      if((Date.parse(b)-Date.parse(a))/864e5>LG_DAYS_MAX) a=lgAddDays(b,-LG_DAYS_MAX);
+      var out=[]; for(var d=a; d<=b; d=lgAddDays(d,1)) out.push(d); return out; }
     function lgMonthOf(iso){ return iso.slice(0,7); }
 
     function lgComputed(list){
@@ -7001,6 +7050,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // Mac OCR uploads it, Chrome refuses the upload ("Failed to fetch") on every try. addFiles reads
     // each file into memory at once with this, and the copy is read and uploaded instead.
     function memoryCopy(file){
+      if(file.size>MAX_FILE_BYTES) return Promise.reject(new Error('file too large ('+(file.size/1048576).toFixed(1)+' MB, limit '+MAX_FILE_BYTES/1048576+' MB)'));
       return file.arrayBuffer().then(function(buf){ return new File([buf], file.name, { type:file.type, lastModified:file.lastModified }); });
     }
     // Reads a whole file in one streamed request to a cloud model (Claude, OpenRouter) through a port.
@@ -8584,6 +8634,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // account (lgAccountChildren); recFromContent makes a list record from a content.
     function readFileContent(file){
       var c={ type:null, pages:[], scanned:0, error:null, markdown:null, rowCount:0, sheetCount:0, mergeCount:0, delim:null, nodeCount:0, xmlError:false };
+      if(file.size>MAX_FILE_BYTES) return Promise.reject(Object.assign(new Error('file too large (limit '+MAX_FILE_BYTES/1048576+' MB)'), { content:c }));
       return dispatchFile(file, c).then(function(){
         if(c.type==='pdf' && !c.error && !c.children && !c.suspectText && c.pages.length && c.scanned!==c.pages.length){
           var kids=lgAccountChildren(c, file.name, c.pages, null); if(kids) c.children=kids; }
@@ -9955,7 +10006,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
           if(!response.ok) throw Error('HTTP '+response.status);
           return [url,await response.arrayBuffer()];
         }));
-        const sourceFile=await fetch('./underwriting-sources.json',{integrity:'sha256-IKpK7rMC0W1JkdjRAEdyFQljLE5tb+DoCFhnXnLpngo='});
+        const sourceFile=await fetch('./underwriting-sources.json',{integrity:'sha256-xq0IjpgDP7JYnQ6Ntk1TfAr+ogq/seWRNSK85rv1Fdk='});
         if(!sourceFile.ok) throw Error('Could not load the underwriting source');
         const sources=Object.entries(await sourceFile.json()).map(([path,code])=>['/uw/'+path,code]);
         sources.push(['/uw/prompts/judge.md',el('uw-src-judge').textContent]);

@@ -373,7 +373,7 @@ function lgBuild(f){
       // (a file whose every row was left out as a duplicate still carries its checks)
       if(P.cls!=='unparsed' && ((P.rows && P.rows.length) || carry)){
         lgFinalize(P);
-        if(carry){ P.checks=carry.checks; P.status=carry.status; P.reviewPages=carry.reviewPages; P.note=carry.note; P.carriedOmission=carry.omitted; }
+        if(carry && !(P.rows && P.rows.length)){ P.checks=carry.checks; P.status=carry.status; P.reviewPages=carry.reviewPages; P.note=carry.note; P.carriedOmission=carry.omitted; }
         return P;
       }
     }catch(e){ err=String(e&&e.message||e); }
@@ -1608,14 +1608,14 @@ function lgBalanceChain(rows, opening, preferNewest){
   // the day's rows are first chained in whatever order makes each balance follow from the one
   // before -- each row is still tested once; only a day no order explains is tested as listed.)
   function run(seq){
-    var anchor=opening, pend=0, segN=0, tested=0, covered=0, brk=[];
+    var anchor=opening, pend=0, segN=0, tested=0, covered=0, brk=[], failedTo=-1;   // (a day no order explains is not re-tried from each of its rows)
     for(var i=0;i<seq.length;i++){ var r=seq[i];
-      if(anchor!=null && pend===0 && r.balance!=null && r.date && r.date!=='PENDING'){
+      if(i>=failedTo && anchor!=null && pend===0 && r.balance!=null && r.date && r.date!=='PENDING'){
         var e=i; while(e<seq.length && seq[e].date===r.date && seq[e].balance!=null) e++;
-        if(e-i>=2){ var left=seq.slice(i,e), a=anchor, ok=true;
+        if(e-i>=2 && e-i<=500){ var left=seq.slice(i,e), a=anchor, ok=true;
           while(left.length){ var hit=-1; for(var q=0;q<left.length;q++) if(a+left[q].signed===left[q].balance){ hit=q; break; }
             if(hit<0){ ok=false; break; } a=left[hit].balance; left.splice(hit,1); }
-          if(ok){ tested+=e-i; covered+=e-i; anchor=a; i=e-1; continue; } } }
+          if(ok){ tested+=e-i; covered+=e-i; anchor=a; i=e-1; continue; } failedTo=e; } }
       pend+=r.signed; segN++; if(r.balance==null) continue;
       if(anchor!=null){ tested++; covered+=segN;
         if(anchor+pend!==r.balance){

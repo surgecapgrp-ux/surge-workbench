@@ -31,6 +31,7 @@ Writes DIR/questions.json, DIR/audit.json, DIR/report.md. Exit 0 on success,
 """
 
 import argparse
+from bisect import bisect_left, bisect_right
 import hashlib
 import importlib.util
 import json
@@ -411,6 +412,21 @@ def canonical_ledger_bytes(obj):
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
+def in_window(xs, ds, lo, hi):
+    """The items of xs (in date order; ds their dates) dated lo..hi inclusive, in order."""
+    return xs[bisect_left(ds, lo):bisect_right(ds, hi)]
+
+
+def finite(v, what):
+    """A Decimal from a ledger value. Infinity and NaN are refused: they would poison every sum."""
+    try:
+        x = D(str(v))
+    except InvalidOperation:
+        raise UWError(f"{what}: not a number") from None
+    require(x.is_finite(), f"{what}: not a finite number")
+    return x
+
+
 class UWError(Exception):
     pass
 
@@ -473,11 +489,11 @@ class Cal:
 
     def diff(self, a, b):
         """Business days after a, up to and including b. 0 when b <= a."""
-        n, d = 0, a
-        while d < b:
-            d += timedelta(1)
-            n += self.is_bd(d)
-        return n
+        if b <= a:
+            return 0
+        weeks, rem = divmod((b - a).days, 7)   # every whole week holds 5 weekdays
+        n = weeks * 5 + sum((a + timedelta(i)).weekday() < 5 for i in range(1, rem + 1))
+        return n - sum(1 for h in self.h if a < h <= b and h.weekday() < 5)
 
 
 @dataclass
@@ -663,6 +679,10 @@ class _Engine:
         self.self_check()
 
     # ---- 1. load, coverage, integrity -------------------------------------------------------------
+    def acct_window(self, acct, lo, hi):
+        """This account's transactions dated lo..hi inclusive, in ledger order."""
+        return in_window(self.acct_txns.get(acct, []), self.acct_dates.get(acct, []), lo, hi)
+
     def load(self, led):
         require(isinstance(led, dict), "ledger: top level must be an object")
         require(
@@ -724,6 +744,7 @@ class _Engine:
                 bal = None if r.get("balance") in (None, "") else D(str(r["balance"]))
             except InvalidOperation:
                 raise UWError(f"transaction {r['txn_id']}: bad amount or balance")
+            require(amt.is_finite() and (bal is None or bal.is_finite()), f"transaction {r['txn_id']}: bad amount or balance")
             require(amt > 0, f"transaction {r['txn_id']}: amount must be positive")
             sig = (r["account_id"], r["date"], amt, r["direction"], r["description"])
             if r["txn_id"] in seen:
@@ -755,6 +776,15 @@ class _Engine:
         self.txns.sort(key=lambda t: (t.date, t.seq))
         self.by_id = {t.id: t for t in self.txns}
         self.end = self.txns[-1].date
+        max_span = 3660  # an input bound, not policy (kept out of POLICY_HASH): ~10 years bounds every day-by-day loop
+        first = min([self.txns[0].date] + [s for a in self.accts.values() for s, _ in a["statements"]])
+        last = max([self.end] + [e for a in self.accts.values() for _, e in a["statements"]])
+        require((last - first).days <= max_span, f"ledger: dates span {(last - first).days} days (limit {max_span})")
+        # each account's transactions in ledger order, and their dates, for date-window lookups
+        self.acct_txns = defaultdict(list)
+        for t in self.txns:
+            self.acct_txns[t.acct].append(t)
+        self.acct_dates = {a: [t.date for t in xs] for a, xs in self.acct_txns.items()}
         self.live_start = self.cal.add(self.end, 1 - LIVE_WINDOW_BD)  # V1.7 P5: 10 bd counting the end day
         self.acct_end = {aid: max(e for _, e in a["statements"]) for aid, a in self.accts.items()}
         for a, n in self.dropped.items():
@@ -789,6 +819,7 @@ class _Engine:
             aid = span["account"]
             d, end = date.fromisoformat(span["start"]), date.fromisoformat(span["end"])
             opening, closing = D(span["opening"]), D(span["closing"])
+            require(opening.is_finite() and closing.is_finite(), f"verified period {aid}: opening or closing is not a finite number")
             balances = {}
             prior = self.verified_eod[aid].get(d-timedelta(1))
             if prior is not None and abs(prior-opening) > D("0.05"):
@@ -894,11 +925,9 @@ class _Engine:
             lo = self.cal.add(c.date, -RETURN_MATCH_BD)
             cands = [
                 t
-                for t in self.txns
+                for t in self.acct_window(c.acct, lo, c.date)
                 if t.dir == "debit"
-                and t.acct == c.acct
                 and t.amt == c.amt
-                and lo <= t.date <= c.date
                 and not t.returned_by
                 and t.tag != "FEE_NSF_OD"
             ]
@@ -1317,7 +1346,7 @@ class _Engine:
             amt = D(str(terms.get("amount", "")).replace(",", "").replace("$", "")).quantize(D("0.01"))
         except InvalidOperation:
             amt = D(0)
-        require(amt > 0, f"{what}: terms.amount must be a positive number")
+        require(amt.is_finite() and amt > 0, f"{what}: terms.amount must be a positive number")
         ev = self.verify_quote(dict(kind="document", doc_id=q["doc_id"], quote=terms.get("quote", "")), [], what)
         require(states_amount(ev["quote"], amt), f"{what}: quote does not state amount {amt}")
         ans.update(funder=funder.upper(), amount=amt, quote=ev["quote"])
@@ -1567,10 +1596,15 @@ class _Engine:
             p.cost = sum(recent, D(0))
             p.notes.append(f"Variable remittance: cost = cleared debits in the 20 bd to {mdy(w_end)}")
             # V1.7 D11: a separate adverse scenario, the highest 20 bd of cleared debits in the series.
-            p.adverse = max(
-                sum((x.amt for x in c if self.cal.add(t.date, -20) < x.date <= t.date), D(0))
-                for t in c
-            )
+            # (two pointers over c in date order: each window is (t - 20 bd, t], so both ends only move forward)
+            xs, p.adverse, run, j, k = sorted(c, key=lambda x: x.date), None, D(0), 0, 0
+            for t in xs:
+                while k < len(xs) and xs[k].date <= t.date:
+                    run, k = run + xs[k].amt, k + 1
+                lo = self.cal.add(t.date, -20)
+                while xs[j].date <= lo:
+                    run, j = run - xs[j].amt, j + 1
+                p.adverse = run if p.adverse is None else max(p.adverse, run)
             if p.adverse > p.cost:
                 p.notes.append(f"Variable remittance: adverse scenario {usd(p.adverse)}/mo (highest 20 bd), not in stack")
             if self.cal.diff(c[-1].date, end) > 2 * normal:
@@ -1760,24 +1794,24 @@ class _Engine:
         triggers = [tr for p in self.positions for tr in p.triggers]
         pos = {p.pid: p for p in self.positions}
         credits = [t for t in self.txns if t.dir == "credit"]
+        credit_dates = [t.date for t in credits]
         pairs = defaultdict(list)  # trigger_id -> scored credits
         self.searches = []
         for tr in triggers:
             lo = self.cal.add(tr["date"], -FUNDING_WINDOW_BD)
-            found = []
-            for c in credits:
-                if lo <= c.date <= tr["date"]:
-                    sc = self.score(c, pos[tr["position"]], tr)
-                    if sc["points"] >= 1:
-                        found.append(sc)
+            found, window = [], in_window(credits, credit_dates, lo, tr["date"])
+            for c in window:
+                sc = self.score(c, pos[tr["position"]], tr)
+                if sc["points"] >= 1:
+                    found.append(sc)
             found.sort(key=lambda s: (-s["points"], s["bd_gap"]))
             pairs[tr["trigger_id"]] = found
             # V1.7 expanded window: +/-30 calendar days outside the primary window, INVESTIGATE only.
             xlo, xhi = tr["date"] - timedelta(EXPANDED_WINDOW_CAL), tr["date"] + timedelta(EXPANDED_WINDOW_CAL)
             wide = [
                 dict(sc, after_trigger=c.date > tr["date"])
-                for c in credits
-                if xlo <= c.date <= xhi and not (lo <= c.date <= tr["date"])
+                for c in in_window(credits, credit_dates, xlo, xhi)
+                if not (lo <= c.date <= tr["date"])
                 and (sc := self.score(c, pos[tr["position"]], tr))["points"] >= 3
             ]
             self.searches.append(
@@ -1787,7 +1821,7 @@ class _Engine:
                     anchor=tr["trigger_id"],
                     window=[lo, tr["date"]],
                     accounts=list(self.accts),
-                    credits_scanned=sum(lo <= c.date <= tr["date"] for c in credits),
+                    credits_scanned=len(window),
                     candidates=found,
                     outcome="",
                     expanded_window=[xlo, xhi],
@@ -2075,7 +2109,7 @@ class _Engine:
                 (t.amt for t in self.txns if t.acct == c["account"] and t.dir == "credit" and t.month == k),
                 D(0),
             )
-            theirs = D(str(c["gross_inflows"]))
+            theirs = finite(c["gross_inflows"], f"exparsed_computed {c['account']} {c['month']}: gross_inflows")
             compared += 1
             if ours != theirs:
                 mismatches.append(dict(account=c["account"], month=c["month"], engine=ours, exparsed=theirs))
@@ -2450,11 +2484,10 @@ class _Engine:
             hi = self.cal.add(rc.date, CURE_WINDOW_BD)
             later = [
                 t
-                for t in self.txns
+                for t in self.acct_window(first.acct, rc.date, hi)
                 if t.dir == "debit"
                 and not t.returned_by
-                and t.acct == first.acct and (t.norm == first.norm or (first.orig_id and first.orig_id==t.orig_id))
-                and rc.date <= t.date <= hi
+                and (t.norm == first.norm or (first.orig_id and first.orig_id==t.orig_id))
                 and (t.date, t.seq) > (rc.date, rc.seq)
             ]
             p = pos_of.get(first.id)
@@ -2577,9 +2610,8 @@ class _Engine:
                 continue
             outs = [
                 t
-                for t in self.txns
+                for t in self.acct_window(c.acct, c.date, c.date + timedelta(FLIGHT_DAYS))
                 if t.dir == "debit"
-                and t.acct == c.acct
                 and t.id not in used and not t.returned_by
                 and (t.tag in ("OWNER_DRAW", "OTHER") or AMBIGUOUS_RE.match(t.tag))
                 and (t.date, t.seq) > (c.date, c.seq)
@@ -2638,7 +2670,7 @@ class _Engine:
         for a, bals in self.eod.items():
             low = sorted(bals, key=lambda d: (bals[d], d))[:THIN_DAY_COUNT]
             for d in sorted(set(low) | {d for (x, d) in ret_day if x == a}):
-                day = [t for t in self.txns if t.acct == a and t.date == d]
+                day = self.acct_window(a, d, d)
                 ids = lambda f: [t.id for t in day if f(t)]
                 fin_ret = [e for e in ret_day.get((a, d), []) if finance(self.by_id[e["attempts"][0]])]
                 owner_out = ids(lambda t: t.dir == "debit" and t.tag in ("OWNER_DRAW", "TRANSFER_OUT") and not t.returned_by)
@@ -2659,12 +2691,11 @@ class _Engine:
             if e["cls"] != "A" or att.dir != "debit" or not finance(att):
                 continue
             lo = self.cal.add(att.date, -SWEEP_RETURN_BD)
-            for o in self.txns:
-                if not (o.acct == att.acct and o.dir == "debit" and o.tag in ("OWNER_DRAW", "TRANSFER_OUT")
-                        and not o.returned_by and lo <= o.date <= att.date):
+            for o in self.acct_window(att.acct, lo, att.date):
+                if not (o.dir == "debit" and o.tag in ("OWNER_DRAW", "TRANSFER_OUT") and not o.returned_by):
                     continue
-                deps = [c for c in self.txns if c.acct == o.acct and is_external_credit(c)
-                        and o.date - timedelta(FLIGHT_DAYS) <= c.date <= o.date and (c.date, c.seq) < (o.date, o.seq)]
+                deps = [c for c in self.acct_window(o.acct, o.date - timedelta(FLIGHT_DAYS), o.date)
+                        if is_external_credit(c) and (c.date, c.seq) < (o.date, o.seq)]
                 if not deps:
                     continue
                 c = max(deps, key=lambda t: t.amt)

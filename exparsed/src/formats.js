@@ -1,21 +1,28 @@
 function extractSpreadsheet(file, rec){
   return loadSheetJS().then(function(XLSX){
     return file.arrayBuffer().then(function(buf){
+      zipBoundsCheck(new Uint8Array(buf));
       var wb=XLSX.read(new Uint8Array(buf), { type:'array', cellDates:false });
       var sections=[];
-      var mergeCount=0, best=null;
+      var mergeCount=0, best=null, filled=0;
       wb.SheetNames.forEach(function(name){
         var ws=wb.Sheets[name];
         // Propagate merged-cell anchor values across the merge range so column headers
         // that visually span multiple columns appear above each column in the markdown.
         if(ws['!merges']){
           mergeCount+=ws['!merges'].length;
+          // Bounded: a merge is clamped to the sheet's range, and a file's merges fill at most 200k cells
+          // (a header spans a few columns; a hostile !merges list must not hang the tab).
+          var ref=ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']) : null;
           ws['!merges'].forEach(function(mg){
             var anchor=XLSX.utils.encode_cell({r:mg.s.r, c:mg.s.c});
             var anchorCell=ws[anchor];
-            if(!anchorCell) return;
-            for(var r=mg.s.r; r<=mg.e.r; r++){
-              for(var c=mg.s.c; c<=mg.e.c; c++){
+            if(!anchorCell || !ref) return;
+            var er=Math.min(mg.e.r, ref.e.r), ec=Math.min(mg.e.c, ref.e.c), n=(er-mg.s.r+1)*(ec-mg.s.c+1);
+            if(n>20000 || filled+n>200000) return;
+            filled+=n;
+            for(var r=mg.s.r; r<=er; r++){
+              for(var c=mg.s.c; c<=ec; c++){
                 if(r===mg.s.r && c===mg.s.c) continue;
                 var addr=XLSX.utils.encode_cell({r:r, c:c});
                 // Fill covered cells that are absent OR empty. Real xlsx omits

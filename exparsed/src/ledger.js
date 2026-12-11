@@ -142,6 +142,8 @@ function lgIsoFromMMDD(mmdd, period){
   });
   return best;
 }
+// A real calendar day: "2026-02-30" or "0000-99-99" is not (round trip through a UTC Date).
+function lgIsoOk(s){ var d=new Date(s+'T00:00:00Z'); return /^\d{4}-\d\d-\d\d$/.test(s) && !isNaN(d) && d.toISOString().slice(0,10)===s; }
 function lgAddDays(iso,n){ var d=new Date(iso+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()+n); return d.toISOString().slice(0,10); }
 function lgNorm(s){ return String(s||'').replace(/\s+/g,' ').trim(); }
 
@@ -168,6 +170,7 @@ function lgSectionOf(text){
   t=t.replace(/\s*\([+\-−–]\)\s*$/,'');
   // a heading framed on BOTH sides by a rule of 3+ dashes, rules, dots or bullets ("_..... MISC DEBITS ------",
   // an OCR'd scan): the frame goes. A rule on one side only is left, so a dotted leader never becomes a heading.
+  if(t.length>160) return null;   // (a heading is at most 72 characters once its frame goes; bounds the frame regexes below)
   var framed=t.match(/^\s*[-–—_.·•=~]{3,}\s*(.*?[A-Za-z].*?)\s*[-–—_.·•=~]{3,}\s*$/);
   if(framed) t=framed[1];
   // a heading framed by runs of dashes ("- - - - DEPOSITS & MISC CREDITS - - - -" -- First National Bank Texas)
@@ -1951,16 +1954,29 @@ function lgParsePrintout(pages){
 // when no figure starts right after it: "12.34 - 100.00" is -12.34 and 100.00, never 12.34 and -100.00, while
 // "12.34 -100.00" / "12.34 -$100.00" keep the leading sign on the second. A figure never starts on a bare space.
 var LG_LINE_MONEY_RE=/\(?(?:[−–-]\s?)?(?:\$\s?)?\d{1,3}(?:,\d{3})+\.\d{2}\)?(?:-|[−–](?![\d$])|\s[−–-](?![\d$(])|\s?(?:CR|DR)\b)?|\(?(?:[−–-]\s?)?(?:\$\s?)?\d+\.\d{2}\)?(?:-|[−–](?![\d$])|\s[−–-](?![\d$(])|\s?(?:CR|DR)\b)?/g;
+// [start, end) of each open...close span, left to right, as /open[\s\S]*?close/gi matched them -- by index, so
+// a missing close costs one scan, not one per opening tag (each needle's next position is kept).
+function lgSpans(s, opens, closes){
+  var lo=s.toLowerCase(), out=[], pos=0, at={};
+  function first(list, from){ var m=-1, len=0;
+    list.forEach(function(x){ if(!(x in at) || (at[x]>=0 && at[x]<from)) at[x]=lo.indexOf(x, from); if(at[x]>=0 && (m<0 || at[x]<m)){ m=at[x]; len=x.length; } });
+    return [m, len]; }
+  for(;;){ var a=first(opens, pos)[0]; if(a<0) break; var b=first(closes, a+1); if(b[0]<0) break; out.push([a, b[0]+b[1]]); pos=b[0]+b[1]; }
+  return out;
+}
 function lgHtmlTablesToPipes(md){
   if(!/<table/i.test(md)) return md;
-  return md.replace(/<table[\s\S]*?<\/table>/gi, function(t){
-    return '\n'+(t.match(/<tr[\s\S]*?<\/tr>/gi)||[]).map(function(r){
-      var cells=(r.match(/<t[dh][^>]*>[\s\S]*?<\/t[dh]>/gi)||[]).map(function(c){
-        return c.replace(/<[^>]+>/g,' ').replace(/&nbsp;/g,' ').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim().replace(/\|/g,'/');
+  var out='', last=0;
+  lgSpans(md, ['<table'], ['</table>']).forEach(function(p){ var t=md.slice(p[0], p[1]);
+    out+=md.slice(last, p[0])+'\n'+lgSpans(t, ['<tr'], ['</tr>']).map(function(q){ var r=t.slice(q[0], q[1]);
+      var cells=lgSpans(r, ['<td','<th'], ['</td>','</th>']).map(function(c){
+        return r.slice(c[0], c[1]).replace(/<[^<>]*>/g,' ').replace(/&nbsp;/g,' ').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim().replace(/\|/g,'/');
       });
       return '| '+cells.join(' | ')+' |';
     }).join('\n')+'\n';
+    last=p[1];
   });
+  return out+md.slice(last);
 }
 // Table header cells -> column indexes.
 function lgCellHeader(cells){
@@ -2170,7 +2186,10 @@ function lgFromLedgerExportFile(x){
   // left out. Its running-balance chain can't be re-tested across the gap, so the checks it
   // passed with every row present are carried over, and the carry-over is stated.
   if(x.combinedTable) rows.forEach(function(r){ r.mixed=true; });
-  if(x.rowsOmitted) L.carry={ checks:x.checks||[], status:x.status, reviewPages:x.reviewPages||[], omitted:x.rowsOmitted, note:'checks carried from the export ('+x.rowsOmitted+')' };
+  // Only a file with no rows left carries them: any row present is re-checked, never vouched for by the file.
+  var okChecks=Array.isArray(x.checks) && x.checks.every(function(c){ return c && typeof c==='object' && typeof c.check==='string' && typeof c.result==='string'; });
+  if(x.rowsOmitted>0 && !rows.length && okChecks && ['verified','partial','breaks','untestable'].indexOf(x.status)>=0)
+    L.carry={ checks:x.checks, status:x.status, reviewPages:Array.isArray(x.reviewPages)?x.reviewPages:[], omitted:x.rowsOmitted, note:'checks carried from the export ('+x.rowsOmitted+')' };
   return L;
 }
 
@@ -2354,7 +2373,7 @@ function lgFromCamt(doc){
 // OFX 2.x (XML), or 1.x SGML after lgOfxToXml(). OFX carries a closing (ledger) balance but
 // no opening balance, so the roll-forward cannot be tested: these ledgers export as
 // UNVERIFIED by design.
-function lgOfxDate(s){ var m=String(s||'').match(/^(\d{4})(\d{2})(\d{2})/); return m?m[1]+'-'+m[2]+'-'+m[3]:null; }
+function lgOfxDate(s){ var m=String(s||'').match(/^(\d{4})(\d{2})(\d{2})/), d=m&&m[1]+'-'+m[2]+'-'+m[3]; return d&&lgIsoOk(d)?d:null; }
 function lgFromOfx(doc){
   var trs=lgXAll(doc,'STMTTRN'); if(!trs.length) return null;
   var rows=[];
