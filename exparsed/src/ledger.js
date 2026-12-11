@@ -1808,7 +1808,7 @@ function lgParsePrintout(pages){
         if(!calendar.cols && items.some(function(it){ return /^Deposits$/i.test(it.s.trim()); }) && items.some(function(it){ return /^Withdrawals$/i.test(it.s.trim()); })){ calendar.cols=items; continue; }
         var mo=calendar.cols && (items[0]||{}).s && items[0].s.trim().match(/^([A-Za-z]{3,9}) (\d{4})$/);
         if(mo && LG_MONTHS[mo[1].toLowerCase()]){
-          var cell=function(label){ var h=calendar.cols.filter(function(c){ return new RegExp('^'+label+'$','i').test(c.s.trim()); })[0]; if(!h) return null;
+          var cell=function(label){ var want=label.toLowerCase(), h=calendar.cols.filter(function(c){ return c.s.trim().toLowerCase()===want; })[0]; if(!h) return null;
             var v=items.filter(function(it){ return lgIsMoney(it.s); }).sort(function(a,b){ return Math.abs(a.x-h.x)-Math.abs(b.x-h.x); })[0]; return v && Math.abs(v.x-h.x)<=30 ? lgCents(v.s) : null; };
           meta.monthly=meta.monthly||[];
           meta.monthly.push({ month:mo[2]+'-'+lgPad(LG_MONTHS[mo[1].toLowerCase()]), deposits:cell('Deposits'), withdrawals:cell('Withdrawals') });

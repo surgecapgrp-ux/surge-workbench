@@ -141,7 +141,7 @@
 
   /* ---- file list: one card per file ---- */
   .filelist{list-style:none; margin:0; padding:0 var(--space-4) var(--space-4); overflow:auto; flex:1 1 auto; min-height:0}
-  .frow{padding:10px 12px; border-radius:var(--radius-md); cursor:pointer; margin-bottom:6px; background:var(--elev); border:1px solid var(--border); box-shadow:var(--shadow-sm); transition:border-color var(--motion-quick) var(--ease), background var(--motion-quick) var(--ease)}
+  .frow{content-visibility:auto; contain-intrinsic-size:auto 64px; padding:10px 12px; border-radius:var(--radius-md); cursor:pointer; margin-bottom:6px; background:var(--elev); border:1px solid var(--border); box-shadow:var(--shadow-sm); transition:border-color var(--motion-quick) var(--ease), background var(--motion-quick) var(--ease)}
   .frow:hover{border-color:var(--border-strong)}
   .fname-text{overflow:hidden; text-overflow:ellipsis; flex:1; min-width:0}
   .frm{flex:none; width:20px; height:20px; border-radius:999px; border:1px solid transparent; background:transparent; color:var(--muted, #888); font-size:15px; line-height:1; cursor:pointer; padding:0}
@@ -218,7 +218,7 @@
   .uwask textarea:focus{border-color:var(--accent); box-shadow:var(--focus)}
   .redact-note{display:none}
   .redact-lines{list-style:none; margin:0; padding:6px 8px 10px}
-  .redact-row{display:flex; align-items:flex-start; gap:10px; padding:7px 8px; border-radius:var(--radius-sm)}
+  .redact-row{content-visibility:auto; contain-intrinsic-size:auto 32px; display:flex; align-items:flex-start; gap:10px; padding:7px 8px; border-radius:var(--radius-sm)}
   .redact-row:hover{background:var(--hover)}
   .redact-row input[type=checkbox]{margin-top:3px; accent-color:var(--accent); flex:0 0 auto; cursor:pointer}
   .redact-row label{font-family:var(--font-mono); font-size:12px; color:var(--fg); line-height:1.5; cursor:pointer; word-break:break-word}
@@ -8396,7 +8396,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
             if(!calendar.cols && items.some(function(it){ return /^Deposits$/i.test(it.s.trim()); }) && items.some(function(it){ return /^Withdrawals$/i.test(it.s.trim()); })){ calendar.cols=items; continue; }
             var mo=calendar.cols && (items[0]||{}).s && items[0].s.trim().match(/^([A-Za-z]{3,9}) (\d{4})$/);
             if(mo && LG_MONTHS[mo[1].toLowerCase()]){
-              var cell=function(label){ var h=calendar.cols.filter(function(c){ return new RegExp('^'+label+'$','i').test(c.s.trim()); })[0]; if(!h) return null;
+              var cell=function(label){ var want=label.toLowerCase(), h=calendar.cols.filter(function(c){ return c.s.trim().toLowerCase()===want; })[0]; if(!h) return null;
                 var v=items.filter(function(it){ return lgIsMoney(it.s); }).sort(function(a,b){ return Math.abs(a.x-h.x)-Math.abs(b.x-h.x); })[0]; return v && Math.abs(v.x-h.x)<=30 ? lgCents(v.s) : null; };
               meta.monthly=meta.monthly||[];
               meta.monthly.push({ month:mo[2]+'-'+lgPad(LG_MONTHS[mo[1].toLowerCase()]), deposits:cell('Deposits'), withdrawals:cell('Withdrawals') });
@@ -12506,21 +12506,21 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         isStarterCheck:kind!=='voided_check' ? null : /\bstarter\b|\bcounter check\b|\btemporary check\b/i.test(text) ? true : F.accountHolderName ? false : null };
     }
     // opts.asOf: YYYY-MM-DD the expiry is judged on (lgDealPacketExport passes its export date).
+    var LG_US_STATES_RE=new RegExp('\\b(?:'+Object.keys(LG_US_STATES).sort(function(a, b){ return b.length-a.length; }).join('|')+')\\b', 'i');
     function lgIdDocV1(f, opts){
       var red=!!(opts && opts.redact), D=lgPacketDoc(f, red, ['dob','address'], LG_ID_FIELDS), lines=lgPacketLines(D.pages), text=lines.map(function(l){ return l.text; }).join('\n');
       var get=function(k){ return lgPacketFirst(D.hits, k); };
       var type=/passport/i.test(text) ? 'passport' : /driver'?s?\s*licen[cs]e|\bdln?\b/i.test(text) ? 'drivers_license' : /identification card|\bid card\b/i.test(text) ? 'state_id' : 'other';
       // a US card's numbered fields (AAMVA): "1 EXAMPLE" (family name), "2 PAT Q" (given names), "8 9 ELM RD" (address)
-      var code=function(n, key, re){ var hit=null; if(type==='passport') return null;
-        lines.some(function(l){ var m=l.text.match(new RegExp('^'+n+'\\s+('+re+')$')); if(m) hit={ key:key, type:'text', raw:m[1], page:l.page, quote:l.text }; return !!hit; }); return hit; };
+      var code=function(n, key, re){ var hit=null, rx=new RegExp('^'+n+'\\s+('+re+')$'); if(type==='passport') return null;
+        lines.some(function(l){ var m=l.text.match(rx); if(m) hit={ key:key, type:'text', raw:m[1], page:l.page, quote:l.text }; return !!hit; }); return hit; };
       var fn=get('firstName') || code(2, 'firstName', "[A-Za-z][A-Za-z' -]{0,40}"), ln=get('lastName') || code(1, 'lastName', "[A-Za-z][A-Za-z' -]{0,40}");
       var name=get('fullName') || (fn && ln && fn.page===ln.page ? { key:'fullName', type:'text', raw:fn.raw+' '+ln.raw, page:fn.page, quote:null } : null);
       // issuing state: a passport's country code (or its machine-readable line), else a state's full name in the card's top lines
       var st=null;
       if(type==='passport') lines.some(function(l){ var m=l.text.match(/\b(?:[Cc]ode|[Cc]ountry [Cc]ode|[Ii]ssuing [Cc]ountry)\s*:?\s*([A-Z]{3})\b/) || l.text.match(/^P<([A-Z]{3})/); if(m) st={ key:'issuingState', type:'text', raw:m[1], page:l.page, quote:l.text }; return !!st; });
-      else { var names=Object.keys(LG_US_STATES).sort(function(a, b){ return b.length-a.length; });
-        lines.slice(0, 5).some(function(l){ var n=names.filter(function(k){ return new RegExp('\\b'+k+'\\b', 'i').test(l.text); })[0];
-          if(n) st={ key:'issuingState', type:'text', raw:l.text.match(new RegExp('\\b'+n+'\\b', 'i'))[0], page:l.page, quote:l.text }; return !!st; }); }
+      else lines.slice(0, 5).some(function(l){ var m=l.text.match(LG_US_STATES_RE);
+          if(m) st={ key:'issuingState', type:'text', raw:m[0], page:l.page, quote:l.text }; return !!st; });
       var num=lgPacketNumber(get('documentNumber'), true);
       var F={ fullName:D.field(name), dob:D.field(get('dob')), address:D.field(get('address') || code(8, 'address', '\\d.{3,80}')), issuingState:D.field(st),
         issueDate:D.field(get('issueDate')), expirationDate:D.field(get('expirationDate')), documentNumberLast4:D.field(num) };
