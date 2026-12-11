@@ -80,21 +80,21 @@ function lgVoidedCheckV1(f, opts){
     isStarterCheck:kind!=='voided_check' ? null : /\bstarter\b|\bcounter check\b|\btemporary check\b/i.test(text) ? true : F.accountHolderName ? false : null };
 }
 // opts.asOf: YYYY-MM-DD the expiry is judged on (lgDealPacketExport passes its export date).
+var LG_US_STATES_RE=new RegExp('\\b(?:'+Object.keys(LG_US_STATES).sort(function(a, b){ return b.length-a.length; }).join('|')+')\\b', 'i');
 function lgIdDocV1(f, opts){
   var red=!!(opts && opts.redact), D=lgPacketDoc(f, red, ['dob','address'], LG_ID_FIELDS), lines=lgPacketLines(D.pages), text=lines.map(function(l){ return l.text; }).join('\n');
   var get=function(k){ return lgPacketFirst(D.hits, k); };
   var type=/passport/i.test(text) ? 'passport' : /driver'?s?\s*licen[cs]e|\bdln?\b/i.test(text) ? 'drivers_license' : /identification card|\bid card\b/i.test(text) ? 'state_id' : 'other';
   // a US card's numbered fields (AAMVA): "1 EXAMPLE" (family name), "2 PAT Q" (given names), "8 9 ELM RD" (address)
-  var code=function(n, key, re){ var hit=null; if(type==='passport') return null;
-    lines.some(function(l){ var m=l.text.match(new RegExp('^'+n+'\\s+('+re+')$')); if(m) hit={ key:key, type:'text', raw:m[1], page:l.page, quote:l.text }; return !!hit; }); return hit; };
+  var code=function(n, key, re){ var hit=null, rx=new RegExp('^'+n+'\\s+('+re+')$'); if(type==='passport') return null;
+    lines.some(function(l){ var m=l.text.match(rx); if(m) hit={ key:key, type:'text', raw:m[1], page:l.page, quote:l.text }; return !!hit; }); return hit; };
   var fn=get('firstName') || code(2, 'firstName', "[A-Za-z][A-Za-z' -]{0,40}"), ln=get('lastName') || code(1, 'lastName', "[A-Za-z][A-Za-z' -]{0,40}");
   var name=get('fullName') || (fn && ln && fn.page===ln.page ? { key:'fullName', type:'text', raw:fn.raw+' '+ln.raw, page:fn.page, quote:null } : null);
   // issuing state: a passport's country code (or its machine-readable line), else a state's full name in the card's top lines
   var st=null;
   if(type==='passport') lines.some(function(l){ var m=l.text.match(/\b(?:[Cc]ode|[Cc]ountry [Cc]ode|[Ii]ssuing [Cc]ountry)\s*:?\s*([A-Z]{3})\b/) || l.text.match(/^P<([A-Z]{3})/); if(m) st={ key:'issuingState', type:'text', raw:m[1], page:l.page, quote:l.text }; return !!st; });
-  else { var names=Object.keys(LG_US_STATES).sort(function(a, b){ return b.length-a.length; });
-    lines.slice(0, 5).some(function(l){ var n=names.filter(function(k){ return new RegExp('\\b'+k+'\\b', 'i').test(l.text); })[0];
-      if(n) st={ key:'issuingState', type:'text', raw:l.text.match(new RegExp('\\b'+n+'\\b', 'i'))[0], page:l.page, quote:l.text }; return !!st; }); }
+  else lines.slice(0, 5).some(function(l){ var m=l.text.match(LG_US_STATES_RE);
+      if(m) st={ key:'issuingState', type:'text', raw:m[0], page:l.page, quote:l.text }; return !!st; });
   var num=lgPacketNumber(get('documentNumber'), true);
   var F={ fullName:D.field(name), dob:D.field(get('dob')), address:D.field(get('address') || code(8, 'address', '\\d.{3,80}')), issuingState:D.field(st),
     issueDate:D.field(get('issueDate')), expirationDate:D.field(get('expirationDate')), documentNumberLast4:D.field(num) };
