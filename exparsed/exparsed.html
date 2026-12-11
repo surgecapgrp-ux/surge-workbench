@@ -111,7 +111,7 @@
   .meter b{color:var(--fg); font-weight:600}
 
   /* ---- buttons ---- */
-  button.act, a.act{font-family:var(--font-sans); font-size:var(--text-sm); font-weight:550; letter-spacing:-0.005em; color:var(--fg); background:var(--elev); border:1px solid var(--border-strong); padding:0 12px; border-radius:var(--radius-sm); text-decoration:none; display:inline-flex; align-items:center; gap:6px; height:32px; box-shadow:var(--shadow-sm); transition:background var(--motion-quick) var(--ease), border-color var(--motion-quick) var(--ease), box-shadow var(--motion-quick) var(--ease)}
+  button.act, a.act{touch-action:manipulation; font-family:var(--font-sans); font-size:var(--text-sm); font-weight:550; letter-spacing:-0.005em; color:var(--fg); background:var(--elev); border:1px solid var(--border-strong); padding:0 12px; border-radius:var(--radius-sm); text-decoration:none; display:inline-flex; align-items:center; gap:6px; height:32px; box-shadow:var(--shadow-sm); transition:background var(--motion-quick) var(--ease), border-color var(--motion-quick) var(--ease), box-shadow var(--motion-quick) var(--ease)}
   button.act:hover, a.act:hover{background:var(--hover)}
   button.act:active, a.act:active{transform:translateY(0.5px)}
   button.act:focus-visible, a.act:focus-visible{box-shadow:var(--focus); border-color:var(--accent)}
@@ -358,13 +358,13 @@
         <h3>AI providers</h3>
         <div class="ai-note">Keys stay in this tab's memory and go only to the provider that runs a job. OCR, underwriting judgments and chat all use them.</div>
         <div class="ai-fields">
-          <input class="keyin" type="password" id="apiKey" placeholder="Claude API key" autocomplete="off" spellcheck="false">
+          <input class="keyin" type="password" id="apiKey" aria-label="Claude API key" placeholder="Claude API key" autocomplete="off" spellcheck="false">
           <select class="modelin" id="model" aria-label="Claude model"></select>
           <span class="keystate" id="keystate"></span>
         </div>
         <div class="ai-fields">
-          <input class="keyin" type="password" id="orApiKey" placeholder="OpenRouter API key" autocomplete="off" spellcheck="false">
-          <input class="modelin" type="search" id="orModelFilter" placeholder="Search models" autocomplete="off" spellcheck="false">
+          <input class="keyin" type="password" id="orApiKey" aria-label="OpenRouter API key" placeholder="OpenRouter API key" autocomplete="off" spellcheck="false">
+          <input class="modelin" type="search" id="orModelFilter" aria-label="Filter OpenRouter models" placeholder="Search models" autocomplete="off" spellcheck="false">
           <select class="modelin" id="orModel" size="7" aria-label="OpenRouter model"></select>
           <span class="keystate" id="orKeystate"></span>
         </div>
@@ -390,7 +390,7 @@
         </div>
         <div class="ocr-fields" data-prov="openrouter">
           <span class="ai-note">Uses the OpenRouter key and model under AI providers.</span>
-          <select class="modelin" id="orEngine">
+          <select class="modelin" id="orEngine" aria-label="OpenRouter PDF engine">
             <option value="">PDF engine: auto</option>
             <option value="pdf-text">pdf-text (free)</option>
             <option value="mistral-ocr">mistral-ocr (paid)</option>
@@ -494,7 +494,7 @@
         </div>
         <div class="pkbody" id="packetBody"></div>
       </div>
-      <textarea id="output" readonly spellcheck="false" placeholder="Drop a file to begin"></textarea>
+      <textarea id="output" aria-label="Converted output" readonly spellcheck="false" placeholder="Drop a file to begin"></textarea>
     </section>
   </main>
 
