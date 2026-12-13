@@ -216,7 +216,8 @@ const CASES = {
   const facts = (L) => {
     const rows = L.files.flatMap((f) => f.rows || []).map((r) => r.split("|")).filter((r) => r[0] !== "PENDING"), c = rows.map((r) => Math.round(Number(r[2]) * 100));
     const fp = path.join(tmp, "facts.json"); fs.writeFileSync(fp, JSON.stringify(L));
-    const py = cp.spawnSync("python3.13", [ADAPTER, fp], { encoding: "utf8" });
+    const py = cp.spawnSync("python3", [ADAPTER, fp], { encoding: "utf8" });
+    if (py.error) throw new Error("Could not start python3 for exparsed_adapter.py: " + py.error.code);
     if (py.status !== 0) throw new Error("exparsed_adapter.py exited " + py.status);   // (its stderr may quote a row: not printed)
     const U = JSON.parse(py.stdout);
     return { files: L.files.length, activeRows: L.files.reduce((n, f) => n + (f.rows || []).length, 0),
