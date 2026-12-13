@@ -1357,9 +1357,11 @@ print((r10.length===2 && r10[0].cents===263887 && r10[0].desc==='1056' && r10[1]
 (function(){
   var res=[];
   function fast(name, fn){ var t0=Date.now(), v; try{ v=fn(); }catch(e){ res.push(name+' threw '+e.message); return; } var ms=Date.now()-t0; if(ms>=100) res.push(name+' '+ms+'ms'); return v; }
-  var rows=[]; for(var i=0;i<3000;i++) rows.push({ date:'2026-01-05', signed:100, balance:7, page:1 });
+  var rows=[]; for(var i=0;i<10000;i++) rows.push({ date:'2026-01-05', signed:100, balance:7, page:1 });
   var ch=fast('balance chain, one day no order explains', function(){ return lgBalanceChain(rows, 0, false); });
-  if(ch && ch.tested!==3000) res.push('chain tested '+ch.tested);
+  if(ch && ch.tested!==10000) res.push('chain tested '+ch.tested);
+  var big=[], bal=0; for(var i=0;i<600;i++){ bal+=i+1; big.push({ date:'2026-01-06', signed:i+1, balance:bal, page:1 }); } big.push(big.splice(598,1)[0]);
+  if(lgBalanceChain(big, 0, false).breaks.length!==2) res.push('600-row day not tested as listed');
   var ok=lgBalanceChain([{ date:'2026-01-05', signed:50, balance:150 }, { date:'2026-01-05', signed:100, balance:100 }], 0, false);
   if(ok.breaks.length) res.push('same-day reorder lost');
   fast('lgSectionOf framed run', function(){ return lgSectionOf('---'+' a'.repeat(20000)+' x'); });
