@@ -86,3 +86,25 @@ t('DecisionLogic XML verified on its busiest checking account', DL && DL.status=
 var DLb=lgFromDecisionLogicXml(xmlDoc(dlx.replace('<TotalDebits>250.25','<TotalDebits>999.99'))); DLb&&lgFinalize(DLb);
 t('DecisionLogic XML total mismatch breaks', DLb && DLb.status==='breaks', DLb&&DLb.status);
 t('non-DecisionLogic XML not claimed', lgFromDecisionLogicXml(xmlDoc('<Document><Stmt/></Document>'))===null);
+// ---- converted.json helpers (src/read-file.js), the same in both pages and the CLI
+t('lgParseMoneyCell: symbols, parentheses, sign; non-money is null',
+  lgParseMoneyCell('$1,234.56')===1234.56 && lgParseMoneyCell('€12.00')===12 && lgParseMoneyCell('($45.67)')===-45.67 && lgParseMoneyCell('-10.50')===-10.5
+  && ['123','01/05/2026','abc','',null].every(function(x){ return lgParseMoneyCell(x)===null; }));
+var MT=lgParseMarkdownTables('intro\n| Date | Amt | Amt | Note |\n|---|---|---|---|\n| 01/05 | $1,234.56 | (45.67) | a\\|b | extra |\n|  |  |  |  |\n| 01/06 | -10.50 | 123 | x |\n\ntail');
+t('lgParseMarkdownTables: ragged rows widen, escaped pipes, duplicate headers, money as numbers, empty rows skipped, order kept',
+  MT.length===1 && MT[0].headers.join(',')==='Date,Amt,Amt_2,Note,col5' && MT[0].rows.length===2
+  && JSON.stringify(MT[0].rows[0])===JSON.stringify({ Date:'01/05', Amt:1234.56, Amt_2:-45.67, Note:'a|b', col5:'extra' })
+  && MT[0].rows[1].Date==='01/06' && MT[0].rows[1].Amt===-10.5 && MT[0].rows[1].Amt_2==='123', JSON.stringify(MT[0]&&MT[0].headers));
+t('lgDuplicateNameCount counts names seen more than once', lgDuplicateNameCount(['a','b','c'])===0 && lgDuplicateNameCount(['a','a','a','b','b','c'])===2 && lgDuplicateNameCount([])===0);
+t('lgDuplicateNameCount is prototype-safe', ['constructor','toString','__proto__','valueOf'].every(function(n){ return lgDuplicateNameCount([n,n])===1; }) && lgDuplicateNameCount(['constructor','toString','__proto__'])===0);
+// ---- ownership by record, not by name: two documents named alike are still two documents (Finding C). Synthetic.
+(function(){
+  function R(d, s){ return { date:d, signed:s, cents:Math.abs(s), section:s<0?'elec':'dep', desc:'SYNTHETIC '+d, page:1, balance:null }; }
+  function stmt(){ return { name:'statement.pdf', _ledger:{ cls:'statement', status:'verified', fileName:'statement.pdf', account:'900005678', period:{ start:'2026-03-01', end:'2026-03-31' },
+    summary:{ beginning:100000, ending:103000, sections:{} }, rows:[R('2026-03-05',1000), R('2026-03-12',1000), R('2026-03-20',1000)], daily:{} } }; }
+  var S1=stmt(), S2=stmt(), OWN=lgOwnership([S1,S2]), o1=lgOwnRows(S1, S1._ledger, OWN), o2=lgOwnRows(S2, S2._ledger, OWN);
+  t('same-name statements: the first keeps its rows, the second repeats them and is omitted', o1.rows.length===3 && o2.rows.length===0 && /same transactions; omitted/.test(o2.omitted||''), o1.rows.length+'/'+o2.rows.length);
+  var P={ name:'statement.pdf', _ledger:{ cls:'printout', status:'verified', fileName:'statement.pdf', account:'****5678', rows:[R('2026-03-20',1000), R('2026-03-12',1000), R('2026-03-05',1000)], summary:null, daily:null } };
+  var S3=stmt(), C=lgComputed([S3, P]), M=C[0] && C[0].months && C[0].months.filter(function(m){ return m.month==='2026-03'; })[0];
+  t('same-name printout over a statement: computed inflows count each row once', C.length===1 && M && M.grossInflows===3000 && M.depositCount===3, M&&(M.grossInflows+' cents, '+M.depositCount+' deposits'));
+})();

@@ -24,7 +24,7 @@ function lgAccountChildren(c, name, pages, ocr){
   var parts=null; try{ parts=lgSplitAccounts(pages) || lgSplitStatements(pages); }catch(e){ parts=null; }
   if(!parts) return null;
   return parts.map(function(p){
-    var k=Object.assign({}, c, { children:undefined, splitFrom:name, splitLabel:p.label, splitOf:parts.length },
+    var k=Object.assign({}, c, { children:undefined, _splitGroup:c, splitFrom:name, splitLabel:p.label, splitOf:parts.length },
       p.statement ? { splitStatement:p.id } : { splitAccount:p.id });
     if(ocr){ k.ocrPages=p.pages; k.ocrMarkdown=buildMarkdown(p.pages, options()).trim(); Object.assign(k, ocr); }
     else { k.pages=p.pages; k.scanned=0; k.suspectText=false; k.suspectPages=[]; }
@@ -78,4 +78,138 @@ function childRecord(c, parentName, parentSize){
   r.markdown=c.markdown||''; r.ledgerMarkdown=c.ledgerMarkdown||null; r.parsedLedger=c.parsedLedger||null;
   if(c.provenance!==undefined) r.importedProvenance=c.provenance;
   return r;
+}
+
+/* ---------- converted.json and the full pack (the page's All JSON / Full pack, and cli/parse-ledger.mjs) ---------- */
+// lg-prefixed: the frozen workbench page defines parseMoneyCell, parseMarkdownTables, fileToJson and filesToJson itself.
+// A money cell ("$1,234.56", "(45.67)") as a JS number, else null. Doubles: sum them in integer cents, never as floats.
+function lgParseMoneyCell(s){
+  if(s==null) return null;
+  var t=String(s).replace(/\s+/g,' ').trim();
+  if(!t) return null;
+  var paren=/^\(.*\)$/.test(t);
+  var n=t.replace(/[$,€£¥()\s]/g,'');
+  if(!/^-?\d+\.\d{2}$/.test(n)) return null;
+  var num=parseFloat(n);
+  if(!isFinite(num)) return null;
+  if(paren && num>0) num=-num;
+  return num;
+}
+// Every Markdown table as { headers, rows }. Columns widen to the widest row (surplus cells get colN names, never dropped:
+// ragged OCR rows are real data), money cells become numbers, all-empty rows are skipped, row order is kept.
+function lgParseMarkdownTables(md){
+  var lines=(md||'').split('\n'), tables=[], i=0;
+  while(i<lines.length){
+    if(i+1<lines.length && /\|/.test(lines[i]) && isMdSep(lines[i+1])){
+      var headerCells=splitMdRow(lines[i]);
+      i+=2;
+      var rawRows=[];
+      while(i<lines.length && /\|/.test(lines[i]) && !isMdSep(lines[i]) && lines[i].trim()){
+        if(!/^\s*(\|\s*)+$/.test(lines[i])) rawRows.push(splitMdRow(lines[i]));
+        i++;
+      }
+      var maxCols=headerCells.length;
+      rawRows.forEach(function(r){ if(r.length>maxCols) maxCols=r.length; });
+      var names=[];
+      for(var h=0;h<maxCols;h++) names.push(headerCells[h]);
+      var headers=uniqueHeaders(names), rows=[];
+      rawRows.forEach(function(cells){
+        var obj={}, empty=true;
+        for(var c=0;c<headers.length;c++){
+          var raw=cells[c]==null?'':cells[c];
+          if(raw) empty=false;
+          var money=lgParseMoneyCell(raw);
+          obj[headers[c]]= money!=null ? money : raw;
+        }
+        if(!empty) rows.push(obj);
+      });
+      tables.push({ headers:headers, rows:rows });
+      continue;
+    }
+    i++;
+  }
+  return tables;
+}
+// A file's final Markdown and whether redaction actually fired on it (a header line or an email), in one pass.
+// redact: the export's setting; omitted, the "Redact before export" checkbox. A setting that differs from the
+// checkbox leaves the page's cache, redaction counts and the reviewer's header-line choices as they were.
+function lgMarkdownWithMeta(f, redact){
+  var ui=!!(typeof $optRedact!=='undefined' && $optRedact && $optRedact.checked), red=redact==null ? ui : !!redact;
+  var fired=function(){ return !!((headerRedactionApplies(f) && (f.redactHeaderLines||[]).some(function(c){ return c.redact; })) ||
+    (f.redactHits && Object.keys(f.redactHits).some(function(k){ return f.redactHits[k]>0; }))); };
+  if(!red) return { md:fileMarkdownFinal(f, false)||'', redacted:false };
+  if(ui){ var md=fileMarkdownFinal(f, true)||''; return { md:md, redacted:fired() }; }
+  var keep=[f.redactHits, f.redactHeaderLines, f.redactBoundaryFound];
+  try { var md2=computeMarkdownFinal(f, true)||''; return { md:md2, redacted:fired() }; }
+  finally { f.redactHits=keep[0]; f.redactHeaderLines=keep[1]; f.redactBoundaryFound=keep[2]; }
+}
+// One converted.json file entry. pre: its lgMarkdownWithMeta, when the caller already has it.
+function lgFileToJson(f, opts, pre){
+  var O=lgExportOpts(opts), M=pre || lgMarkdownWithMeta(f, O.redact), L=lgFileLedger(f);
+  return {
+    name: f.name,
+    type: f.type||null,
+    pages: f.type==='pdf' && f.pages ? f.pages.length : null,
+    source: f.ocrMarkdown ? ('ocr:'+(f.ocrProvider||'unknown')) : (f.type||'extract'),
+    ocrSeconds: f.ocrSecs||null,
+    redacted: M.redacted,
+    tables: lgParseMarkdownTables(M.md),
+    markdown: M.md,
+    // status + checks + provenance, not rows (rows live in the ledger export)
+    ledger: { class:L.cls, status:L.status, docKind:L.docKind||undefined, period:L.period||null, checks:L.checks||[], reviewPages:L.reviewPages||[] },
+    provenance: L.provenance||null
+  };
+}
+// converted.json. preMap[i]: lgMarkdownWithMeta of list[i], when the caller already has it.
+function lgFilesToJson(list, opts, preMap){
+  var O=lgExportOpts(opts);
+  list.forEach(function(f){ lgFileLedger(f); });
+  var cross=lgCrossFile(list);
+  return { exportedAt:new Date().toISOString(), fileCount:list.length, coverageStamp:lgCoverageStamp(list, cross), crossFile:cross,
+    files:list.map(function(f, i){ return lgFileToJson(f, O, preMap && preMap[i]); }) };
+}
+// How many names appear more than once (a null-prototype map: "constructor" or "__proto__" is a name like any other).
+function lgDuplicateNameCount(names){
+  var n=Object.create(null), dup=0;
+  (names||[]).forEach(function(x){ var k=String(x==null ? '' : x); n[k]=(n[k]||0)+1; if(n[k]===2) dup++; });
+  return dup;
+}
+// A full pack's controlled refusals carry this code; the page shows their message, never another error's.
+function lgFullPackErr(msg){ var e=new Error(msg); e.code='FULL_PACK_EXPORT'; return e; }
+// A bare file name: not empty or blank, not . or .., no directory separator or control character.
+function lgValidBareName(s){ return typeof s==='string' && s.trim().length>0 && s!=='.' && s!=='..' && !/[\/\\\x00-\x1f]/.test(s); }
+// exparsed-full-pack-v1: converted.json, ledger-v1 and deal-packet-v1 of one batch, read once.
+// Privacy contract (v1):
+//  - converted.files[*].redacted: whether redaction actually fired on that file (a header line or an email masked);
+//  - dealPacket.redacted: the redact mode asked for (opts.redact, else the checkbox);
+//  - redact:true is NOT a PII certification: Markdown redaction masks emails only (PII_PATTERNS) and blanks PDF header
+//    lines above the first transaction row; application fields in raw or fallback Markdown stay as read. A full pack is
+//    sensitive evidence and must never go unrestricted to an external model.
+// Names must be bare and unique, per document and per source file (two combined PDFs with one name split into
+// differently named children): evidence downstream is matched to its document by name. Errors give counts, never a name.
+// Node's parseFullPack refuses bad or repeated input names before anything is read or sent to OCR; the page lets such
+// files load (to inspect or remove them) and refuses here, when a full pack is asked for.
+function lgFullPackExport(list, opts){
+  var eligible=(list||[]).filter(function(f){ return f && f.status==='done' && !f.error; });
+  var bad=eligible.filter(function(f){ return !lgValidBareName(f.name); }).length;
+  if(bad>0) throw lgFullPackErr('Full pack requires valid bare document names ('+bad+' invalid name(s))');
+  var dup=lgDuplicateNameCount(eligible.map(function(f){ return f.name; }));
+  if(dup>0) throw lgFullPackErr('Full pack requires unique document names ('+dup+' duplicate name(s); remove or rename duplicates before exporting)');
+  var seen=[], srcNames=[];
+  eligible.forEach(function(f){ var g=f._content && f._content._splitGroup;
+    if(!g){ srcNames.push(f.name); return; }
+    if(seen.indexOf(g)<0){ seen.push(g); srcNames.push(f.splitFrom); } });
+  var srcDup=lgDuplicateNameCount(srcNames);
+  if(srcDup>0) throw lgFullPackErr('Full pack requires unique source document names ('+srcDup+' duplicate source name(s); remove or rename duplicates before exporting)');
+  var O=lgExportOpts(opts), convFiles=[], convPre=[];
+  eligible.forEach(function(f){ var M=lgMarkdownWithMeta(f, O.redact); if(M.md.length>0){ convFiles.push(f); convPre.push(M); } });
+  return { schema:'exparsed-full-pack-v1', generatedAt:new Date().toISOString(),
+    converted:convFiles.length ? lgFilesToJson(convFiles, O, convPre) : null,
+    ledger:lgLedgerExport(eligible, O),
+    dealPacket:lgFullPackPacket(eligible, { redact:O.redact, asOf:opts && opts.asOf, trueRevenueMonthlyCents:opts && opts.trueRevenueMonthlyCents }) };
+}
+// An invalid trueRevenueMonthlyCents is the caller's to fix: a controlled refusal. Anything else stays an internal error.
+function lgFullPackPacket(list, o){
+  try { return lgDealPacketExport(list, o); }
+  catch(e){ if(e && /^trueRevenueMonthlyCents:/.test(e.message)) e.code='FULL_PACK_EXPORT'; throw e; }
 }

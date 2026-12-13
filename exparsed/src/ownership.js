@@ -6,18 +6,18 @@
 // account keys are kept, since resolving over the subset alone would undo a split.
 function lgOwnership(list, subset){
   if(!subset) lgAcctResolve(list);
-  var own={}, kind={};
+  var own={}, ownRec={}, kind={};   // ownRec: the record itself, so two files sharing a name are still two owners
   function acctOf(L){ return lgAcct4(L); }
   list.filter(function(f){ return f._ledger && f._ledger.cls==='statement' && f._ledger.period; })
     .sort(function(a,b){ var x=a._ledger.period.start, y=b._ledger.period.start; return x<y?-1:x>y?1:0; })   // ties keep load order: the first copy owns
-    .forEach(function(f){ var L=f._ledger, a=acctOf(L); lgDays(L.period.start, L.period.end).forEach(function(d){ var k=a+'|'+d; if(!own[k]){ own[k]=f.name; kind[k]='full'; } }); });
+    .forEach(function(f){ var L=f._ledger, a=acctOf(L); lgDays(L.period.start, L.period.end).forEach(function(d){ var k=a+'|'+d; if(!own[k]){ own[k]=f.name; ownRec[k]=f; kind[k]='full'; } }); });
   list.filter(function(f){ return f._ledger && f._ledger.cls==='printout'; })
     .sort(function(a,b){ return (a._ledger.filter?1:0)-(b._ledger.filter?1:0); })
     .forEach(function(f){ var L=f._ledger, a=acctOf(L);
       var ds=L.rows.filter(function(r){ return r.date && r.date!=='PENDING'; }).map(function(r){ return r.date; }).sort();
       if(!ds.length) return;
-      lgDays(L.oldestDayComplete?ds[0]:lgAddDays(ds[0],1), ds[ds.length-1]).forEach(function(d){ var k=a+'|'+d; if(!own[k]){ own[k]=f.name; kind[k]=L.filter==='credits-only'?'credits':(L.filter==='debits-only'?'debits':'full'); } }); });
-  return { own:own, kind:kind, acctOf:acctOf };
+      lgDays(L.oldestDayComplete?ds[0]:lgAddDays(ds[0],1), ds[ds.length-1]).forEach(function(d){ var k=a+'|'+d; if(!own[k]){ own[k]=f.name; ownRec[k]=f; kind[k]=L.filter==='credits-only'?'credits':(L.filter==='debits-only'?'debits':'full'); } }); });
+  return { own:own, ownRec:ownRec, kind:kind, acctOf:acctOf };
 }
 
 // Account key for grouping: last 4 of the account number. A file where none was found is its
@@ -28,7 +28,10 @@ function lgOwnership(list, subset){
 // itself), and a file that shows only that suffix is 'unresolved:<file name>', its own group,
 // until an underwriter links it. Without this, both accounts shared one key and one account's
 // printout rows were dropped as duplicates of the other's statement, or merged in the engine.
-function lgAcct4(L){ if(L && L.acctKey) return L.acctKey; if(L && L.shareKey) return L.shareKey; return L && L.account ? String(L.account).slice(-4) : (L && L.linkedAccount ? L.linkedAccount : 'unknown:'+((L&&L.fileName)||'?')); }
+// A file name is a label, not an identity: two unnumbered (or unresolved) files sharing one get ' #n' keys (lgAcctResolve).
+function lgAcct4(L){ if(L && L.acctKey) return L.acctKey; if(L && L.shareKey) return L.shareKey; return L && L.account ? String(L.account).slice(-4) : (L && L.linkedAccount ? L.linkedAccount : 'unknown:'+((L&&(L.unnumberedKey||L.fileName))||'?')); }
+// The export's accountKey: null for an unnumbered file unless it shares its name ('file <name> #n', as exparsed_adapter.py keys it).
+function lgExportAcctKey(L){ return (L.account||L.linkedAccount) ? lgAcct4(L) : (L.unnumberedKey ? 'file '+L.unnumberedKey : null); }
 // A full account number is all digits, longer than four; a masked one (****1234, XXXX1234) is a suffix.
 function lgAcctShown(L){ return L.account ? String(L.account).slice(-4) : (L.linkedAccount && L.link ? L.link.last4 : null); }
 function lgAcctFull(a){ var d=String(a||'').replace(/[\s-]/g,''); return /^\d{5,}$/.test(d) ? d.replace(/^0+(?=\d{5})/,'') : null; }
@@ -46,18 +49,37 @@ function lgShareKey(account, shareId, text){
   return tail ? tail+'-'+id : null;
 }
 function lgAcctResolve(list){
-  var groups={};
-  list.forEach(function(f){ var L=f._ledger; if(!L) return; delete L.acctKey; delete L.acctUnresolved;
+  var groups=Object.create(null), unres=[];
+  list.forEach(function(f){ var L=f._ledger; if(!L) return; delete L.acctKey; delete L.acctUnresolved; delete L.unnumberedKey;
     if(!L.account || L.shareKey) return; var l4=String(L.account).slice(-4); (groups[l4]=groups[l4]||[]).push(f); });
   Object.keys(groups).forEach(function(l4){
     var fulls=[]; groups[l4].forEach(function(f){ var n=lgAcctFull(f._ledger.account); if(n && fulls.indexOf(n)<0) fulls.push(n); });
     if(fulls.length<2) return;   // one account (or suffixes only): the last four stay the key
     groups[l4].forEach(function(f){ var L=f._ledger, n=lgAcctFull(L.account);
       if(n){ L.acctKey=l4+'#'+(fulls.indexOf(n)+1); return; }
-      L.acctKey='unresolved:'+f.name;
+      unres.push(f);
       L.acctUnresolved='shows only ...'+l4+', and '+fulls.length+' different account numbers in this batch end in '+l4+'; not linked to either until an underwriter confirms which';
     });
   });
+  // each unresolved file is its own group, keyed by name; names it shares get ' #n' (never a name another file has)
+  var counts=Object.create(null), idx=Object.create(null), allNames=Object.create(null);
+  list.forEach(function(f){ allNames[String(f.name||'')]=1; });
+  unres.forEach(function(f){ var nm=String(f.name||''); counts[nm]=(counts[nm]||0)+1; });
+  unres.forEach(function(f){ var nm=String(f.name||''), tag=nm;
+    if(counts[nm]>1){ do{ idx[nm]=(idx[nm]||0)+1; tag=nm+' #'+idx[nm]; } while(allNames[tag]); allNames[tag]=1; }
+    f._ledger.acctKey='unresolved:'+tag; });
+  lgDisambiguateUnnumbered(list);
+}
+// Unnumbered, unlinked ledgers group as 'unknown:<file name>'; two sharing a name get unnumberedKey '<name> #n' instead,
+// so different documents with one name never merge (and never drop each other's rows as repeats).
+function lgDisambiguateUnnumbered(list){
+  var counts=Object.create(null), taken=Object.create(null), idx=Object.create(null), open=[];
+  list.forEach(function(f){ var L=f._ledger; if(!L) return; delete L.unnumberedKey;
+    if(L.cls==='unparsed' || L.docKind || L.account || L.shareKey || L.linkedAccount) return;
+    var nm=String(f.name||L.fileName||'?'); counts[nm]=(counts[nm]||0)+1; taken[nm]=1; open.push([L, nm]); });
+  open.forEach(function(p){ var nm=p[1], cand; if(counts[nm]<2) return;
+    do{ idx[nm]=(idx[nm]||0)+1; cand=nm+' #'+idx[nm]; } while(taken[cand]);
+    taken[cand]=1; p[0].unnumberedKey=cand; });
 }
 
 // A printout / CSV that carries no account number joins an account when its opening balance
@@ -86,6 +108,7 @@ function lgLinkUnnumbered(list){
     links.push({ check:'unnumbered file linked to account by balance chain', files:[S.name, f.name], result:'pass',
       detail:'no account number in '+f.name+'; its opening balance '+lgFmt(opening)+' (first row '+first.date+' '+lgFmt(first.signed)+' -> '+lgFmt(first.balance)+') = ending balance of '+S.name+' ('+S._ledger.period.end+'), account '+lgAcctLabel(accts[0]) });
   });
+  lgDisambiguateUnnumbered(list);   // (after the links: a linked printout joins its account)
   return links;
 }
 function lgAcctLabel(a){ return /^unknown:/.test(a) ? 'not found ('+a.slice(8)+')' : /^unresolved:/.test(a) ? 'unresolved ('+a.slice(11)+')' : /#/.test(a) ? '...'+a.replace('#',' (account ')+' of those ending '+a.split('#')[0]+')' : '...'+a; }
@@ -127,12 +150,16 @@ function lgCrossFile(list){
   });
   // (the accounts split from one statement count as that statement's set of accounts)
   // keyed as lgAcct4 resolves them, so a credit-union share ("89-0001") matches the statement it was split from ("89-0000+89-0001")
-  var accts={}; list.forEach(function(f){ var L=f._ledger; if(!(L&&L.account)) return; var k=f.splitFrom||f.name, a=lgAcct4(L);
-    accts[k]=f.splitFrom ? (accts[k]?accts[k].split('+'):[]).concat([a]).filter(function(v,i,x){ return x.indexOf(v)===i; }).sort().join('+') : a; });
+  // One set per source: a split PDF's children by their parent content, any other file by its record (never by name).
+  var srcs=[], labels=[], sets=[];
+  list.forEach(function(f){ var L=f._ledger; if(!(L&&L.account)) return;
+    var g=(f._content && f._content._splitGroup) || (f.splitFrom ? 'split:'+f.splitFrom : f), i=srcs.indexOf(g), a=lgAcct4(L);
+    if(i<0){ i=srcs.push(g)-1; labels.push(f.splitFrom||f.name); sets.push([]); }
+    if(sets[i].indexOf(a)<0){ sets[i].push(a); sets[i].sort(); } });
   // consistent when one file's set of accounts holds every other file's
-  var sets=Object.keys(accts).map(function(k){ return accts[k].split('+'); }), big=sets.reduce(function(m,x){ return x.length>m.length?x:m; }, []);
+  var big=sets.reduce(function(m,x){ return x.length>m.length?x:m; }, []);
   var same=sets.every(function(x){ return x.every(function(v){ return big.indexOf(v)>=0; }); });
-  if(sets.length>1) out.push({ check:'account last-4 consistent across files', result:same?'pass':'break', detail:Object.keys(accts).map(function(k){return k+': '+accts[k];}).join('; ') });
+  if(sets.length>1) out.push({ check:'account last-4 consistent across files', result:same?'pass':'break', detail:labels.map(function(k, i){ return k+': '+sets[i].join('+'); }).join('; ') });
   var shared={}; list.forEach(function(f){ var L=f._ledger; if(L && L.acctKey){ var l4=String(L.account).slice(-4); (shared[l4]=shared[l4]||[]).push(f); } });
   Object.keys(shared).forEach(function(l4){ var fs=shared[l4], open=fs.filter(function(f){ return f._ledger.acctUnresolved; });
     out.push({ check:'different account numbers end in the same last four', files:fs.map(function(f){ return f.name; }), result:open.length?'unresolved':'pass',
@@ -267,7 +294,7 @@ function lgOwnRows(f, L, OWN){
   var rows=L.rows||[];
   if(L.cls!=='printout' && L.cls!=='statement') return { rows:rows, omitted:null };   // a statement on days an earlier statement owns (the same one loaded twice, an interim) repeats its rows
   var a4=OWN.acctOf(L), by={}, drop={};
-  var keep=rows.filter(function(r){ if(r.date==='PENDING'||!r.date) return true; var o=OWN.own[a4+'|'+r.date]; if(o && o!==f.name && lgOwnsRow(L, r)){ by[o]=(by[o]||0)+1; (drop[o]=drop[o]||[]).push(r); return false; } return true; });
+  var keep=rows.filter(function(r){ if(r.date==='PENDING'||!r.date) return true; var o=OWN.own[a4+'|'+r.date], oRec=OWN.ownRec && OWN.ownRec[a4+'|'+r.date]; if(o && (oRec ? oRec!==f : o!==f.name) && lgOwnsRow(L, r)){ by[o]=(by[o]||0)+1; (drop[o]=drop[o]||[]).push(r); return false; } return true; });
   return { dropped:keep.length<rows.length ? Object.keys(drop).map(function(o){ return { ownedBy:o, rows:drop[o] }; }) : null, rows:keep, omitted:keep.length<rows.length ? Object.keys(by).map(function(o){ return by[o]+' rows on dates covered by '+o; }).join('; ')+' (same transactions; omitted)'
                                                  : (L.carriedOmission||null) };   // carriedOmission survives repeated export/import
 }
@@ -288,7 +315,7 @@ function lgLedgerExport(list, opts){
     files:list.map(function(f){
       var L=f._ledger, out={ name:f.name, class:L.cls, source:f.ocrMarkdown?('ocr:'+(f.ocrProvider||'unknown')):(f.type||'extract'),
         layout:L.layout||null, period:L.period||null, accountLast4:lgAcctShown(L),
-        accountKey:(L.account||L.linkedAccount)?lgAcct4(L):null, accountUnresolved:L.acctUnresolved||undefined, accountSource:L.account?'printed':(L.linkedAccount?'balance chain to '+L.link.statement:'none'),
+        accountKey:lgExportAcctKey(L), accountUnresolved:L.acctUnresolved||undefined, accountSource:L.account?'printed':(L.linkedAccount?'balance chain to '+L.link.statement:'none'),
         status:L.status, docKind:L.docKind||undefined, checks:L.checks||[], reviewPages:L.reviewPages||[], provenance:L.provenance||null };
       if(L.summary) out.summary={ beginning:lgMoney(L.summary.beginning), ending:lgMoney(L.summary.ending), sections:Object.keys(L.summary.sections||{}).reduce(function(o,k){ var s=L.summary.sections[k]; o[k]={ label:s.label, count:s.count, total:lgMoney(s.total) }; return o; },{}),
         aggregate:L.summary.aggregate?Object.keys(L.summary.aggregate).reduce(function(o,k){ var a=L.summary.aggregate[k]; o[k]={ count:a.count, total:lgMoney(a.total) }; return o; },{}):undefined };
@@ -402,12 +429,12 @@ function lgComputedAccount(acct, files){
   var rows=[], covered={}, printed={}, verifiedDay={}, unverifiedFiles=[], coverKind={}, unverifiedDay={};
   function unver(d, name){ var u=unverifiedDay[d]=unverifiedDay[d]||[]; if(u.indexOf(name)<0) u.push(name); }
   // Statements: one file owns each day too (an interim inside a full month, the same one loaded twice), as in lgOwnRows.
-  var OWN=lgOwnership(files, true);
+  var OWN=lgOwnership(files, true), ownedBy=function(d, f){ var k=acct+'|'+d; return OWN.ownRec ? OWN.ownRec[k]===f : OWN.own[k]===f.name; };
   st.forEach(function(f){
-    var L=f._ledger, ok=L.status==='verified', mine=function(d){ return OWN.own[acct+'|'+d]===f.name; };
+    var L=f._ledger, ok=L.status==='verified', mine=function(d){ return ownedBy(d, f); };
     var days=lgDays(L.period.start, L.period.end).filter(mine); if(!ok && days.length) unverifiedFiles.push(f.name);
     days.forEach(function(d){ covered[d]=f.name; coverKind[d]='full'; if(ok) verifiedDay[d]=1; else unver(d, f.name); });
-    L.rows.forEach(function(r){ var o=OWN.own[acct+'|'+r.date]; if(!(o && o!==f.name && lgOwnsRow(L, r))) rows.push({ date:r.date, signed:r.signed, cents:r.cents, section:r.section, desc:r.desc, page:r.page, file:f.name }); });
+    L.rows.forEach(function(r){ if(!(OWN.own[acct+'|'+r.date] && !ownedBy(r.date, f) && lgOwnsRow(L, r))) rows.push({ date:r.date, signed:r.signed, cents:r.cents, section:r.section, desc:r.desc, page:r.page, file:f.name }); });
     Object.keys(L.daily||{}).forEach(function(d){ var own=d>=L.period.start && d<=L.period.end && mine(d); if(own || !printed[d]) printed[d]={ cents:L.daily[d].cents, src:f.name, own:own }; });
   });
   // A day-end a statement prints for a day outside its period ("Jun 30 -$11,547.01" opening United
@@ -422,7 +449,7 @@ function lgComputedAccount(acct, files){
     var posted=L.rows.filter(function(r){ return r.date && r.date!=='PENDING'; });
     if(!posted.length) return;
     var dates=posted.map(function(r){return r.date;}).sort(), first=dates[0];
-    var mine=function(d){ return OWN.own[acct+'|'+d]===f.name; };
+    var mine=function(d){ return ownedBy(d, f); };
     lgDays(L.oldestDayComplete?first:lgAddDays(first,1), dates[dates.length-1]).forEach(function(d){ if(mine(d)){ covered[d]=f.name; coverKind[d]=OWN.kind[acct+'|'+d]; if(ok && !L.filter) verifiedDay[d]=1; if(L.status!=='verified') unver(d, f.name); } });
     var de={}; (lgNewestFirst(posted, true)?posted:posted.toReversed()).forEach(function(r){ if(r.balance!=null && !(r.date in de)) de[r.date]=r.balance; });
     // the oldest printed date can be cut mid-day: its rows are incomplete, but its first
