@@ -1612,10 +1612,10 @@ function lgBalanceChain(rows, opening, preferNewest){
     for(var i=0;i<seq.length;i++){ var r=seq[i];
       if(i>=failedTo && anchor!=null && pend===0 && r.balance!=null && r.date && r.date!=='PENDING'){
         var e=i; while(e<seq.length && seq[e].date===r.date && seq[e].balance!=null) e++;
-        if(e-i>=2 && e-i<=500){ var left=seq.slice(i,e), a=anchor, ok=true;
+        if(e-i>=2){ if(e-i<=500){ var left=seq.slice(i,e), a=anchor, ok=true;   // (a day over 500 rows is tested as listed, never re-scanned)
           while(left.length){ var hit=-1; for(var q=0;q<left.length;q++) if(a+left[q].signed===left[q].balance){ hit=q; break; }
             if(hit<0){ ok=false; break; } a=left[hit].balance; left.splice(hit,1); }
-          if(ok){ tested+=e-i; covered+=e-i; anchor=a; i=e-1; continue; } failedTo=e; } }
+          if(ok){ tested+=e-i; covered+=e-i; anchor=a; i=e-1; continue; } } failedTo=e; } }
       pend+=r.signed; segN++; if(r.balance==null) continue;
       if(anchor!=null){ tested++; covered+=segN;
         if(anchor+pend!==r.balance){
