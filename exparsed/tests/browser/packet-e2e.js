@@ -4,7 +4,9 @@
 //  3. Review queue: a document question takes a reviewer answer with a reason; judgments.json records both.
 //  4. Exports: deal-packet.json (deal-packet-v1) and underwriting-report.html (tables, checks, no script); with Redact on,
 //     the synthetic email in the statements reaches neither the engine's ledger input nor the report.
-//  5. New Batch closes the Packet panel.
+//  5. New Batch closes the Packet panel (after a second file named like the first makes Full pack refuse, naming no file).
+//  0/4. Full pack parity: the page's full-pack.json equals Node's parseFullPack on the same files (Redact on and off before
+//     underwriting; with the engine's true revenue after), and matches facts computed by hand from the synthetic deal.
 //  6. Served from a remote HTTPS host: OCR defaults to Claude, the App block is hidden, and nothing goes to localhost.
 // Every file is synthetic (three monthly statements, an application, a voided check, an ID, an MCA contract, an AR aging), written to a temp dir and removed at the end. PYODIDE_DIR (optional) serves
 // Pyodide's runtime files from a local copy instead of the pinned CDN; the page still checks their hashes.
@@ -12,63 +14,36 @@
 const { chromium } = require("playwright"), fs = require("fs"), os = require("os"), path = require("path");
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.27.2/full/";
 
-// A one-page PDF with Helvetica text cells [text, x, y] (as in workbench/tests/parse-ledger.test.mjs).
-const textPdf = (cells, size = 10) => { const esc = (t) => t.replace(/[\\()]/g, "\\$&");
-  const body = cells.map(([t, x, y]) => `BT /F1 ${size} Tf ${x.toFixed(2)} ${y} Td (${esc(t)}) Tj ET`).join("\n");
-  const o = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>",
-    "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 5 0 R>>>>/Contents 4 0 R>>",
-    `<</Length ${body.length}>>\nstream\n${body}\nendstream`, "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"];
-  let s = "%PDF-1.4\n"; const at = o.map((x, i) => { const p = s.length; s += `${i + 1} 0 obj\n${x}\nendobj\n`; return p; });
-  const x = s.length; s += `xref\n0 ${o.length + 1}\n0000000000 65535 f \n` + at.map((p) => String(p).padStart(10, "0") + " 00000 n \n").join("");
-  return s + `trailer\n<</Size ${o.length + 1}/Root 1 0 R>>\nstartxref\n${x}\n%%EOF\n`; };
-const APP = [["BUSINESS FUNDING APPLICATION", 200, 760], ["Business Legal Name:", 40, 730], ["Acme Widgets LLC", 220, 730], ["Federal Tax ID / EIN #", 40, 710], ["12-3456789", 220, 710],
-  ["Business Start Date", 40, 690], ["03/15/2018", 220, 690], ["Requested Amount", 40, 670], ["$50,000", 220, 670], ["Applicant Information", 40, 640],
-  ["Owner Name", 40, 620], ["Pat Example", 220, 620], ["Ownership %", 40, 600], ["100", 220, 600], ["Social Security Number", 40, 580], ["123-45-6789", 220, 580],
-  ["Date of Birth", 40, 560], ["01/02/1980", 220, 560], ["Monthly Revenue", 40, 540], ["$80,000.00", 220, 540], ["Signature", 40, 520], ["Date", 300, 520]];
-const CHECK = [["Acme Widgets LLC", 40, 740], ["First Example Bank", 40, 720], ["VOID", 260, 680], ["1001", 500, 740], [':011000015: 123456789012" 1001', 60, 620]];
-const ID = [["CALIFORNIA", 40, 740], ["DRIVER LICENSE", 200, 740], ["DL D1234567", 40, 720], ["EXP 01/02/2030", 40, 700], ["LN EXAMPLE", 40, 680], ["FN PAT", 40, 660], ["DOB 01/02/1980", 40, 640]];
-const MCA = [["PURCHASE AND SALE OF FUTURE RECEIPTS AGREEMENT", 100, 760], ["Funder Name: Example Funding LLC", 40, 740], ["Dated: 11/20/2026", 40, 720],
-  ["Purchase Price:", 40, 700], ["The amount being paid to Seller", 160, 690], ["$50,000.00", 460, 690], ["Purchased Amount:", 40, 670], ["$67,500.00", 460, 660],
-  ["Bank Name", 40, 620], ["Routing", 200, 620], ["Account", 360, 620], ["First Example Bank", 40, 605], ["011000015", 200, 605], ["123456789012", 360, 605]];
-const AR = [["A/R Aging Summary", 200, 760], ["As of November 30, 2026", 200, 745], ["Current", 200, 720], ["1 - 30", 260, 720], ["31 - 60", 320, 720], ["61 - 90", 380, 720], ["91 and over", 440, 720], ["Total", 520, 720],
-  ["Alpha Co", 40, 700], ["1,000.00", 200, 700], ["1,000.00", 520, 700], ["Beta Inc", 40, 685], ["250.00", 320, 685], ["250.00", 520, 685], ["TOTAL", 40, 670], ["1,000.00", 200, 670], ["250.00", 320, 670], ["1,250.00", 520, 670]];
-// One month of a synthetic credit-union statement (the cu-combined layout of tests/samples/make-sample-pdfs.py):
-// a printed period, beginning and ending balances, weekday card deposits and a few debits. Three of them give the
-// engine three reconciled months, its revenue basis. Returns the PDF and the closing balance (integer cents).
-const HW = (c) => ("0123456789$".includes(c) ? 556 : ",.".includes(c) ? 278 : c === "-" ? 333 : c === " " ? 278 : 600);
-const money = (c) => (c / 100).toLocaleString("en-US", { minimumFractionDigits: 2 });
-function statementPdf(y, m, open) {
-  const mm = String(m).padStart(2, "0"), last = new Date(y, m, 0).getDate(), W = 400, Dp = 480, B = 560, rows = [];
-  let bal = open;
-  rows.push([[50, "Lakeside Example Credit Union"]], [[50, `Statement Period: ${mm}/01/${y} - ${mm}/${last}/${y}`]], [[50, "Member Number 0000123456"]], [],
-    [[50, "Share Draft Checking"]], [[50, "Date"], [110, "Description"], [W, "Withdrawals", "r"], [Dp, "Deposits", "r"], [B, "Balance", "r"]],
-    [[50, `${mm}/01/${y}`], [110, "Beginning Balance"], [B, money(bal), "r"]]);
-  for (let d = 1; d <= last; d++) {
-    const dt = `${mm}/${String(d).padStart(2, "0")}/${y}`, wd = new Date(y, m - 1, d).getDay();
-    if (wd > 0 && wd < 6) { bal += 320000; rows.push([[50, dt], [110, "ACH Credit Example Payments Settlement"], [Dp, money(320000), "r"], [B, money(bal), "r"]]); }
-    if (d % 7 === 3) { bal -= 180000; rows.push([[50, dt], [110, "ACH Debit Example Supply Co ap@example.com"], [W, money(180000), "r"], [B, money(bal), "r"]]); }
-  }
-  rows.push([[50, `${mm}/${last}/${y}`], [110, "Ending Balance"], [B, money(bal), "r"]]);
-  const cells = []; rows.forEach((r, i) => r.forEach(([x, t, al]) => cells.push([t, al === "r" ? x - [...t].reduce((w, c) => w + HW(c), 0) * 9 / 1000 : x, 760 - i * 13])));
-  return { pdf: textPdf(cells, 9), close: bal };
-}
+const { deal } = require("../synthetic-docs.js");
 
 const fails = [];
 const expect = (name, ok, got) => { console.log((ok ? "PASS " : "FAIL ") + name + (ok ? "" : "   got " + JSON.stringify(got))); if (!ok) fails.push(name); };
 const local = (u) => /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/)/.test(u);
+// Zero only the four export timestamps, each required and ISO-8601: dates, periods, asOf and ID expiry stay as they are.
+const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/;
+const norm = (o) => { o = JSON.parse(JSON.stringify(o)); const z = (x, k) => { if (!x || typeof x[k] !== "string" || !ISO.test(x[k])) throw new Error("missing or not ISO-8601: " + k); x[k] = 0; };
+  if (o.schema === "exparsed-full-pack-v1") { z(o, "generatedAt"); z(o.ledger, "exportedAt"); z(o.dealPacket, "exportedAt"); if (o.converted !== null) z(o.converted, "exportedAt"); }
+  else z(o, "exportedAt");
+  return o; };
+// The first place two JSON values differ, as path, types and lengths only (never a value: no amounts or names in the log).
+const kind = (v) => (v === null ? "null" : Array.isArray(v) ? "array" : typeof v), len = (v) => (v != null && typeof v === "object" ? Object.keys(v).length : typeof v === "string" ? v.length : null);
+function diffShape(a, b, at = "$") {
+  if (kind(a) !== kind(b) || (typeof a !== "object" && a !== b) || (a && typeof a === "object" && len(a) !== len(b))) return { path: at, expectedType: kind(a), actualType: kind(b), expectedLen: len(a), actualLen: len(b) };
+  if (a && typeof a === "object") for (const k of Object.keys(a)) { const d = diffShape(a[k], b[k], at + "." + k); if (d) return d; }
+  return null;
+}
+const same = (name, expected, actual) => { const d = diffShape(norm(expected), norm(actual)); expect(name, !d, d); };
 
 (async () => {
   const url = process.argv[2], dir = fs.mkdtempSync(path.join(os.tmpdir(), "packet-e2e-"));
+  const { parseFullPack } = await import("../../cli/parse-ledger.mjs");
   const b = await chromium.launch();
   try {
-    const sep = statementPdf(2026, 9, 500000), oct = statementPdf(2026, 10, sep.close), nov = statementPdf(2026, 11, oct.close), files = [];
-    for (const [name, body] of [["application.pdf", textPdf(APP)], ["voided-check.pdf", textPdf(CHECK)], ["license.pdf", textPdf(ID)],
-      ["contract.pdf", textPdf(MCA)], ["ar-aging.pdf", textPdf(AR)], ["statement-2026-09.pdf", sep.pdf], ["statement-2026-10.pdf", oct.pdf], ["statement-2026-11.pdf", nov.pdf]]) {
-      fs.writeFileSync(path.join(dir, name), body); files.push(path.join(dir, name));
-    }
+    const files = [];
+    for (const [name, body] of deal()) { fs.writeFileSync(path.join(dir, name), body); files.push(path.join(dir, name)); }
     const ctx = await b.newContext({ acceptDownloads: true }), p = await ctx.newPage(), errs = [];
     p.on("pageerror", (e) => errs.push(e.message));
-    p.on("dialog", (d) => d.accept());
+    const dialogs = []; p.on("dialog", (d) => { dialogs.push(d.message()); d.accept(); });
     if (process.env.PYODIDE_DIR) await p.route(PYODIDE + "*", (r) => r.fulfill({ path: path.join(process.env.PYODIDE_DIR, r.request().url().slice(PYODIDE.length)) }));
     const download = async (sel) => { const [d] = await Promise.all([p.waitForEvent("download"), p.click(sel)]); return { name: d.suggestedFilename(), text: fs.readFileSync(await d.path(), "utf8") }; };
     await p.goto(url);
@@ -76,6 +51,26 @@ const local = (u) => /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/)/.test(u
     await p.waitForFunction(() => document.querySelectorAll("#files li .dot.ok, #files li .dot.warn, #files li .dot.err").length >= 8, null, { timeout: 60000 }).catch(() => {});
     await p.locator("#packetBtn:not([disabled])").waitFor({ timeout: 60000 });
     await p.waitForTimeout(1000);
+
+    // 0. Full pack before underwriting: browser = Node, Redact on and off; then facts computed by hand
+    const pack = async () => { await p.click("#exportBtn"); return JSON.parse((await download("#downloadFullPack")).text); };
+    const setRedact = (v) => p.evaluate((on) => { const c = document.getElementById("optRedact"); if (c.checked !== on) { c.checked = on; c.dispatchEvent(new Event("change")); } }, v);
+    const Fpre = await pack();
+    same("parity: full pack = Node parseFullPack, Redact on, before underwriting", Fpre, await parseFullPack(files, { redact: true, asOf: Fpre.dealPacket.asOf }));
+    await setRedact(false); const Fplain = await pack(); await setRedact(true);
+    same("parity: full pack = Node parseFullPack, Redact off, before underwriting", Fplain, await parseFullPack(files, { redact: false, asOf: Fplain.dealPacket.asOf }));
+    const kinds = Fpre.ledger.files.map((f) => f.class === "statement" ? `${f.status} statement ${f.period.start.slice(0, 7)}` : f.docKind).join(", ");
+    expect("oracle: 8 files, classified", Fpre.converted.fileCount === 8 && Fpre.ledger.files.length === 8 && kinds === "application, voided check, ID document, funding contract, receivables / invoice report, verified statement 2026-09, verified statement 2026-10, verified statement 2026-11", kinds);
+    const sept = Fpre.ledger.files[5], amt = sept.rows.map((r) => r.split("|")), deb = amt.filter((r) => r[2] === "-1800.00").map((r) => +r[0].slice(8));
+    expect("oracle: September has 22 weekday $3,200.00 credits and 4 $1,800.00 debits (days 3, 10, 17, 24), closing $68,200.00",
+      sept.rows.length === 26 && amt.filter((r) => r[2] === "3200.00").length === 22 && deb.join() === "3,10,17,24" && sept.summary.beginning === 5000 && sept.summary.ending === 68200, [sept.rows.length, deb.length]);
+    const app = Fpre.dealPacket.applications[0], plainApp = Fplain.dealPacket.applications[0];
+    expect("oracle: Redact on masks the EIN, SSN and date of birth; stated revenue and its page-1 quote stay",
+      app.fields.ein.value === "[REDACTED]" && app.owners[0].ssnLast4.value === "[REDACTED]" && app.owners[0].dob.value === "[REDACTED]" && app.fields.statedMonthlyRevenueCents.value === 8000000
+      && plainApp.fields.statedMonthlyRevenueCents.page === 1 && plainApp.fields.statedMonthlyRevenueCents.quote === "Monthly Revenue $80,000.00", [app.fields.ein.value === "[REDACTED]", app.fields.statedMonthlyRevenueCents.value]);
+    const revCheck = (F) => F.dealPacket.crossDocChecks.find((c) => c.check === "stated revenue vs bank inflows").detail;
+    expect("oracle: before underwriting, stated revenue compares with gross inflows; coverage has no break or gap",
+      /mean gross inflows of 3 full verified months/.test(revCheck(Fpre)) && /0 break, no period gaps/.test(Fpre.ledger.coverageStamp), [/gross inflows/.test(revCheck(Fpre))]);
 
     // 1. Packet panel
     await p.click("#packetBtn");
@@ -121,19 +116,36 @@ const local = (u) => /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/)/.test(u
     await p.click("#exportBtn");
     const dp = await download("#downloadPacket"), P = JSON.parse(dp.text);
     expect("export: deal-packet.json is deal-packet-v1", dp.name === "deal-packet.json" && P.schema === "deal-packet-v1" && P.crossDocChecks.length > 0, [dp.name, P.schema]);
-    const noTs = (t) => JSON.stringify(JSON.parse(t, (k, v) => (typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(v) ? 0 : v)));
     await p.click("#exportBtn"); const aj = await download("#downloadAllJson");
     await p.click("#exportBtn"); const lj = await download("#downloadLedger");
     await p.click("#exportBtn"); expect("export: Full pack is enabled", await p.locator("#downloadFullPack").isEnabled());
     const fp = await download("#downloadFullPack"), F = JSON.parse(fp.text);
-    expect("export: full-pack.json holds the three exports unchanged", fp.name === "full-pack.json" && F.schema === "exparsed-full-pack-v1" &&
-      noTs(JSON.stringify(F.converted)) === noTs(aj.text) && noTs(JSON.stringify(F.ledger)) === noTs(lj.text) && noTs(JSON.stringify(F.dealPacket)) === noTs(dp.text), [fp.name, F.schema]);
+    expect("export: full-pack.json is exparsed-full-pack-v1", fp.name === "full-pack.json" && F.schema === "exparsed-full-pack-v1", [fp.name, F.schema]);
+    same("export: full pack converted = All JSON", JSON.parse(aj.text), F.converted);
+    same("export: full pack ledger = Ledger JSON", JSON.parse(lj.text), F.ledger);
+    same("export: full pack dealPacket = deal-packet.json", P, F.dealPacket);
     const hr = await download("#uwDlHtml");
     const leak = /ap@example\.com/, au = await download("#uwDlAudit");
+    const trueRevenueMonthlyCents = Math.round(+JSON.parse(au.text).capacity.basis * 100);   // as the page's uwTrueRevCents
+    same("parity: full pack = Node parseFullPack after underwriting (engine true revenue)", F, await parseFullPack(files, { redact: true, asOf: F.dealPacket.asOf, trueRevenueMonthlyCents }));
+    expect("oracle: after underwriting, stated revenue compares with the true monthly revenue supplied", /the true monthly revenue supplied/.test(revCheck(F)), /true monthly/.test(revCheck(F)));
     expect("redact: the engine's audit (its ledger input) and underwriting-report.html carry no unredacted email", /EXAMPLE SUPPLY/i.test(au.text) && !leak.test(au.text) && !leak.test(hr.text) && /Statement data<\/th><td>redacted/.test(hr.text), [leak.test(au.text), leak.test(hr.text)]);
     expect("export: underwriting-report.html has tables and checks, no script", hr.name === "underwriting-report.html" && /<table/.test(hr.text) && /Cross-document checks/.test(hr.text) && !/<script/i.test(hr.text), hr.name);
 
-    // 5. New Batch
+    // 4b. An unexpected error inside the export is not echoed: the alert is generic (a refusal's message is shown as is)
+    await p.evaluate(() => { window.__iso = Date.prototype.toISOString; Date.prototype.toISOString = function () { throw new Error("synthetic internal detail"); }; });
+    dialogs.length = 0; await p.click("#exportBtn");
+    const odd = await Promise.all([p.waitForEvent("download", { timeout: 2000 }).then(() => true, () => false), p.click("#downloadFullPack")]);
+    await p.evaluate(() => { Date.prototype.toISOString = window.__iso; });
+    expect("full pack: an unexpected error shows a generic alert, never its own text", !odd[0] && dialogs.length === 1 && dialogs[0] === "Full pack export failed due to an unexpected internal error.", [odd[0], dialogs.length, /synthetic/.test(dialogs.join())]);
+
+    // 5. Two documents named alike: Full pack refuses (a count, no name) and downloads nothing; then New Batch
+    const twin = path.join(dir, "twin", "application.pdf"); fs.mkdirSync(path.dirname(twin)); fs.writeFileSync(twin, fs.readFileSync(files[1]));
+    await p.locator("#file").setInputFiles([twin]);
+    await p.waitForFunction(() => document.querySelectorAll("#files li .dot.ok, #files li .dot.warn, #files li .dot.err").length >= 9, null, { timeout: 60000 });
+    dialogs.length = 0; await p.click("#exportBtn");
+    const got = await Promise.all([p.waitForEvent("download", { timeout: 2000 }).then(() => true, () => false), p.click("#downloadFullPack")]);
+    expect("full pack: two documents with one name are refused, naming no file", !got[0] && dialogs.length === 1 && /1 duplicate name\(s\)/.test(dialogs[0]) && !/application\.pdf/.test(dialogs[0]), [got[0], dialogs.length]);
     await p.click("#packetBtn"); await p.click("#clear");
     expect("new batch: the Packet panel closes", await p.locator("#packetPanel").isHidden());
     expect("no page errors", errs.length === 0, errs);

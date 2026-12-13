@@ -6393,18 +6393,18 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // account keys are kept, since resolving over the subset alone would undo a split.
     function lgOwnership(list, subset){
       if(!subset) lgAcctResolve(list);
-      var own={}, kind={};
+      var own={}, ownRec={}, kind={};   // ownRec: the record itself, so two files sharing a name are still two owners
       function acctOf(L){ return lgAcct4(L); }
       list.filter(function(f){ return f._ledger && f._ledger.cls==='statement' && f._ledger.period; })
         .sort(function(a,b){ var x=a._ledger.period.start, y=b._ledger.period.start; return x<y?-1:x>y?1:0; })   // ties keep load order: the first copy owns
-        .forEach(function(f){ var L=f._ledger, a=acctOf(L); lgDays(L.period.start, L.period.end).forEach(function(d){ var k=a+'|'+d; if(!own[k]){ own[k]=f.name; kind[k]='full'; } }); });
+        .forEach(function(f){ var L=f._ledger, a=acctOf(L); lgDays(L.period.start, L.period.end).forEach(function(d){ var k=a+'|'+d; if(!own[k]){ own[k]=f.name; ownRec[k]=f; kind[k]='full'; } }); });
       list.filter(function(f){ return f._ledger && f._ledger.cls==='printout'; })
         .sort(function(a,b){ return (a._ledger.filter?1:0)-(b._ledger.filter?1:0); })
         .forEach(function(f){ var L=f._ledger, a=acctOf(L);
           var ds=L.rows.filter(function(r){ return r.date && r.date!=='PENDING'; }).map(function(r){ return r.date; }).sort();
           if(!ds.length) return;
-          lgDays(L.oldestDayComplete?ds[0]:lgAddDays(ds[0],1), ds[ds.length-1]).forEach(function(d){ var k=a+'|'+d; if(!own[k]){ own[k]=f.name; kind[k]=L.filter==='credits-only'?'credits':(L.filter==='debits-only'?'debits':'full'); } }); });
-      return { own:own, kind:kind, acctOf:acctOf };
+          lgDays(L.oldestDayComplete?ds[0]:lgAddDays(ds[0],1), ds[ds.length-1]).forEach(function(d){ var k=a+'|'+d; if(!own[k]){ own[k]=f.name; ownRec[k]=f; kind[k]=L.filter==='credits-only'?'credits':(L.filter==='debits-only'?'debits':'full'); } }); });
+      return { own:own, ownRec:ownRec, kind:kind, acctOf:acctOf };
     }
 
     // Account key for grouping: last 4 of the account number. A file where none was found is its
@@ -6415,7 +6415,10 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // itself), and a file that shows only that suffix is 'unresolved:<file name>', its own group,
     // until an underwriter links it. Without this, both accounts shared one key and one account's
     // printout rows were dropped as duplicates of the other's statement, or merged in the engine.
-    function lgAcct4(L){ if(L && L.acctKey) return L.acctKey; if(L && L.shareKey) return L.shareKey; return L && L.account ? String(L.account).slice(-4) : (L && L.linkedAccount ? L.linkedAccount : 'unknown:'+((L&&L.fileName)||'?')); }
+    // A file name is a label, not an identity: two unnumbered (or unresolved) files sharing one get ' #n' keys (lgAcctResolve).
+    function lgAcct4(L){ if(L && L.acctKey) return L.acctKey; if(L && L.shareKey) return L.shareKey; return L && L.account ? String(L.account).slice(-4) : (L && L.linkedAccount ? L.linkedAccount : 'unknown:'+((L&&(L.unnumberedKey||L.fileName))||'?')); }
+    // The export's accountKey: null for an unnumbered file unless it shares its name ('file <name> #n', as exparsed_adapter.py keys it).
+    function lgExportAcctKey(L){ return (L.account||L.linkedAccount) ? lgAcct4(L) : (L.unnumberedKey ? 'file '+L.unnumberedKey : null); }
     // A full account number is all digits, longer than four; a masked one (****1234, XXXX1234) is a suffix.
     function lgAcctShown(L){ return L.account ? String(L.account).slice(-4) : (L.linkedAccount && L.link ? L.link.last4 : null); }
     function lgAcctFull(a){ var d=String(a||'').replace(/[\s-]/g,''); return /^\d{5,}$/.test(d) ? d.replace(/^0+(?=\d{5})/,'') : null; }
@@ -6433,18 +6436,37 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       return tail ? tail+'-'+id : null;
     }
     function lgAcctResolve(list){
-      var groups={};
-      list.forEach(function(f){ var L=f._ledger; if(!L) return; delete L.acctKey; delete L.acctUnresolved;
+      var groups=Object.create(null), unres=[];
+      list.forEach(function(f){ var L=f._ledger; if(!L) return; delete L.acctKey; delete L.acctUnresolved; delete L.unnumberedKey;
         if(!L.account || L.shareKey) return; var l4=String(L.account).slice(-4); (groups[l4]=groups[l4]||[]).push(f); });
       Object.keys(groups).forEach(function(l4){
         var fulls=[]; groups[l4].forEach(function(f){ var n=lgAcctFull(f._ledger.account); if(n && fulls.indexOf(n)<0) fulls.push(n); });
         if(fulls.length<2) return;   // one account (or suffixes only): the last four stay the key
         groups[l4].forEach(function(f){ var L=f._ledger, n=lgAcctFull(L.account);
           if(n){ L.acctKey=l4+'#'+(fulls.indexOf(n)+1); return; }
-          L.acctKey='unresolved:'+f.name;
+          unres.push(f);
           L.acctUnresolved='shows only ...'+l4+', and '+fulls.length+' different account numbers in this batch end in '+l4+'; not linked to either until an underwriter confirms which';
         });
       });
+      // each unresolved file is its own group, keyed by name; names it shares get ' #n' (never a name another file has)
+      var counts=Object.create(null), idx=Object.create(null), allNames=Object.create(null);
+      list.forEach(function(f){ allNames[String(f.name||'')]=1; });
+      unres.forEach(function(f){ var nm=String(f.name||''); counts[nm]=(counts[nm]||0)+1; });
+      unres.forEach(function(f){ var nm=String(f.name||''), tag=nm;
+        if(counts[nm]>1){ do{ idx[nm]=(idx[nm]||0)+1; tag=nm+' #'+idx[nm]; } while(allNames[tag]); allNames[tag]=1; }
+        f._ledger.acctKey='unresolved:'+tag; });
+      lgDisambiguateUnnumbered(list);
+    }
+    // Unnumbered, unlinked ledgers group as 'unknown:<file name>'; two sharing a name get unnumberedKey '<name> #n' instead,
+    // so different documents with one name never merge (and never drop each other's rows as repeats).
+    function lgDisambiguateUnnumbered(list){
+      var counts=Object.create(null), taken=Object.create(null), idx=Object.create(null), open=[];
+      list.forEach(function(f){ var L=f._ledger; if(!L) return; delete L.unnumberedKey;
+        if(L.cls==='unparsed' || L.docKind || L.account || L.shareKey || L.linkedAccount) return;
+        var nm=String(f.name||L.fileName||'?'); counts[nm]=(counts[nm]||0)+1; taken[nm]=1; open.push([L, nm]); });
+      open.forEach(function(p){ var nm=p[1], cand; if(counts[nm]<2) return;
+        do{ idx[nm]=(idx[nm]||0)+1; cand=nm+' #'+idx[nm]; } while(taken[cand]);
+        taken[cand]=1; p[0].unnumberedKey=cand; });
     }
 
     // A printout / CSV that carries no account number joins an account when its opening balance
@@ -6473,6 +6495,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         links.push({ check:'unnumbered file linked to account by balance chain', files:[S.name, f.name], result:'pass',
           detail:'no account number in '+f.name+'; its opening balance '+lgFmt(opening)+' (first row '+first.date+' '+lgFmt(first.signed)+' -> '+lgFmt(first.balance)+') = ending balance of '+S.name+' ('+S._ledger.period.end+'), account '+lgAcctLabel(accts[0]) });
       });
+      lgDisambiguateUnnumbered(list);   // (after the links: a linked printout joins its account)
       return links;
     }
     function lgAcctLabel(a){ return /^unknown:/.test(a) ? 'not found ('+a.slice(8)+')' : /^unresolved:/.test(a) ? 'unresolved ('+a.slice(11)+')' : /#/.test(a) ? '...'+a.replace('#',' (account ')+' of those ending '+a.split('#')[0]+')' : '...'+a; }
@@ -6514,12 +6537,16 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       });
       // (the accounts split from one statement count as that statement's set of accounts)
       // keyed as lgAcct4 resolves them, so a credit-union share ("89-0001") matches the statement it was split from ("89-0000+89-0001")
-      var accts={}; list.forEach(function(f){ var L=f._ledger; if(!(L&&L.account)) return; var k=f.splitFrom||f.name, a=lgAcct4(L);
-        accts[k]=f.splitFrom ? (accts[k]?accts[k].split('+'):[]).concat([a]).filter(function(v,i,x){ return x.indexOf(v)===i; }).sort().join('+') : a; });
+      // One set per source: a split PDF's children by their parent content, any other file by its record (never by name).
+      var srcs=[], labels=[], sets=[];
+      list.forEach(function(f){ var L=f._ledger; if(!(L&&L.account)) return;
+        var g=(f._content && f._content._splitGroup) || (f.splitFrom ? 'split:'+f.splitFrom : f), i=srcs.indexOf(g), a=lgAcct4(L);
+        if(i<0){ i=srcs.push(g)-1; labels.push(f.splitFrom||f.name); sets.push([]); }
+        if(sets[i].indexOf(a)<0){ sets[i].push(a); sets[i].sort(); } });
       // consistent when one file's set of accounts holds every other file's
-      var sets=Object.keys(accts).map(function(k){ return accts[k].split('+'); }), big=sets.reduce(function(m,x){ return x.length>m.length?x:m; }, []);
+      var big=sets.reduce(function(m,x){ return x.length>m.length?x:m; }, []);
       var same=sets.every(function(x){ return x.every(function(v){ return big.indexOf(v)>=0; }); });
-      if(sets.length>1) out.push({ check:'account last-4 consistent across files', result:same?'pass':'break', detail:Object.keys(accts).map(function(k){return k+': '+accts[k];}).join('; ') });
+      if(sets.length>1) out.push({ check:'account last-4 consistent across files', result:same?'pass':'break', detail:labels.map(function(k, i){ return k+': '+sets[i].join('+'); }).join('; ') });
       var shared={}; list.forEach(function(f){ var L=f._ledger; if(L && L.acctKey){ var l4=String(L.account).slice(-4); (shared[l4]=shared[l4]||[]).push(f); } });
       Object.keys(shared).forEach(function(l4){ var fs=shared[l4], open=fs.filter(function(f){ return f._ledger.acctUnresolved; });
         out.push({ check:'different account numbers end in the same last four', files:fs.map(function(f){ return f.name; }), result:open.length?'unresolved':'pass',
@@ -6654,7 +6681,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var rows=L.rows||[];
       if(L.cls!=='printout' && L.cls!=='statement') return { rows:rows, omitted:null };   // a statement on days an earlier statement owns (the same one loaded twice, an interim) repeats its rows
       var a4=OWN.acctOf(L), by={}, drop={};
-      var keep=rows.filter(function(r){ if(r.date==='PENDING'||!r.date) return true; var o=OWN.own[a4+'|'+r.date]; if(o && o!==f.name && lgOwnsRow(L, r)){ by[o]=(by[o]||0)+1; (drop[o]=drop[o]||[]).push(r); return false; } return true; });
+      var keep=rows.filter(function(r){ if(r.date==='PENDING'||!r.date) return true; var o=OWN.own[a4+'|'+r.date], oRec=OWN.ownRec && OWN.ownRec[a4+'|'+r.date]; if(o && (oRec ? oRec!==f : o!==f.name) && lgOwnsRow(L, r)){ by[o]=(by[o]||0)+1; (drop[o]=drop[o]||[]).push(r); return false; } return true; });
       return { dropped:keep.length<rows.length ? Object.keys(drop).map(function(o){ return { ownedBy:o, rows:drop[o] }; }) : null, rows:keep, omitted:keep.length<rows.length ? Object.keys(by).map(function(o){ return by[o]+' rows on dates covered by '+o; }).join('; ')+' (same transactions; omitted)'
                                                      : (L.carriedOmission||null) };   // carriedOmission survives repeated export/import
     }
@@ -6675,7 +6702,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         files:list.map(function(f){
           var L=f._ledger, out={ name:f.name, class:L.cls, source:f.ocrMarkdown?('ocr:'+(f.ocrProvider||'unknown')):(f.type||'extract'),
             layout:L.layout||null, period:L.period||null, accountLast4:lgAcctShown(L),
-            accountKey:(L.account||L.linkedAccount)?lgAcct4(L):null, accountUnresolved:L.acctUnresolved||undefined, accountSource:L.account?'printed':(L.linkedAccount?'balance chain to '+L.link.statement:'none'),
+            accountKey:lgExportAcctKey(L), accountUnresolved:L.acctUnresolved||undefined, accountSource:L.account?'printed':(L.linkedAccount?'balance chain to '+L.link.statement:'none'),
             status:L.status, docKind:L.docKind||undefined, checks:L.checks||[], reviewPages:L.reviewPages||[], provenance:L.provenance||null };
           if(L.summary) out.summary={ beginning:lgMoney(L.summary.beginning), ending:lgMoney(L.summary.ending), sections:Object.keys(L.summary.sections||{}).reduce(function(o,k){ var s=L.summary.sections[k]; o[k]={ label:s.label, count:s.count, total:lgMoney(s.total) }; return o; },{}),
             aggregate:L.summary.aggregate?Object.keys(L.summary.aggregate).reduce(function(o,k){ var a=L.summary.aggregate[k]; o[k]={ count:a.count, total:lgMoney(a.total) }; return o; },{}):undefined };
@@ -6789,12 +6816,12 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var rows=[], covered={}, printed={}, verifiedDay={}, unverifiedFiles=[], coverKind={}, unverifiedDay={};
       function unver(d, name){ var u=unverifiedDay[d]=unverifiedDay[d]||[]; if(u.indexOf(name)<0) u.push(name); }
       // Statements: one file owns each day too (an interim inside a full month, the same one loaded twice), as in lgOwnRows.
-      var OWN=lgOwnership(files, true);
+      var OWN=lgOwnership(files, true), ownedBy=function(d, f){ var k=acct+'|'+d; return OWN.ownRec ? OWN.ownRec[k]===f : OWN.own[k]===f.name; };
       st.forEach(function(f){
-        var L=f._ledger, ok=L.status==='verified', mine=function(d){ return OWN.own[acct+'|'+d]===f.name; };
+        var L=f._ledger, ok=L.status==='verified', mine=function(d){ return ownedBy(d, f); };
         var days=lgDays(L.period.start, L.period.end).filter(mine); if(!ok && days.length) unverifiedFiles.push(f.name);
         days.forEach(function(d){ covered[d]=f.name; coverKind[d]='full'; if(ok) verifiedDay[d]=1; else unver(d, f.name); });
-        L.rows.forEach(function(r){ var o=OWN.own[acct+'|'+r.date]; if(!(o && o!==f.name && lgOwnsRow(L, r))) rows.push({ date:r.date, signed:r.signed, cents:r.cents, section:r.section, desc:r.desc, page:r.page, file:f.name }); });
+        L.rows.forEach(function(r){ if(!(OWN.own[acct+'|'+r.date] && !ownedBy(r.date, f) && lgOwnsRow(L, r))) rows.push({ date:r.date, signed:r.signed, cents:r.cents, section:r.section, desc:r.desc, page:r.page, file:f.name }); });
         Object.keys(L.daily||{}).forEach(function(d){ var own=d>=L.period.start && d<=L.period.end && mine(d); if(own || !printed[d]) printed[d]={ cents:L.daily[d].cents, src:f.name, own:own }; });
       });
       // A day-end a statement prints for a day outside its period ("Jun 30 -$11,547.01" opening United
@@ -6809,7 +6836,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         var posted=L.rows.filter(function(r){ return r.date && r.date!=='PENDING'; });
         if(!posted.length) return;
         var dates=posted.map(function(r){return r.date;}).sort(), first=dates[0];
-        var mine=function(d){ return OWN.own[acct+'|'+d]===f.name; };
+        var mine=function(d){ return ownedBy(d, f); };
         lgDays(L.oldestDayComplete?first:lgAddDays(first,1), dates[dates.length-1]).forEach(function(d){ if(mine(d)){ covered[d]=f.name; coverKind[d]=OWN.kind[acct+'|'+d]; if(ok && !L.filter) verifiedDay[d]=1; if(L.status!=='verified') unver(d, f.name); } });
         var de={}; (lgNewestFirst(posted, true)?posted:posted.toReversed()).forEach(function(r){ if(r.balance!=null && !(r.date in de)) de[r.date]=r.balance; });
         // the oldest printed date can be cut mid-day: its rows are incomplete, but its first
@@ -8647,7 +8674,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var parts=null; try{ parts=lgSplitAccounts(pages) || lgSplitStatements(pages); }catch(e){ parts=null; }
       if(!parts) return null;
       return parts.map(function(p){
-        var k=Object.assign({}, c, { children:undefined, splitFrom:name, splitLabel:p.label, splitOf:parts.length },
+        var k=Object.assign({}, c, { children:undefined, _splitGroup:c, splitFrom:name, splitLabel:p.label, splitOf:parts.length },
           p.statement ? { splitStatement:p.id } : { splitAccount:p.id });
         if(ocr){ k.ocrPages=p.pages; k.ocrMarkdown=buildMarkdown(p.pages, options()).trim(); Object.assign(k, ocr); }
         else { k.pages=p.pages; k.scanned=0; k.suspectText=false; k.suspectPages=[]; }
@@ -8701,6 +8728,140 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       r.markdown=c.markdown||''; r.ledgerMarkdown=c.ledgerMarkdown||null; r.parsedLedger=c.parsedLedger||null;
       if(c.provenance!==undefined) r.importedProvenance=c.provenance;
       return r;
+    }
+
+    /* ---------- converted.json and the full pack (the page's All JSON / Full pack, and cli/parse-ledger.mjs) ---------- */
+    // lg-prefixed: the frozen workbench page defines parseMoneyCell, parseMarkdownTables, fileToJson and filesToJson itself.
+    // A money cell ("$1,234.56", "(45.67)") as a JS number, else null. Doubles: sum them in integer cents, never as floats.
+    function lgParseMoneyCell(s){
+      if(s==null) return null;
+      var t=String(s).replace(/\s+/g,' ').trim();
+      if(!t) return null;
+      var paren=/^\(.*\)$/.test(t);
+      var n=t.replace(/[$,€£¥()\s]/g,'');
+      if(!/^-?\d+\.\d{2}$/.test(n)) return null;
+      var num=parseFloat(n);
+      if(!isFinite(num)) return null;
+      if(paren && num>0) num=-num;
+      return num;
+    }
+    // Every Markdown table as { headers, rows }. Columns widen to the widest row (surplus cells get colN names, never dropped:
+    // ragged OCR rows are real data), money cells become numbers, all-empty rows are skipped, row order is kept.
+    function lgParseMarkdownTables(md){
+      var lines=(md||'').split('\n'), tables=[], i=0;
+      while(i<lines.length){
+        if(i+1<lines.length && /\|/.test(lines[i]) && isMdSep(lines[i+1])){
+          var headerCells=splitMdRow(lines[i]);
+          i+=2;
+          var rawRows=[];
+          while(i<lines.length && /\|/.test(lines[i]) && !isMdSep(lines[i]) && lines[i].trim()){
+            if(!/^\s*(\|\s*)+$/.test(lines[i])) rawRows.push(splitMdRow(lines[i]));
+            i++;
+          }
+          var maxCols=headerCells.length;
+          rawRows.forEach(function(r){ if(r.length>maxCols) maxCols=r.length; });
+          var names=[];
+          for(var h=0;h<maxCols;h++) names.push(headerCells[h]);
+          var headers=uniqueHeaders(names), rows=[];
+          rawRows.forEach(function(cells){
+            var obj={}, empty=true;
+            for(var c=0;c<headers.length;c++){
+              var raw=cells[c]==null?'':cells[c];
+              if(raw) empty=false;
+              var money=lgParseMoneyCell(raw);
+              obj[headers[c]]= money!=null ? money : raw;
+            }
+            if(!empty) rows.push(obj);
+          });
+          tables.push({ headers:headers, rows:rows });
+          continue;
+        }
+        i++;
+      }
+      return tables;
+    }
+    // A file's final Markdown and whether redaction actually fired on it (a header line or an email), in one pass.
+    // redact: the export's setting; omitted, the "Redact before export" checkbox. A setting that differs from the
+    // checkbox leaves the page's cache, redaction counts and the reviewer's header-line choices as they were.
+    function lgMarkdownWithMeta(f, redact){
+      var ui=!!(typeof $optRedact!=='undefined' && $optRedact && $optRedact.checked), red=redact==null ? ui : !!redact;
+      var fired=function(){ return !!((headerRedactionApplies(f) && (f.redactHeaderLines||[]).some(function(c){ return c.redact; })) ||
+        (f.redactHits && Object.keys(f.redactHits).some(function(k){ return f.redactHits[k]>0; }))); };
+      if(!red) return { md:fileMarkdownFinal(f, false)||'', redacted:false };
+      if(ui){ var md=fileMarkdownFinal(f, true)||''; return { md:md, redacted:fired() }; }
+      var keep=[f.redactHits, f.redactHeaderLines, f.redactBoundaryFound];
+      try { var md2=computeMarkdownFinal(f, true)||''; return { md:md2, redacted:fired() }; }
+      finally { f.redactHits=keep[0]; f.redactHeaderLines=keep[1]; f.redactBoundaryFound=keep[2]; }
+    }
+    // One converted.json file entry. pre: its lgMarkdownWithMeta, when the caller already has it.
+    function lgFileToJson(f, opts, pre){
+      var O=lgExportOpts(opts), M=pre || lgMarkdownWithMeta(f, O.redact), L=lgFileLedger(f);
+      return {
+        name: f.name,
+        type: f.type||null,
+        pages: f.type==='pdf' && f.pages ? f.pages.length : null,
+        source: f.ocrMarkdown ? ('ocr:'+(f.ocrProvider||'unknown')) : (f.type||'extract'),
+        ocrSeconds: f.ocrSecs||null,
+        redacted: M.redacted,
+        tables: lgParseMarkdownTables(M.md),
+        markdown: M.md,
+        // status + checks + provenance, not rows (rows live in the ledger export)
+        ledger: { class:L.cls, status:L.status, docKind:L.docKind||undefined, period:L.period||null, checks:L.checks||[], reviewPages:L.reviewPages||[] },
+        provenance: L.provenance||null
+      };
+    }
+    // converted.json. preMap[i]: lgMarkdownWithMeta of list[i], when the caller already has it.
+    function lgFilesToJson(list, opts, preMap){
+      var O=lgExportOpts(opts);
+      list.forEach(function(f){ lgFileLedger(f); });
+      var cross=lgCrossFile(list);
+      return { exportedAt:new Date().toISOString(), fileCount:list.length, coverageStamp:lgCoverageStamp(list, cross), crossFile:cross,
+        files:list.map(function(f, i){ return lgFileToJson(f, O, preMap && preMap[i]); }) };
+    }
+    // How many names appear more than once (a null-prototype map: "constructor" or "__proto__" is a name like any other).
+    function lgDuplicateNameCount(names){
+      var n=Object.create(null), dup=0;
+      (names||[]).forEach(function(x){ var k=String(x==null ? '' : x); n[k]=(n[k]||0)+1; if(n[k]===2) dup++; });
+      return dup;
+    }
+    // A full pack's controlled refusals carry this code; the page shows their message, never another error's.
+    function lgFullPackErr(msg){ var e=new Error(msg); e.code='FULL_PACK_EXPORT'; return e; }
+    // A bare file name: not empty or blank, not . or .., no directory separator or control character.
+    function lgValidBareName(s){ return typeof s==='string' && s.trim().length>0 && s!=='.' && s!=='..' && !/[\/\\\x00-\x1f]/.test(s); }
+    // exparsed-full-pack-v1: converted.json, ledger-v1 and deal-packet-v1 of one batch, read once.
+    // Privacy contract (v1):
+    //  - converted.files[*].redacted: whether redaction actually fired on that file (a header line or an email masked);
+    //  - dealPacket.redacted: the redact mode asked for (opts.redact, else the checkbox);
+    //  - redact:true is NOT a PII certification: Markdown redaction masks emails only (PII_PATTERNS) and blanks PDF header
+    //    lines above the first transaction row; application fields in raw or fallback Markdown stay as read. A full pack is
+    //    sensitive evidence and must never go unrestricted to an external model.
+    // Names must be bare and unique, per document and per source file (two combined PDFs with one name split into
+    // differently named children): evidence downstream is matched to its document by name. Errors give counts, never a name.
+    // Node's parseFullPack refuses bad or repeated input names before anything is read or sent to OCR; the page lets such
+    // files load (to inspect or remove them) and refuses here, when a full pack is asked for.
+    function lgFullPackExport(list, opts){
+      var eligible=(list||[]).filter(function(f){ return f && f.status==='done' && !f.error; });
+      var bad=eligible.filter(function(f){ return !lgValidBareName(f.name); }).length;
+      if(bad>0) throw lgFullPackErr('Full pack requires valid bare document names ('+bad+' invalid name(s))');
+      var dup=lgDuplicateNameCount(eligible.map(function(f){ return f.name; }));
+      if(dup>0) throw lgFullPackErr('Full pack requires unique document names ('+dup+' duplicate name(s); remove or rename duplicates before exporting)');
+      var seen=[], srcNames=[];
+      eligible.forEach(function(f){ var g=f._content && f._content._splitGroup;
+        if(!g){ srcNames.push(f.name); return; }
+        if(seen.indexOf(g)<0){ seen.push(g); srcNames.push(f.splitFrom); } });
+      var srcDup=lgDuplicateNameCount(srcNames);
+      if(srcDup>0) throw lgFullPackErr('Full pack requires unique source document names ('+srcDup+' duplicate source name(s); remove or rename duplicates before exporting)');
+      var O=lgExportOpts(opts), convFiles=[], convPre=[];
+      eligible.forEach(function(f){ var M=lgMarkdownWithMeta(f, O.redact); if(M.md.length>0){ convFiles.push(f); convPre.push(M); } });
+      return { schema:'exparsed-full-pack-v1', generatedAt:new Date().toISOString(),
+        converted:convFiles.length ? lgFilesToJson(convFiles, O, convPre) : null,
+        ledger:lgLedgerExport(eligible, O),
+        dealPacket:lgFullPackPacket(eligible, { redact:O.redact, asOf:opts && opts.asOf, trueRevenueMonthlyCents:opts && opts.trueRevenueMonthlyCents }) };
+    }
+    // An invalid trueRevenueMonthlyCents is the caller's to fix: a controlled refusal. Anything else stays an internal error.
+    function lgFullPackPacket(list, o){
+      try { return lgDealPacketExport(list, o); }
+      catch(e){ if(e && /^trueRevenueMonthlyCents:/.test(e.message)) e.code='FULL_PACK_EXPORT'; throw e; }
     }
     /* @test-end */
     // A re-imported export becomes one record per file it contains, in its place in the list.
