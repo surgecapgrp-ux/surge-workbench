@@ -79,12 +79,18 @@ function looksLikeAccountLine(line){ return ACCOUNT_LINE_RE.test(line); }
 // it defaults to false (kept) -- the account-preserving default takes precedence over
 // the general privacy-safe default, per explicit instruction.
 function getHeaderCandidates(f){
-  var raw=fileMarkdown(f);
+  var det=headerChoices(fileMarkdown(f), f.redactHeaderLines);
+  f.redactBoundaryFound=det.boundaryFound;
+  f.redactHeaderLines=det.lines;
+  return det.lines;
+}
+// raw's header candidates, each with its redact choice: a choice the user made on the same line text
+// (prev, the file's redactHeaderLines) wins over the default.
+function headerChoices(raw, prev){
   var det=detectHeaderCandidates(raw, HEADER_MAX_LINES);
   var fresh=det.candidates;
-  f.redactBoundaryFound=det.boundaryFound;
   var prevByText={};
-  (f.redactHeaderLines||[]).forEach(function(c){ prevByText[c.text]=c.redact; });
+  (prev||[]).forEach(function(c){ prevByText[c.text]=c.redact; });
   var merged=fresh.map(function(c){
     // Default to redact ONLY when we actually located the transaction boundary and so
     // have real evidence these lines are header. If the boundary was never found, we
@@ -94,8 +100,7 @@ function getHeaderCandidates(f){
     var def=det.boundaryFound ? !looksLikeAccountLine(c.text) : false;
     return { index:c.index, text:c.text, redact:(c.text in prevByText) ? prevByText[c.text] : def };
   });
-  f.redactHeaderLines=merged;
-  return merged;
+  return { lines:merged, boundaryFound:det.boundaryFound };
 }
 
 // The function every consumer (output pane, Copy, Download, Download All, token
@@ -144,6 +149,27 @@ function computeMarkdownFinal(f, redact){
   var candidates=getHeaderCandidates(f);
   var lines=structured.text.split('\n');
   candidates.forEach(function(c){ if(c.redact) lines[c.index]='[REDACTED]'; });
+  return lines.join('\n');
+}
+
+// The Markdown an unverified file carries in a ledger export (ownership.js): its pages less the bank's
+// boilerplate. A page goes only when it is past the first, has no line with a date and an amount, and
+// is a balancing worksheet, a privacy or error-resolution notice, or a blank-page marker. The output
+// pane, converted and the redaction review keep every page: this never touches f's caches.
+var BOILERPLATE_PAGE_RE=/\bHow to Balance Your Account\b|\bPAGE INTENTIONALLY LEFT BLANK\b|\bIN CASE OF ERRORS OR QUESTIONS ABOUT YOUR ELECTRONIC TRANSFERS\b|\bWHAT DOES\b[\s\S]{0,80}\bDO\s+WITH\s+YOUR\s+PERSONAL\s+INFORMATION\b/i;   // the title wraps
+function fileFallbackMarkdown(f, redact){
+  var pages=!f.error && (f.ocrPages || (!f.ocrMarkdown && !f.markdown && f.pages));
+  var kept=pages && pages.filter(function(pg, pi){
+    var dated=pg.lines.some(function(ln){ return [ln.text, ln.items ? lgCleanLine(ln).text : ''].some(function(t){ return lgLooksLikeRow(t) || (HDR_DATE_RE.test(t) && HDR_AMOUNT_RE.test(t)); }); });
+    return pi===0 || dated || !BOILERPLATE_PAGE_RE.test(pg.lines.map(function(ln){ return ln.text; }).join('\n'));
+  });
+  if(!kept || kept.length===pages.length) return fileMarkdownFinal(f, redact);
+  var md=buildMarkdown(kept, options());
+  if(!md || !(redact==null ? $optRedact.checked : redact)) return md;
+  var text=redactStructuredPII(md).text;
+  if(!headerRedactionApplies(f)) return text;
+  var lines=text.split('\n');
+  headerChoices(md, f.redactHeaderLines).lines.forEach(function(c){ if(c.redact) lines[c.index]='[REDACTED]'; });
   return lines.join('\n');
 }
 

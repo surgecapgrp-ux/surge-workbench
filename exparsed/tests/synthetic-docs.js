@@ -39,8 +39,44 @@ function statementPdf(y, m, open, { member = "Member Number 0000123456", bump = 
     if (d % 7 === 3) { bal -= 180000; rows.push([[50, dt], [110, "ACH Debit Example Supply Co ap@example.com"], [W, money(180000), "r"], [B, money(bal), "r"]]); }
   }
   rows.push([[50, `${mm}/${last}/${y}`], [110, "Ending Balance"], [B, money(bal), "r"]]);
-  const cells = []; rows.forEach((r, i) => r.forEach(([x, t, al]) => cells.push([t, al === "r" ? x - [...t].reduce((w, c) => w + HW(c), 0) * 9 / 1000 : x, 760 - i * 13])));
+  const cells = layout(rows);
   return { pdf: textPdf(cells, 9), close: bal, cells };
+}
+// rows of [x, text, "r" (right-aligned at x)] -> 9-point cells, one row per 13 points down the page
+const layout = (rows) => rows.flatMap((r, i) => r.map(([x, t, al]) => [t, al === "r" ? x - [...t].reduce((w, c) => w + HW(c), 0) * 9 / 1000 : x, 760 - i * 13]));
+
+// A Glacier-family statement (the layout of tests/edge.js E-WHEAT): "Credit Transactions" under a page-1 "Service Charge
+// Breakdown", "Debit Transactions" with electronic checks, "SUMMARY BY CHECK NUMBER", "Daily Balance", then check images.
+// opts.broken: the printed ending balance $1.00 off (reads, breaks); opts.boilerplate: a balancing worksheet, a privacy notice
+// and a blank page; opts.datedNotice: a dated amount on the privacy notice page.
+function wheatlandPdf({ broken = false, boilerplate = true, datedNotice = false } = {}) {
+  const hd = [[36, "Date"], [63, "Description"], [576, "Amount", "r"]], row = (d, t, a) => [[36, d], [63, t], [576, a, "r"]];
+  const ck = (d, n, a, x) => [[x, d], ...(n ? [[x + 98, n]] : []), [x + 252, a, "r"]];
+  const p1 = [[[90, "Example Harbor Supply LLC"]], [], [[36, "Statement Dates 10/01/26 to 10/31/26 (31 Days)"]], [[36, "Primary Account - 0099"]],
+    [[50, "Beginning Balance"], [289, "$1,000.00", "r"], [320, "Minimum Balance"], [559, "$900.00", "r"]],
+    [[50, "Deposits/Credits (2)"], [289, "$3,000.00", "r"], [320, "Average Balance"], [559, "$2,500.00", "r"]],
+    [[49, "Checks/Debits (8)"], [289, "$1,425.00", "r"]], [[49, "Service Charge"], [289, "$12.00", "r"]], [[49, "Interest Paid"], [289, "$0.00", "r"]],
+    [[49, "Ending Balance"], [289, broken ? "$2,564.00" : "$2,563.00", "r"]], [],
+    [[36, "Service Charge Breakdown"]], hd, row("10/31", "Monthly Maintenance Fee $12", "$12.00"),
+    [[63, "Credit Transactions"]], hd, row("10/05", "Deposit Example Customer", "$2,000.00"), row("10/12", "Mobile Deposit Example", "$1,000.00")];
+  const p3 = [[[63, "Debit Transactions"]], hd, row("10/06", "ACH Debit Example Supply Co", "-$500.00"),
+    [[36, "10/08"], [63, "CHECK"], [117, "2002001 Example Payee One"], [576, "-$250.00", "r"]], [[36, "10/15"], [63, "CHECK"], [117, "2002002 Example Payee Two"], [576, "-$100.00", "r"]],
+    row("10/31", "Service Charge", "-$12.00"), [],
+    [[36, "SUMMARY BY CHECK NUMBER"]], [[36, "Date"], [119, "Check No"], [288, "Amount", "r"], [324, "Date"], [407, "Check No"], [576, "Amount", "r"]],
+    [...ck("10/08", "2002001", "$250.00", 36), ...ck("10/15", "2002002", "$100.00", 324)], [...ck("10/15", "2002002", "$100.00", 36), ...ck("10/20", "1001", "$300.00", 324)],
+    [...ck("10/25", "", "$40.00", 36), ...ck("10/22", "2002003", "$75.00", 324)], ck("10/27", "1002", "$60.00", 36), [],
+    [[36, "Daily Balance"]], [[36, "Date"], [192, "Amount", "r"], [228, "Date"], [384, "Amount", "r"], [420, "Date"], [576, "Amount", "r"]],
+    ...[[["10/05", "$3,000.00"], ["10/06", "$2,500.00"], ["10/08", "$2,250.00"]], [["10/12", "$3,250.00"], ["10/15", "$3,050.00"], ["10/20", "$2,750.00"]],
+      [["10/22", "$2,675.00"], ["10/25", "$2,635.00"], ["10/27", "$2,575.00"]], [["10/31", "$2,563.00"]]].map((r) => r.flatMap(([d, a], j) => [[36 + 192 * j, d], [192 + 192 * j, a, "r"]]))];
+  const ih = [[81, "Date"], [148, "Check No"], [250, "Amount", "r"], [346, "Date"], [412, "Check No"], [515, "Amount", "r"]];
+  const p4 = [ih, [[81, "10/05/26"], [250, "$2,000.00", "r"], [346, "10/20/26"], [412, "1001"], [515, "$300.00", "r"]], [], [], [], [], [], [], [], [], [], [],
+    ih, [[81, "10/12/26"], [250, "$1,000.00", "r"], [346, "10/27/26"], [412, "1002"], [515, "$60.00", "r"]]];
+  const work = [[[36, "How to Balance Your Account"]], [[36, "1. Compare the deposits and checks in your register with this statement."]],
+    [[36, "Check No."], [150, "Amount"], [300, "Check No."], [414, "Amount"]], [[36, "Total outstanding"]]];
+  const privacy = [[[36, "FACTS"], [100, "WHAT DOES EXAMPLE BANK DO WITH YOUR"]], [[100, "PERSONAL INFORMATION?"]],
+    [[36, "Why?"], [100, "Financial companies choose how they share your personal information."]], ...(datedNotice ? [[[36, "10/30/26"], [100, "Notice Example Fee"], [400, "$5.00", "r"]]] : [])];
+  const pages = boilerplate ? [p1, work, p3, p4, privacy, [[[200, "PAGE INTENTIONALLY LEFT BLANK"]]]] : [p1, p3, p4];
+  return pagesPdf(pages.map(layout), 9);
 }
 
 // The 8-file deal of packet-e2e: [name, PDF text] in upload order.
@@ -49,4 +85,4 @@ function deal() {
   return [["application.pdf", textPdf(APP)], ["voided-check.pdf", textPdf(CHECK)], ["license.pdf", textPdf(ID)], ["contract.pdf", textPdf(MCA)],
     ["ar-aging.pdf", textPdf(AR)], ["statement-2026-09.pdf", sep.pdf], ["statement-2026-10.pdf", oct.pdf], ["statement-2026-11.pdf", nov.pdf]];
 }
-module.exports = { pagesPdf, textPdf, APP, CHECK, ID, MCA, AR, statementPdf, deal };
+module.exports = { pagesPdf, textPdf, APP, CHECK, ID, MCA, AR, statementPdf, wheatlandPdf, deal };

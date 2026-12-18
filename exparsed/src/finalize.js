@@ -1446,8 +1446,10 @@ function lgIntegrity(L){
       var sk=Object.keys(S.sections||{}).filter(isK); if(sk.length!==1 || keys.indexOf(sk[0])<0) return;
       var e=S.sections[sk[0]], own=(byKey[sk[0]]||[]).reduce(function(a,r){ return a+r.cents; },0);
       if(own===e.total) return;
-      var dr=L.rows.filter(function(r){ return r.kind===kd && keys.indexOf(r.section)>=0; }), dt=dr.reduce(function(a,r){ return a+r.cents; },0);
-      var others=Object.keys(byKey).filter(function(k){ return isK(k) && k!==sk[0]; });
+      // a fee section the summary prints apart as its service charge is not part of the direction's line
+      var apart=function(k){ return k==='fee' && S.serviceCharge!=null; };
+      var dr=L.rows.filter(function(r){ return r.kind===kd && keys.indexOf(r.section)>=0 && !apart(r.section); }), dt=dr.reduce(function(a,r){ return a+r.cents; },0);
+      var others=Object.keys(byKey).filter(function(k){ return isK(k) && k!==sk[0] && !apart(k); });
       if(others.length && others.every(function(k){ return !S.sections[k]; }) && dt===e.total && (e.count==null || dr.length===e.count)) dirCover[sk[0]]=[sk[0]].concat(others);
     });
     var covered=[].concat.apply([], Object.keys(dirCover).map(function(k){ return dirCover[k].slice(1); }));

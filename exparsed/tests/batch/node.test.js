@@ -171,6 +171,25 @@ const CASES = {
   t("cli: unknown, repeated, combined or misplaced flags and missing files exit 2 with usage", usage.every((r) => r.status === 2 && /^usage:/.test(r.stderr) && r.stdout === ""), usage.map((r) => r.status));
   const bad = [run1("--full-pack", path.join(tmp, "missing.csv")), run1("--full-pack", fd), run1("--full-pack", ...dups)];
   t("cli: missing, unsupported and duplicate-name inputs exit 1, stdout empty, duplicates unnamed", bad.every((r) => r.status === 1 && r.stdout === "" && /^parse-ledger: /.test(r.stderr)) && !/statement\.pdf/.test(bad[2].stderr), bad.map((r) => r.status));
+  // 4j. A Glacier-family statement (S.wheatlandPdf, the layout of tests/edge.js E-WHEAT) verifies, so its ledger carries no Markdown,
+  //     and the CLI agrees with the API. Unverified, its ledger Markdown leaves out the bank's boilerplate pages (a balancing worksheet,
+  //     a privacy notice, a blank page) but keeps one with a dated amount; converted keeps every page.
+  const wp = (o) => ({ name: "w.pdf", data: buf(S.wheatlandPdf(o)) }), fw = at("cli", "wheat.pdf", buf(S.wheatlandPdf()));
+  const wcli = run1("--full-pack", fw), wcliF = wcli.status === 0 ? JSON.parse(wcli.stdout) : null, wapi = wcliF && await PL.parseFullPack([fw], { asOf: wcliF.dealPacket.asOf });
+  t("wheatland: a Glacier-family statement verifies with no ledger Markdown; CLI --full-pack equals parseFullPack",
+    wcli.status === 0 && wapi.ledger.files[0].status === "verified" && wapi.ledger.files[0].markdown === undefined && norm(wcliF) === norm(wapi), [wcli.status, wapi && wapi.ledger.files[0].status]);
+  const wmd = async (o, redact) => { const F = await PL.parseFullPack([wp(o)], { redact }); return { status: F.ledger.files[0].status, led: F.ledger.files[0].markdown, conv: F.converted.files[0].markdown }; };
+  const BOILER = /How to Balance|PERSONAL\s+INFORMATION|INTENTIONALLY LEFT BLANK/;
+  const wrec = (await C.readRecords("w.pdf", new File([buf(S.wheatlandPdf({ broken: true }))], "w.pdf"), {})).recs[0][0];
+  for (const redact of [false, true]) {
+    const w = await wmd({ broken: true }, redact), bare = await wmd({ broken: true, boilerplate: false }, redact);
+    t(`fallback Markdown (redact ${redact}): boilerplate pages left out, the rest equal to the same statement printed without them; converted keeps every page`,
+      w.status === "breaks" && w.led === bare.conv && !BOILER.test(w.led) && /How to Balance/.test(w.conv) && /PERSONAL\s+INFORMATION/.test(w.conv) && /INTENTIONALLY LEFT BLANK/.test(w.conv)
+      && (redact ? /\[REDACTED\]/.test(w.led) && w.conv.split("\n")[0] === w.led.split("\n")[0] : w.conv === C.fileMarkdown(wrec)),
+      [w.status, w.led === bare.conv, BOILER.test(w.led), BOILER.test(w.conv), redact ? /\[REDACTED\]/.test(w.led) : w.conv === C.fileMarkdown(wrec)]);
+  }
+  const wd = await wmd({ broken: true, datedNotice: true }, false);
+  t("fallback Markdown: a notice page with a dated amount on it is kept", /PERSONAL\s+INFORMATION/.test(wd.led) && !/How to Balance/.test(wd.led), [/PERSONAL/.test(wd.led), /How to Balance/.test(wd.led)]);
   // 5. Account identity is not the display name; names are checked prototype-safe and bare (S1 amendment). Synthetic only.
   const stmtIn = (name, m, open, member) => ({ name, data: buf(S.statementPdf(2026, m, open, { member }).pdf) });
   const rowsOf = (L) => L.files.reduce((n, f) => n + (f.rows || []).length, 0);
