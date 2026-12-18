@@ -1381,3 +1381,80 @@ print((r10.length===2 && r10[0].cents===263887 && r10[0].desc==='1056' && r10[1]
   if(!P || P.feePeriod!==3500) res.push('fee line '+JSON.stringify(P));
   print((res.length?'FAIL ':'PASS ')+'E-BOUNDS adversarial inputs < 100 ms; tables, separators, dates and fees read as before'+(res.length?'  '+res.join('; '):''));
 })();
+// A Glacier-family layout (Wheatland): summary counts in parentheses, a separate Service Charge and Interest Paid, a page-1
+// "Service Charge Breakdown" above "Credit Transactions", "Debit Transactions" listing electronic checks as "CHECK <number>",
+// a two-across "SUMMARY BY CHECK NUMBER" that lists those checks again with the paper ones, three-across "Daily Balance",
+// then pages of check and deposit-slip images captioned under a spaced "Date Check No Amount" header. The text layer runs
+// adjacent cells together ("$100.0010/15", "AmountDate") while the items stay apart. All synthetic.
+(function(){
+  var G=function(text, items){ return { text:text, y:0, items:items }; };   // a line whose text runs cells together
+  var r=function(d, desc, amt){ return L([at(d,36),at(desc,63),at(amt,576-amt.length*5)]); };
+  var hdr=function(){ return L([at('Date',36),at('Description',63),at('Amount',542)]); };
+  var cell=function(c, x){ var out=[at(c[0],x)]; if(c[1]) out.push(at(c[1],x+98)); if(c[2]) out.push(at('*',x+123)); out.push(at(c[3],x+252-c[3].length*5)); return out; };
+  // a blank check number leaves the amount against the next column's date: "10/25 $40.0010/22 2002003 * $75.00"
+  var two=function(a, b){ var t=function(c){ return c[0]+(c[1]?' '+c[1]:'')+(c[2]?' *':'')+' '+c[3]; }; return G(t(a)+(b ? (a[1]?' ':'')+t(b) : ''), cell(a,36).concat(b?cell(b,324):[])); };
+  var regHdr=function(){ return G('Date Check No AmountDate Check No Amount', [at('Date',36),at('Check No',119),at('Amount',254),at('Date',324),at('Check No',407),at('Amount',542)]); };
+  // o: { sc: service charge row and summary line, intr: interest paid, scSum: summary service charge figure, regAfter: a headed
+  // "Checks Paid" register after the daily balances (one more check), images: check-image pages, scWire: a second "Service
+  // Charge" debit of $3.00 that Checks/Debits counts, so the rows named "Service Charge" no longer add up to the summary's line }
+  function wheat(o){
+    o=o||{};
+    var sc=o.sc!==false, intr=o.intr||0, scAmt=sc?1200:0, chk=[  // [date, number, out of sequence, amount]
+      ['10/08','2002001',true,'$250.00'], ['10/15','2002002',false,'$100.00'], ['10/15','2002002',false,'$100.00'],
+      ['10/20','1001',false,'$300.00'], ['10/22','2002003',true,'$75.00'], ['10/25','',false,'$40.00'] ];
+    var cr=[['10/05','Deposit Example Customer','$2,000.00'], ['10/12','Mobile Deposit Example','$1,000.00']];
+    if(intr) cr.push(['10/31','Interest Paid','$'+(intr/100).toFixed(2)]);
+    var crTot=300000+intr, dbTot=142500+(o.regAfter?1000:0)+(o.scWire?1500:0), end=100000+crTot-dbTot-(o.scWire?0:scAmt), $=function(c){ return '$'+(c/100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g,','); };
+    var p1=[ L([at('Statement Dates 10/01/26 to 10/31/26 (31 Days)',36)]), L([at('Primary Account - 0099',36)]),
+      L([at('Beginning Balance',50),at('$1,000.00',239),at('Minimum Balance',320),at('$900.00',518)]),
+      L([at('Deposits/Credits ('+cr.length+')',50),at($(crTot),244),at('Average Balance',319),at('$2,500.00',518)]),
+      L([at('Checks/Debits ('+(o.regAfter?9:o.scWire?10:8)+')',49),at($(dbTot),244)]),
+      L([at('Service Charge',49),at($(scAmt),264)]), L([at('Interest Paid',49),at($(intr),269)]), L([at('Ending Balance',49),at($(end),234)]) ];
+    if(sc) p1.push(L([at('Service Charge Breakdown',36)]), hdr(), r('10/31','Monthly Maintenance Fee $12','$12.00'));
+    p1.push(L([at('Credit Transactions',63)]), hdr()); cr.forEach(function(c){ p1.push(r(c[0],c[1],c[2])); });
+    var p2=[ L([at('Debit Transactions',63)]), hdr(), r('10/06','ACH Debit Example Supply Co','-$500.00'),
+      L([at('10/08',36),at('CHECK',63),at('2002001 Example Payee One',117),at('-$250.00',544)]),
+      L([at('10/15',36),at('CHECK',63),at('2002002 Example Payee Two',117),at('-$100.00',544)]) ];
+    if(sc) p2.push(r('10/31','Service Charge','-$12.00'));
+    if(o.scWire) p2.push(r('10/31','Service Charge','-$3.00'));
+    p2.push(L([at('SUMMARY BY CHECK NUMBER',36)]), regHdr(), two(chk[0],chk[1]), two(chk[2],chk[3]), two(chk[5],chk[4]),
+      G('* Indicates a skip in check numbers', [at('* Indicates a skip in check numbers',324)]));
+    var p3=[ regHdr(), two(['10/27','1002',true,'$60.00']) ];   // the list runs onto the next page with no heading
+    var dly=[['10/05',300000],['10/06',250000],['10/08',225000],['10/12',325000],['10/15',305000],['10/20',275000],['10/22',267500],['10/25',263500],['10/27',257500]];
+    if(sc || intr) dly.push(['10/31',end]);
+    p3.push(L([at('Daily Balance',36)]), G('Date AmountDate AmountDate Amount', [at('Date',36),at('Amount',158),at('Date',228),at('Amount',350),at('Date',420),at('Amount',542)]));
+    for(var i=0;i<dly.length;i+=3) p3.push(G(dly.slice(i,i+3).map(function(d){ return d[0]+' '+$(d[1]); }).join(''), [].concat.apply([], dly.slice(i,i+3).map(function(d, j){ return [at(d[0],36+192*j),at($(d[1]),192+192*j-$(d[1]).length*5)]; }))));
+    if(o.regAfter) p3.push(L([at('Checks Paid',36)]), L([at('Date',36),at('Check No',119),at('Amount',254)]), L([at('10/28',36),at('1003',134),at('$10.00',258)]));
+    var pages=[{ hasText:true, lines:p1 }, { hasText:true, lines:p2 }, { hasText:true, lines:p3 }];
+    if(o.images!==false){
+      var ih=function(){ return L([at('Date',81),at('Check No',148),at('Amount',219),at('Date',346),at('Check No',412),at('Amount',484)]); };
+      // two deposit slips side by side read like two day-end balances
+      pages.push({ hasText:true, lines:[ ih(), L([at('10/05/26',81),at('$2,000.00',209),at('10/12/26',346),at('$1,000.00',474)]),
+        ih(), L([at('10/20/26',81),at('1001',148),at('$300.00',219),at('10/27/26',346),at('1002',412),at('$60.00',485)]) ]});
+    }
+    return lgBuild({ type:'pdf', name:'wheat.pdf', pages:pages });
+  }
+  var show=function(X){ return JSON.stringify([X.status, X.rows.length, (X.checks||[]).filter(function(c){ return c.result!=='pass'; }).map(function(c){ return c.check+': '+c.detail; })]); };
+  var n=function(X, f){ return X.rows.filter(f).length; }, sec=function(k){ return function(r){ return r.section===k; }; };
+  var X=wheat();
+  print((X.status==='verified' && n(X, function(r){ return r.kind==='credit'; })===2 && !X.rows.some(function(r){ return r.mixed; }) ? 'PASS ' : 'FAIL ')
+    +'E-WHEAT1 "Credit Transactions" under a page-1 "Service Charge Breakdown" are credits, not a combined table  '+show(X));
+  print((X.status==='verified' && n(X, sec('chk'))===5 && n(X, sec('wd'))===3 ? 'PASS ' : 'FAIL ')
+    +'E-WHEAT2 "SUMMARY BY CHECK NUMBER" two across: "*", a blank number, glued cells and a headless continuation page  '+show(X));
+  var d=X.daily||{};
+  print((X.status==='verified' && X.rows.length===11 && d['2026-10-05'] && d['2026-10-05'].cents===300000 && d['2026-10-12'].cents===325000 ? 'PASS ' : 'FAIL ')
+    +'E-WHEAT3 image captions after the daily balances are no rows and no day-end balances  '+show(X));
+  var c15=X.rows.filter(function(r){ return r.section==='chk' && r.cents===10000; }).length, nums=X.rows.filter(sec('chk')).map(function(r){ return (String(r.desc).match(/\d+/)||[''])[0]; }).sort().join();
+  print((X.status==='verified' && c15===1 && nums===',1001,1002,2002002,2002003' ? 'PASS ' : 'FAIL ')
+    +'E-WHEAT4 a check listed under debits and in the summary counts once, one for one; paper and summary-only checks stay  '+show(X)+' '+nums);
+  var S=X.summary||{}, N=wheat({ sc:false }), V=wheat({ scWire:true }), fee=X.rows.filter(sec('fee'));
+  print((X.status==='verified' && fee.length===1 && fee[0].cents===1200 && S.serviceCharge===1200 && S.sections.dep && S.sections.dep.count===2 && S.sections.wd && S.sections.wd.count===8
+    && N.status==='verified' && !N.rows.some(sec('fee')) && N.summary.serviceCharge==null && V.status==='verified' && !V.rows.some(sec('fee')) ? 'PASS ' : 'FAIL ')
+    +'E-WHEAT5 the "Service Charge" row ties the summary\'s own line; "(n)" counts read; a month with none, or with rows that do not add up to it, stays as debits  '+show(X)+' '+show(N)+' '+show(V));
+  var H=wheat({ regAfter:true, sc:false, images:false });
+  print((H.status==='verified' && H.rows.some(function(r){ return r.section==='chk' && r.cents===1000; }) ? 'PASS ' : 'FAIL ')
+    +'E-WHEAT6 a headed "Checks Paid" register after the daily balances still reads as checks  '+show(H));
+  var I=wheat({ intr:125 });
+  print((I.status==='verified' && n(I, function(r){ return r.kind==='credit'; })===3 && I.summary.interestPaid===125 ? 'PASS ' : 'FAIL ')
+    +'E-WHEAT7 interest paid on this layout rolls forward  '+show(I));
+})();

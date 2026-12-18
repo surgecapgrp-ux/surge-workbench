@@ -211,6 +211,11 @@ function lgSectionOf(text){
   // ConnectOne / United Bank's "Checks Posted": a register (date, number, amount, three across)
   // of checks the Debits list again one by one
   if(/^CHECKS POSTED$/.test(u)) return { key:'chk', kind:'debit', label:t, register:true };
+  // Glacier-family banks (Wheatland) head the activity "Credit Transactions" / "Debit Transactions" and
+  // their check list "SUMMARY BY CHECK NUMBER" (two across, page-1 "Service Charge Breakdown" above them)
+  if(/^CREDIT TRANSACTIONS$/.test(u)) return { key:'dep', kind:'credit', label:t };
+  if(/^DEBIT TRANSACTIONS$/.test(u)) return { key:'wd', kind:'debit', label:t };
+  if(/^SUMMARY BY CHECK NUMBER$/.test(u)) return { key:'chk', kind:'debit', label:t };
   // Valley National's "CHECKS IN ORDER": the checks the transactions list already ("01/02 CHECK 1445 -$2,215.00")
   if(/^CHECKS IN ORDER$/.test(u)) return { key:'chk', kind:'debit', label:t, register:true };
   // the captions under the bank's pictures of the period's checks and deposit slips ("05/04/2026
@@ -847,6 +852,9 @@ function lgParseColumnar(pages, opts){
         // a daily-balance table that runs onto a page with only its column header ("Date | Balance $"
         // three across -- Coastal States Bank) opens one again
         if(/^(?:DATE\s+(?:ENDING\s+|DAILY\s+)?BALANCE\s*\$?\s*){2,}$/i.test(lgNorm(text))) return openSection({ key:'daily', kind:'daily' });
+        // the same header under the daily balances captions the check and deposit-slip images (Wheatland):
+        // its date-and-amount captions are neither checks nor day-end balances
+        if(lgCheckRegisterHeader(text) && sec && sec.key==='daily') return openSection({ key:'images', kind:'images', label:'(check images after the daily balances)' });
         if(lgCheckRegisterHeader(text) && !(sec && (sec.key==='chk' || sec.kind==='images'))) return openSection({ key:'chk', kind:'debit', label:'(checks; heading not read)', register:true, noHeading:true });
         var H=lgColumnHeader(items, text, !sec);
         // the second line of a two-line header that names no date or description column of its own
@@ -923,6 +931,7 @@ function lgParseColumnar(pages, opts){
           var mm0=items.filter(function(it){ return lgIsMoney(it.s); })[0], left0=items.filter(function(it){ return it.x<mm0.x; });
           var lab0=left0.filter(function(it){ return !/^\d+$/.test(it.s.trim()) && it.s.trim()!=='$'; }).map(function(it){ return it.s; }).join(' '), k0=lab0&&lgSummaryKey(lab0);
           if(k0 && k0!=='beg' && k0!=='end'){ var cn0=left0.filter(function(it){ return /^\d+$/.test(it.s.trim()); }).map(function(it){ return +it.s.trim(); })[0];
+            if(cn0==null) cn0=lgSummaryCount(lab0);   // "Deposits/Credits (37)"
             lgSetSummarySection(summary, k0, lgNorm(lab0), cn0, Math.abs(lgCents(mm0.s))); return true; }
         }
         if(!sec){ why='outside any recognised transaction section'; return false; }
@@ -1301,6 +1310,16 @@ function lgDropRecapChecks(rows, summary){
   rows=rows.filter(function(r){ return !(r.caption && realK[capKey(r)]); });
   rows.forEach(function(r){ delete r.caption; });
   rows.forEach(function(r){ delete r.register; });
+  // A check list where only some entries repeat a "CHECK <number>" debit (Wheatland: electronic checks
+  // list under Debit Transactions too, paper checks only in the list) drops each repeat one for one,
+  // keyed on date, amount and number: two identical checks the same day need two matching debits.
+  var pool={}, rk=function(r, n){ return (r.iso||r.mmdd)+'|'+r.cents+'|'+n; };
+  rows.forEach(function(r){ var m=r.section!=='chk' && r.kind==='debit' && String(r.desc||'').match(/^CHECK\s*#?\s*0*(\d+)/i); if(m){ var k=rk(r, m[1]); pool[k]=(pool[k]||0)+1; } });
+  rows=rows.filter(function(r){ if(r.section!=='chk') return true; var n=(String(r.desc||'').match(/(\d+)/)||[])[1], k=rk(r, n?String(+n):''); if(pool[k]){ pool[k]--; return false; } return true; });
+  // A debit printed as just "Service Charge" that adds up to the summary's separate service charge
+  // line is that line's row (fee), not one of the summary's Checks/Debits.
+  var scRows=rows.filter(function(r){ return r.kind==='debit' && r.section!=='chk' && r.section!=='fee' && /^Service Charge$/i.test(String(r.desc||'').trim()); });
+  if(summary.serviceCharge!=null && scRows.length && scRows.reduce(function(a,r){ return a+r.cents; },0)===summary.serviceCharge) scRows.forEach(function(r){ r.section='fee'; });
   if(summary.sections.chk && !rows.some(function(r){ return r.section==='chk'; })){
     rows.filter(isChk).map(function(r){ return r.section; }).filter(function(k,i,a){ return a.indexOf(k)===i; }).forEach(function(k){
       var sk=summary.sections[k]; if(sk && sk.total===secTot(k)) return;

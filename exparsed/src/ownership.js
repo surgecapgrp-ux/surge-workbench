@@ -337,7 +337,7 @@ function lgLedgerExport(list, opts){
       if((L.rows||[]).some(function(r){ return r.mixed; })) out.combinedTable=true;
       if(L.status!=='verified' && L.unclaimed && L.unclaimed.length) out.unclaimedLines=L.unclaimed.slice(0,50).map(function(u){ return 'p'+u.page+'|'+u.why+'|'+lgDescOut(u.text, O).replace(/\|/g,'/'); });
       out.rows=rows.map(function(r){ return lgRowStr(r, O); });
-      if(L.status!=='verified') out.markdown=fileMarkdownFinal(f, O.redact);
+      if(L.status!=='verified') out.markdown=fileFallbackMarkdown(f, O.redact);
       return out;
     })
   };
