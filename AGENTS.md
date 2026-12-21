@@ -13,7 +13,14 @@ Underwriters decide real advances from these numbers, so every material claim mu
 
 ## Deploys
 
-Vercel is connected to this repo. Every PR gets a Preview deployment, and **every merge to `main` deploys to Production**. Until the owner changes that, the SCOS does not merge here. Every PR waits for the owner.
+Vercel is connected to this repo. Every PR gets a Preview deployment, and **every merge to `main` deploys to Production**.
+
+The owner has authorized the SCOS to merge here even though a merge deploys to Production. In this repo, this replaces the shared rule below that a PR which could start a deploy waits for the owner. The SCOS merges only under these conditions:
+
+- The `check`, `Vercel` and `Browser tests` checks all pass, and the branch is up to date with `main`.
+- A tool other than the one that wrote the PR has reviewed it (see "Review and approval" below).
+- After each merge, the SCOS confirms that the Production deployment is READY and gives the owner the live URL, https://surge-workbench.vercel.app.
+- If a Production deployment fails, the SCOS tells the owner right away and merges nothing else until the owner says to.
 
 ## Checks
 
