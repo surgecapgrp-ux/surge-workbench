@@ -9,7 +9,8 @@ exparsed/mac_ocr
 .private-fixtures/
 
 # Local assistant tools and design review output
-/.claude/
+/.claude/*
+!/.claude/skills/
 /.impeccable/*
 !/.impeccable/design-full.md
 !/.impeccable/design.json
@@ -28,3 +29,4 @@ exparsed/mac_ocr
 # Vercel (static exparsed deploy)
 .vercel/
 .vercel-static/
+.venv/
