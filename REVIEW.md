@@ -7,7 +7,7 @@ You are reviewing a PR that a different tool wrote. Your review counts as approv
 - A wrong underwriting figure: revenue, exclusions, stack, capacity or return chains that differ from what the source rows support. Ask for the statement row or ledger input that produces the wrong figure.
 - A claim in the report that no longer traces to a source row, or that states merchant intent.
 - A weakened integrity pin, hash or Content Security Policy, or a new download that isn't pinned.
-- Anything that commits non-synthetic data, keys or internal details. This repo is public.
+- Anything that commits non-synthetic data, keys or internal details. This repo was public and may be again.
 - Anything that changes what deploys to Production, such as `vercel.json` or `.vercelignore`.
 
 ## Blocking findings

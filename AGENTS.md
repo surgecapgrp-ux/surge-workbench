@@ -8,7 +8,7 @@ Underwriters decide real advances from these numbers, so every material claim mu
 
 ## What can't be undone here
 
-- **This repo is public.** Anything committed is public for good, even after it's removed. Never commit merchant statements, real figures, API keys or internal details. Use only the synthetic fixtures.
+- **This repo was public until 2026-12-21** and may be made public again. Anything committed while it was public may already be copied. Write every commit as if it were public: no merchant statements, real figures, API keys or internal details, and only the synthetic fixtures.
 - **A merge to `main` deploys to Production** (see Deploys).
 
 ## Deploys

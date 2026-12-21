@@ -22,7 +22,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      # Public repo: it cannot call the private agent-standards workflow, so the same steps are inline.
+      # Inline rather than the agent-standards reusable workflow: this repo was public, and a public repo cannot call a private workflow.
       - run: bash scripts/check.sh
 
   browser:

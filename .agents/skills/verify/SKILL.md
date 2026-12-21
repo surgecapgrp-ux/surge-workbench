@@ -28,4 +28,4 @@ For the automated version, run `npm ci && npx playwright install chromium && npm
 ## Gotchas
 
 - An edited Python module or inline script changes its hash. The page then refuses to load it until you update the SHA-256 in `workbench/exparsed/index.html`. The unit tests print the expected value.
-- Use only the synthetic samples. This repo and its Preview deployments are public.
+- Use only the synthetic samples. Treat the repo and its Preview deployments as public.
