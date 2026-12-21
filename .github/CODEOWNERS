@@ -1,0 +1,18 @@
+# Files that decide what passes, and risky paths. All agents share this one account,
+# so this marks the files for the reviewer; it does not require a review.
+/scripts/check.sh @surgecapgrp-ux
+/.github/ @surgecapgrp-ux
+/AGENTS.md @surgecapgrp-ux
+/REVIEW.md @surgecapgrp-ux
+/.gitignore @surgecapgrp-ux
+/vercel.json @surgecapgrp-ux
+/.vercelignore @surgecapgrp-ux
+/docs/pyodide-0.27.2.sha256 @surgecapgrp-ux
+/docs/underwriting-guide.md @surgecapgrp-ux
+/workbench/tests/ @surgecapgrp-ux
+/workbench/e2e/ @surgecapgrp-ux
+/workbench/exparsed/underwriting-sources.json @surgecapgrp-ux
+/workbench/underwriting/ @surgecapgrp-ux
+/exparsed/underwriting/ @surgecapgrp-ux
+/exparsed/tests/ @surgecapgrp-ux
+/review-desk/tests/ @surgecapgrp-ux
