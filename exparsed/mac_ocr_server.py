@@ -62,6 +62,9 @@ _LOCAL_ORIGIN_RE = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)
 # The Host header must name this Mac too: after DNS rebinding a page at attacker.example is same-origin, so its
 # GETs carry no Origin, but its Host header still names attacker.example (security re-review 2026-11-09, finding 1).
 _LOCAL_HOST_RE = re.compile(r"^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$")
+# The empty tag in exparsed.html that _page fills with this server's address, so the page's Mac OCR default is
+# the server it came from, whatever its --port.
+PAGE_SERVER_TAG = b'<meta name="mac-ocr-server" content="">'
 TEMP_PREFIX = "macocr_"
 # The longest one helper answer may take. A page reads in ~0.2 s and the helper stops its re-reads at 45 s,
 # so a helper silent this long is stalled: it is killed (the next request starts a fresh one), so a stuck
@@ -288,6 +291,9 @@ def make_handler(worker, store):
             except OSError:
                 self._json(404, {"error": {"message": "exparsed.html is not in " + HERE}})
                 return
+            # the bound port, never the Host header: nothing a request says reaches the page
+            own = PAGE_SERVER_TAG.replace(b'""', b'"http://127.0.0.1:%d"' % self.server.server_address[1])
+            body = body.replace(PAGE_SERVER_TAG, own, 1)
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
