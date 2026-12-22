@@ -1270,6 +1270,19 @@ print((r10.length===2 && r10[0].cents===263887 && r10[0].desc==='1056' && r10[1]
   print((X.cls==='printout' && X.status==='verified' && lgAcct4(X)==='4321' && pend.length===2 && posted.length===4 && posted.every(function(r){ return /^2026-10-\d\d$/.test(r.date); })
     && lgFindAccount('Account\n...4321')==='****4321' ? 'PASS ' : 'FAIL ')+'E-WFPR online printout: dotted account mask, pending and authorized kept pending, posted verified  '+JSON.stringify([X.cls, X.status, lgAcct4(X), pend.length, posted.length]));
 })();
+// An item dated after the last printed day-end is in it only when no business day comes between
+(function(){
+  function X(item, last){ return fin(lgParseColumnar([{ hasText:true, lines:[ L([at('Statement Period 10/01/2026 through 10/31/2026',300)]),
+    L([at('Beginning Balance',40),A('1,000.00')]), L([at('Ending Balance',40),A('1,400.00')]),
+    L([at('Deposits',40)]), L([at('Date',40),at('Description',100),A('Amount')]), L([at('10/05/2026',40),at('Deposit',100),A('500.00')]),
+    L([at('Withdrawals',40)]), L([at('Date',40),at('Description',100),A('Amount')]), L([at(item,40),at('MCA PAYMENT',100),A('100.00')]),
+    L([at('Daily Balance',40)]), L([at('Date',40),at('Balance',140)]), L([at('10/05/2026',40),at('1,500.00',140)]), L([at(last,40),at('1,400.00',140)]) ]}])); }
+  function day(x){ return x.checks.filter(function(k){ return /^daily roll-forward/.test(k.check); }).map(function(k){ return k.result; }).join(); }
+  // 10/30/2026 is a Friday; 10/12/2026 is a bank holiday (a Monday)
+  [['10/31/2026','10/30/2026','pass'],['10/12/2026','10/09/2026','pass'],['10/20/2026','10/13/2026','break'],['10/13/2026','10/09/2026','break'],['10/26/2026','10/23/2026','break']].forEach(function(c){
+    var x=X(c[0], c[1]), got=day(x);
+    print((got===c[2] && (x.status==='verified')===(c[2]==='pass') ? 'PASS ' : 'FAIL ')+'E-LASTDAY item '+c[0]+', last day-end '+c[1]+': '+c[2]+'  '+JSON.stringify([x.status, got])); });
+})();
 // A check image's caption after the daily balances ("No Check Image Available", "#0 10/20/2026 $1,234.56") is no day-end
 // balance. All synthetic.
 (function(){

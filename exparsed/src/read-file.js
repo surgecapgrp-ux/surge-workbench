@@ -21,7 +21,7 @@ function readFileContent(file){
 // One child { name, content } per account (lgSplitAccounts), or null for a single account.
 // pages: the pages to split (the text layer, or Mac OCR's pages with ocr holding the OCR fields).
 function lgAccountChildren(c, name, pages, ocr){
-  var parts=null; try{ parts=lgSplitAccounts(pages) || lgSplitStatements(pages); }catch(e){ parts=null; }
+  var parts=null; try{ pages=lgNormPages(pages); if(ocr) pages=lgOcrRepair(pages); parts=pages; parts=lgSplitAccounts(pages) || lgSplitStatements(pages); }catch(e){ parts=null; }
   if(!parts) return null;
   return parts.map(function(p){
     var k=Object.assign({}, c, { children:undefined, _splitGroup:c, splitFrom:name, splitLabel:p.label, splitOf:parts.length },
