@@ -60,6 +60,25 @@ later('nor one that names another item than the first reading', sharp(named('ACM
 [0,1].forEach(function(k){ later('the name the first reading has settles it'+(k?', in the other order':''), sharp(named('ACME SUPPLY','180.00'), k?[named('ACME SUPPLY','100.00'), named('ACME FUNDING','100.00')]:[named('ACME FUNDING','100.00'), named('ACME SUPPLY','100.00')]), function(r){ return !!r && /SUPPLY/.test(lines(r).join()) || lines(r); }); });
 later('a letter misread is no other name', sharp(named('ACNE FUNDlNG','180.00'), [named('ACME FUNDING','100.00'), named('ACME FUNOING','100.00')]), function(r){ return !!r && /ACME FUNDING/.test(lines(r).join()) || lines(r); });
 later('a name where the first reading had none is taken', sharp(named('ACH DEBIT','180.00'), [named('ACH DEBIT ACME FUNDING','100.00')]), function(r){ return !!r && /ACME FUNDING/.test(lines(r).join()) || lines(r); });
+// checks: [number, date, amount]; bals: daily balances
+function checks(end, list, bals){ return [page([[['TEST COMPANY LLC',100]], [['Statement Period: 01/01/2026 - 01/31/2026',100]], [['Account Number: 1000000001',100]], [['Beginning Balance',100],['1,000.00',1000,true]], [['Ending Balance',100],[end,1000,true]],
+  [['DEPOSITS',100]], [['Date',100],['Description',220],['Amount',1000,true]], m('01/05','Deposit','500.00'), [['CHECKS PAID',100]], [['Check Number',100],['Date',400],['Amount',1000,true]]].concat(list.map(function(c){ return [[c[0],100],[c[1],400],[c[2],1000,true]]; }))
+  .concat(bals ? [[['DAILY ENDING BALANCE',100]], [['Date',100],['Amount',1000,true]]] : [], (bals||[]).map(function(b){ return [[b[0],100],[b[1],1000,true]]; })))]; }
+var TWO=checks('1,300.00', [['1001','01/07','180.00'],['1002','01/17','180.00']]), DAYS=[['01/05','1,500.00'],['01/07','1,400.00'],['01/17','1,300.00']];
+later('(two checks, both figures corrected, each on its own day)', sharp(TWO, [checks('1,300.00', [['1001','01/07','100.00'],['1002','01/17','100.00']])]), function(r){ return !!r && st(r)==='verified'; });
+later('two checks that trade days while their figures are corrected are not taken', sharp(TWO, [checks('1,300.00', [['1001','01/17','100.00'],['1002','01/07','100.00']])]), lines);
+later('nor with daily balances, which hold for both', sharp(checks('1,300.00', [['1001','01/07','180.00'],['1002','01/17','180.00']], DAYS), [checks('1,300.00', [['1001','01/17','100.00'],['1002','01/07','100.00']], DAYS)]), lines);
+// the number of a check names it as a lender's name does
+later('two larger readings with two check numbers: neither is taken', sharp(named('CHECK 101','180.00'), [named('CHECK 102','100.00'), named('CHECK 103','100.00')]), lines);
+later('nor one whose number is not the first reading\'s', sharp(named('CHECK 101','180.00'), [named('CHECK 102','100.00')]), lines);
+later('two numbers where the first reading had none: neither', sharp(named('CHECK','180.00'), [named('CHECK 102','100.00'), named('CHECK 103','100.00')]), lines);
+[0,1].forEach(function(k){ later('the number the first reading has settles it'+(k?', in the other order':''), sharp(named('CHECK 101','180.00'), k?[named('CHECK 101','100.00'), named('CHECK 102','100.00')]:[named('CHECK 102','100.00'), named('CHECK 101','100.00')]), function(r){ return !!r && /CHECK 101/.test(lines(r).join()) || lines(r); }); });
+later('a third reading does not settle two that disagree', sharp(named('ACME','180.00'), [named('ACME FUNDING','100.00'), named('ACME SUPPLY','100.00'), named('ACME FUNDING','100.00')]), lines);
+// a line the first reading lost, read in two sizes a little apart on the page
+t('two names for a line the first reading lost are one line in doubt, wherever it stands', [0,1,2,3,4,5].every(function(k){
+  function pg(ls){ return [{ lines:ls.map(function(l){ return { y:l[1], items:[{ s:l[0] }], text:l[0] }; }) }]; }
+  var c=lgLargerLines(pg([['01/05 Deposit 500.00',700]]), [pg([['01/07 ACME FUNDING 100.00',600+k]]), pg([['01/07 ACME SUPPLY 100.00',601.5+k]])]); return c.length===1 && c[0].unsure && c[0].votes===2; }), null);
+t('the dates of a line, in every form', ['01/07 Rent','2026-01-07 Rent','Jan 7 Rent','JAN07 Rent','7 Jan 2026 Rent','ACH 07 Jan','1001 01/07/26 5.00'].every(function(x){ var d=lgLineDates({ items:[{ s:x }] }); return d.length===1 && d[0].md==='1/7'; }) && !lgLineDates({ items:[{ s:'MARKET 5 1,234.56' }] }).length, ['Jan 7 Rent','7 Jan 2026 Rent','ACH 07 Jan'].map(function(x){ return lgLineDates({ items:[{ s:x }] }); }));
 // (the date after a check's number)
 function chkOf(d, a){ return [page([[['TEST COMPANY LLC',100]], [['Statement Period: 01/01/2026 - 01/31/2026',100]], [['Account Number: 1000000001',100]], [['Beginning Balance',100],['1,000.00',1000,true]], [['Total Deposits',100],['500.00',1000,true]], [['Total Checks',100],['100.00',1000,true]], [['Ending Balance',100],['1,400.00',1000,true]],
   [['DEPOSITS',100]], [['Date',100],['Description',220],['Amount',1000,true]], m('01/05','Deposit','500.00'), [['CHECKS PAID',100]], [['Check Number',100],['Date',400],['Amount',1000,true]], [['1001',100],[d,400],[a,1000,true]]])]; }

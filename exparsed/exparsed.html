@@ -12173,9 +12173,22 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // line whose date or figures came out differently is a candidate. A candidate line is kept only when the
     // statement then adds up in full, so the bank's own totals choose between the readings, never their size:
     // read whole, the larger images lose lines the first reading had.
-    function lgLineFigures(l){ return ((l.items||[]).map(function(i){ return i.s; }).join(' ').match(/\d[\d,]*\.\d\d|\b\d{1,2}[\/-]\d{1,2}\b/g)||[]).map(function(t){ return t.replace(/,/g,''); }).sort().join(' '); }
-    // The words of a line that name its item (a lender, a shop), without its date, figures and general words
-    function lgLineNames(l){ return lgItemWords({ desc:(l.items||[]).map(function(i){ return i.s; }).join(' ').trim().replace(/^[A-Za-z]{3,9}\.? ?\d{1,2}\b/,' ').replace(/\$?\d[\d,]*\.\d\d/g,' ') }).w; }
+    function lgLineText(l){ return (l.items||[]).map(function(i){ return i.s; }).join(' ').trim(); }
+    var LG_LINE_MON='(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+    function lgLineDateRe(){ return new RegExp('\\b(20\\d\\d)-(\\d{1,2})-(\\d{1,2})\\b|\\b(\\d{1,2})[\\/-](\\d{1,2})(?:[\\/-](\\d{4}|\\d{2}))?\\b|\\b'+LG_LINE_MON+'\\.? ?(\\d{1,2})(?:,? ?(20\\d\\d))?\\b|\\b(\\d{1,2})[ -]?'+LG_LINE_MON+'\\b(?:[ ,-]{1,2}(20\\d\\d)\\b)?', 'gi'); }
+    // The dates on a line, in order and in any form a row may have (01/07, 2026-01-07, Jan 7, 7 Jan) -> [{ md:'1/7', y }]
+    function lgLineDates(l){ var out=[], re=lgLineDateRe(), t=lgLineText(l), m;
+      while((m=re.exec(t))){ var mo=+(m[2]||m[4]||LG_MONTHS[(m[7]||m[11]||'').toLowerCase()]), dy=+(m[3]||m[5]||m[8]||m[10]), y=m[1]||m[6]||m[9]||m[12]||'';
+        if(mo>=1 && mo<=12 && dy>=1 && dy<=31) out.push({ md:mo+'/'+dy, y:y.slice(-2) }); }
+      return out; }
+    function lgLineFigures(l){ return (lgLineText(l).match(/\d[\d,]*\.\d\d/g)||[]).map(function(t){ return t.replace(/,/g,''); }).concat(lgLineDates(l).map(function(d){ return d.md; })).sort().join(' '); }
+    // What a line says of whose item it is, without its dates, its figures and general words: the names (a lender, a
+    // shop) and the numbers (a check's, a reference)
+    function lgLineItem(l){ var t=lgLineText(l).replace(/\$?\d[\d,]*\.\d\d/g,' ').replace(lgLineDateRe(),' ');
+      return { names:lgItemWords({ desc:t }).w, ids:(t.match(/\d{2,}/g)||[]).map(function(n){ return n.replace(/^0+/,''); }).filter(Boolean) }; }
+    // Whether two readings can be of one item: neither names another, and the numbers of one are all in the other's
+    function lgItemsAgree(A, B){ var few=A.ids.length<=B.ids.length?A.ids:B.ids, more=few===A.ids?B.ids:A.ids;
+      return lgNamesAgree(A.names, B.names) && few.every(function(n){ return more.indexOf(n)>=0; }); }
     // Whether two readings of one line can name the same item: each word of the shorter is in the longer, but for a
     // letter in four misread. Words that name nothing fit any.
     function lgNamesAgree(A, B){
@@ -12190,7 +12203,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // -> [{ page, at, line, votes, unsure }]: at is the line replaced, or -1 for a line the first reading does not have;
     // unsure: the readings name different items there, and the totals cannot tell which one it was
     function lgLargerLines(base, larger){
-      var out=[], seen={};
+      var out=[];
       larger.forEach(function(pages){ pages.forEach(function(hp, pi){ var bl=base[pi] && base[pi].lines; if(!hp || !bl) return;
         (hp.lines||[]).forEach(function(hl){ var sig=lgLineFigures(hl); if(!sig) return;
           var at=-1, best=4; bl.forEach(function(l,i){ var d=Math.abs(l.y-hl.y); if(d<best){ best=d; at=i; } });
@@ -12198,12 +12211,13 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
           if(at<0 && !/\.\d\d/.test(sig)) return;
           // (a figure lost in the code or the noise of the first reading leaves the same digits: compared as text there)
           if(at>=0 && lgLineFigures(bl[at])===sig && !/[A-Za-z]\S*\d\.\d\d|\d\.\d\d\S*[A-Za-z]/.test(bl[at].items.map(function(i){ return i.s; }).join(' '))) return;
-          var k=pi+':'+(at<0?'y'+Math.round(hl.y/6):at)+':'+sig, was=at>=0 ? lgLineNames(bl[at]) : [], own=lgLineNames(hl), fits=lgNamesAgree(was, own), c=seen[k];
-          if(!c){ out.push(seen[k]={ page:pi, at:at, line:Object.assign({}, hl, { larger:true }), votes:1, unsure:!fits }); return; }
-          c.votes++; var had=lgLineNames(c.line), known=was.length>0;
-          // (the first reading settles it when it names one of them)
-          if(known && c.unsure!==!fits){ if(fits){ c.line=Object.assign({}, hl, { larger:true }); c.unsure=false; } return; }
-          if(!lgNamesAgree(had, own)) c.unsure=true; else if(own.length>had.length) c.line=Object.assign({}, hl, { larger:true }); }); }); });
+          var c=out.filter(function(o){ return o.page===pi && o.at===at && o.sig===sig && (at>=0 || Math.abs(o.y-hl.y)<6); })[0]; if(!c) out.push(c={ page:pi, at:at, sig:sig, y:hl.y, read:[] });
+          c.read.push({ line:Object.assign({}, hl, { larger:true }), item:lgLineItem(hl) }); }); }); });
+      out.forEach(function(c){ var was=c.at>=0 ? lgLineItem(base[c.page].lines[c.at]) : { names:[], ids:[] }, size=function(r){ return r.item.names.length+r.item.ids.length; };
+        // (where the first reading names the item, only a reading that agrees with it will do)
+        var fit=c.read.filter(function(r){ return lgItemsAgree(was, r.item); }), use=(fit.length?fit:c.read).slice().sort(function(a,b){ return size(b)-size(a); });
+        c.unsure=!fit.length || use.some(function(a,i){ return use.slice(i+1).some(function(b){ return !lgItemsAgree(a.item, b.item); }); });
+        c.line=use[0].line; c.votes=c.read.length; delete c.read; delete c.sig; delete c.y; });
       return out.sort(function(a,b){ return b.votes-a.votes; });
     }
     function lgWithLines(base, picks){
@@ -12254,23 +12268,27 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     function lgSharpen(f, base, larger, md, tick, over){
       function score(R){ return { all:R, ok:R.filter(function(x){ return x.L.status==='verified'; }).map(function(x){ return x.id; }), gap:R.reduce(function(a,x){ return a+lgGap(x.L); },0), n:R.length }; }
       // The totals say nothing of a row's date: a line that changes one the first reading had needs the daily balances.
-      // (the date at the line's start, in any form a row may have: 01/07, 2026-01-07, Jan 7, 7 Jan)
-      function day(l){ var t=(l.items||[]).map(function(i){ return i.s; }).join(' ').trim(), m=t.match(/^(?:20\d\d-)?(\d{1,2})[\/-](\d{1,2})\b/), w, mo, dy;
-        if(m){ mo=+m[1]; dy=+m[2]; } else if((w=t.match(/^([A-Za-z]{3,9})\.? ?(\d{1,2})\b/))){ mo=LG_MONTHS[w[1].toLowerCase()]; dy=+w[2]; } else if((w=t.match(/^(\d{1,2})[ -]?([A-Za-z]{3,9})\b/))){ mo=LG_MONTHS[w[2].toLowerCase()]; dy=+w[1]; }
-        return mo>=1 && mo<=12 && dy>=1 && dy<=31 ? mo+'/'+dy : null; }
+      // the dates that differ between two readings of a line: [from, to], in the order they are printed
+      function redated(a, b){ var A=lgLineDates(a), B=lgLineDates(b), out=[], left, rest;
+        function same(x, y){ return x.md===y.md && (!x.y || !y.y || x.y===y.y); }
+        if(A.length===B.length){ A.forEach(function(x,i){ if(!same(x, B[i])) out.push([x.md, B[i].md]); }); return out; }
+        rest=B.slice(); left=A.filter(function(x){ for(var i=0;i<rest.length;i++) if(same(x, rest[i])){ rest.splice(i, 1); return false; } return true; });
+        left.forEach(function(x){ if(!rest.length) out.push([x.md]); rest.forEach(function(y){ out.push([x.md, y.md]); }); }); return out; }
       // (and by the rows themselves, wherever the date stands on the line: a day that has fewer rows than before)
       function days(L){ var n={}; ((L&&L.rows)||[]).forEach(function(r){ if(r.date) n[r.date]=(n[r.date]||0)+1; }); return n; }
       // the dates that change in ledger x: [from, to], or [from] where no other day gains a row
       function moves(picks, x, x0){ var was=days(x0), now=days(x), out=[], lost=Object.keys(was).filter(function(d){ return (now[d]||0)<was[d]; }), more=Object.keys(now).filter(function(d){ return now[d]>(was[d]||0); });
         lost.forEach(function(d){ if(!more.length) out.push([d]); more.forEach(function(e){ out.push([d, e]); }); });
-        picks.forEach(function(c){ if(c.at<0) return; var a=day(base[c.page].lines[c.at]), b=day(c.line); if(!a || !b || a===b) return;
-          var to=Object.keys(now).filter(function(d){ return +d.slice(5,7)+'/'+ +d.slice(8)===b; })[0]; out.push(to ? [lgIsoFromMMDD(a, { start:to, end:to }), to] : [a]); });
+        picks.forEach(function(c){ if(c.at>=0) redated(base[c.page].lines[c.at], c.line).forEach(function(m){
+          var to=m[1] && Object.keys(now).filter(function(d){ return +d.slice(5,7)+'/'+ +d.slice(8)===m[1]; })[0]; out.push(to ? [lgIsoFromMMDD(m[0], { start:to, end:to }), to] : [m[0]]); }); });
         return out; }
       function read(picks){ var s=score(lgReadLedgers(f, lgWithLines(base, picks), md)); s.picks=picks; return s; }
       // Daily balances settle a changed date only when one that was there before stands between the two days: any other
       // holds for both. All of them must hold, up to the last row.
       function dated(L, L0, mv){ var D=L.daily||{}, D0=(L0&&L0.daily)||{}, last=Object.keys(D).sort().pop(), c=(L.checks||[]).filter(function(k){ return /^daily roll-forward/.test(k.check); });
         return c.length>0 && c.every(function(k){ return k.result==='pass'; }) && L.rows.every(function(r){ return r.date<=last; })
+          // (two rows that trade days may leave every balance as it was)
+          && !mv.some(function(m){ return m[1] && (m[0]===m[1] || mv.some(function(o){ return o[0]===m[1]; })); })
           && mv.every(function(m){ if(!m[1]) return true; var lo=m[0]<m[1]?m[0]:m[1], hi=lo===m[0]?m[1]:m[0]; return Object.keys(D).some(function(k){ return k>=lo && k<hi && D0[k] && D0[k].cents===D[k].cents; }); }); }
       var s0=read([]), cands=lgLargerLines(base, larger).slice(0, 160), picked=[], now=s0;
       function stands(s){ return s.all.every(function(x, i){ return x.L.status!=='verified' || s0.ok.indexOf(x.id)>=0 || lgProofStands(s0.all[i].L, x.L); }); }
