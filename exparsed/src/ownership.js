@@ -801,16 +801,20 @@ function lgNamesAgree(A, B){
 }
 // -> [{ page, at, line, votes, unsure }]: at is the line replaced, or -1 for a line the first reading does not have;
 // unsure: the readings name different items there, and the totals cannot tell which one it was
+// (closer than this, in points, two lines are one line of the page)
+var LG_LINE_APART=6;
+// Whether two candidates are readings of one printed line: only one of them can be taken
+function lgSameLine(a, b){ return a.page===b.page && a.at===b.at && (a.at>=0 || Math.abs(a.line.y-b.line.y)<LG_LINE_APART); }
 function lgLargerLines(base, larger){
   var out=[];
   larger.forEach(function(pages){ pages.forEach(function(hp, pi){ var bl=base[pi] && base[pi].lines; if(!hp || !bl) return;
     (hp.lines||[]).forEach(function(hl){ var sig=lgLineFigures(hl); if(!sig) return;
-      var at=-1, best=4; bl.forEach(function(l,i){ var d=Math.abs(l.y-hl.y); if(d<best){ best=d; at=i; } });
+      var at=-1, best=LG_LINE_APART; bl.forEach(function(l,i){ var d=Math.abs(l.y-hl.y); if(d<best){ best=d; at=i; } });
       if(at>=0 && bl[at].items.map(function(i){ return i.s; }).join(' ')===hl.items.map(function(i){ return i.s; }).join(' ')) return;
       if(at<0 && !/\.\d\d/.test(sig)) return;
       // (a figure lost in the code or the noise of the first reading leaves the same digits: compared as text there)
       if(at>=0 && lgLineFigures(bl[at])===sig && !/[A-Za-z]\S*\d\.\d\d|\d\.\d\d\S*[A-Za-z]/.test(bl[at].items.map(function(i){ return i.s; }).join(' '))) return;
-      var c=out.filter(function(o){ return o.page===pi && o.at===at && o.sig===sig && (at>=0 || Math.abs(o.y-hl.y)<6); })[0]; if(!c) out.push(c={ page:pi, at:at, sig:sig, y:hl.y, read:[] });
+      var c=out.filter(function(o){ return o.page===pi && o.at===at && o.sig===sig && (at>=0 || Math.abs(o.y-hl.y)<LG_LINE_APART); })[0]; if(!c) out.push(c={ page:pi, at:at, sig:sig, y:hl.y, read:[] });
       c.read.push({ line:Object.assign({}, hl, { larger:true }), item:lgLineItem(hl) }); }); }); });
   out.forEach(function(c){ var was=c.at>=0 ? lgLineItem(base[c.page].lines[c.at]) : { names:[], ids:[] }, size=function(r){ return r.item.names.length+r.item.ids.length; };
     // (where the first reading names the item, only a reading that agrees with it will do)
@@ -903,7 +907,7 @@ function lgSharpen(f, base, larger, md, tick, over){
     if(!proven(now) || !settled(now)) return null;
     var got=rowsOf(now);
     // the other line of a fork would have proven the statement too: the totals cannot tell them apart
-    var open=forks.some(function(k){ var rest=picked.filter(function(c){ return c!==k.c && !(c.page===k.rival.page && c.at===k.rival.at && c.at>=0); }), s;
+    var open=forks.some(function(k){ var rest=picked.filter(function(c){ return c!==k.c && !lgSameLine(c, k.rival); }), s;
       try{ s=read(rest.concat(k.rival)); }catch(e){ return false; } return proven(s) && rowsOf(s)!==got; });
     return open ? null : lgWithLines(base, picked);
   }
@@ -920,7 +924,7 @@ function lgSharpen(f, base, larger, md, tick, over){
         var mine=rowsOf(b.s), rivals=tried.slice(1).filter(function(x){ return x.s.ok.length===b.s.ok.length && x.s.gap===b.s.gap && (lgLineFigures(x.c.line)!==lgLineFigures(b.c.line) || rowsOf(x.s)!==mine); });
         if(rivals.length && proven(b.s)) return done();
         rivals.forEach(function(x){ forks.push({ c:b.c, rival:x.c }); });
-        picked=picked.concat(b.c); now=b.s; cands=cands.filter(function(c){ return c!==b.c && !(c.page===b.c.page && c.at===b.c.at && c.at>=0); });
+        picked=picked.concat(b.c); now=b.s; cands=cands.filter(function(c){ return c!==b.c && !lgSameLine(c, b.c); });
         if(!now.gap || picked.length>=12) return done();
         return round();
       }

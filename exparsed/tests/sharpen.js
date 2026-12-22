@@ -78,6 +78,12 @@ later('a third reading does not settle two that disagree', sharp(named('ACME','1
 t('two names for a line the first reading lost are one line in doubt, wherever it stands', [0,1,2,3,4,5].every(function(k){
   function pg(ls){ return [{ lines:ls.map(function(l){ return { y:l[1], items:[{ s:l[0] }], text:l[0] }; }) }]; }
   var c=lgLargerLines(pg([['01/05 Deposit 500.00',700]]), [pg([['01/07 ACME FUNDING 100.00',600+k]]), pg([['01/07 ACME SUPPLY 100.00',601.5+k]])]); return c.length===1 && c[0].unsure && c[0].votes===2; }), null);
+// one missing line read as two figures is one row, whichever adds up
+function lost(end, a, y){ var P=dailyOf('01/07','Rent','50.00',[]), o=P[0].lines, g=o[o.length-1], e=end; o.forEach(function(l){ l.items.forEach(function(i){ if(i.s==='1,400.00') i.s=e; }); l.text=l.items.map(function(i){ return i.s; }).join(' '); });
+  if(a){ var its=[['01/09',0],['MCA PAYMENT',1],[a,2]].map(function(c){ return Object.assign({}, g.items[c[1]], { s:c[0] }); }); o.push(Object.assign({}, g, { y:g.y-15-(y||0), items:its, text:its.map(function(i){ return i.s; }).join(' ') })); } return P; }
+later('(a missing payment is put back)', sharp(lost('1,350.00'), [lost('1,350.00','100.00')]), function(r){ return !!r && st(r)==='verified'; });
+[0,2].forEach(function(y){ later('two figures read for one missing line are not both added'+(y?', a little apart':''), sharp(lost('1,150.00'), [lost('1,150.00','100.00'), lost('1,150.00','200.00',y)]), lines); });
+later('nor one beside the first reading of the same line', sharp(lost('1,150.00','100.00'), [lost('1,150.00','200.00',5)]), lines);
 t('the dates of a line, in every form', ['01/07 Rent','2026-01-07 Rent','Jan 7 Rent','JAN07 Rent','7 Jan 2026 Rent','ACH 07 Jan','1001 01/07/26 5.00'].every(function(x){ var d=lgLineDates({ items:[{ s:x }] }); return d.length===1 && d[0].md==='1/7'; }) && !lgLineDates({ items:[{ s:'MARKET 5 1,234.56' }] }).length, ['Jan 7 Rent','7 Jan 2026 Rent','ACH 07 Jan'].map(function(x){ return lgLineDates({ items:[{ s:x }] }); }));
 // (the date after a check's number)
 function chkOf(d, a){ return [page([[['TEST COMPANY LLC',100]], [['Statement Period: 01/01/2026 - 01/31/2026',100]], [['Account Number: 1000000001',100]], [['Beginning Balance',100],['1,000.00',1000,true]], [['Total Deposits',100],['500.00',1000,true]], [['Total Checks',100],['100.00',1000,true]], [['Ending Balance',100],['1,400.00',1000,true]],

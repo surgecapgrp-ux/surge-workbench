@@ -5523,10 +5523,17 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         var its=l.items.map(function(it){ return /^-[\d,]+\.\d\d$/.test(it.s.trim()) ? Object.assign({}, it, { s:it.s.trim().slice(1) }) : it; });
         return Object.assign({}, l, { items:its, text:its.map(function(i){ return i.s; }).join(' ') }); }) }); });
     }
+    // Whether date d ("1/10/2026"), read behind a speck, lost the 1 of its month: the other dates of its column, on its
+    // own page, are of that month and year, and none on the page is of the month as read (a file can hold January and November).
+    function lgLostMonthDigit(pg, it, d){ var m=d.slice(0,1), y=d.slice(-4), col=0, other=false;
+      (pg.lines||[]).forEach(function(l){ (l.items||[]).forEach(function(o){ if(o===it || /^[.,']\d\/\d\d\/\d{4}$/.test(o.s.trim())) return;   // (another date read behind a speck says nothing)
+        (o.s.match(/\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4}/g)||[]).forEach(function(t){ var p=t.split(/[\/-]/); if(+p[0]===+m) other=true;
+          if(Math.abs(o.x-it.x)<=12){ if(p[0]==='1'+m && p[2].slice(-2)===y.slice(-2)) col++; else other=true; } }); }); });
+      return col>0 && !other; }
     function lgOcrRepair(pages){
       if(!pages) return pages;
-      var code=lgPageCode(pages), any=false, minus=0, months={};
-      pages.forEach(function(pg){ (pg.lines||[]).forEach(function(l){ (l.items||[]).forEach(function(it){ var t=it.s.trim(); if(/^[\d,]+\.\d\d-$/.test(t)) minus++; var d=t.match(/^(1\d\/)\d\d\/\d{4}$/); if(d) months[d[1]]=1; }); }); });
+      var code=lgPageCode(pages), any=false, minus=0;
+      pages.forEach(function(pg){ (pg.lines||[]).forEach(function(l){ (l.items||[]).forEach(function(it){ var t=it.s.trim(); if(/^[\d,]+\.\d\d-$/.test(t)) minus++; }); }); });
       minus=minus>=5;
       var out=pages.map(function(pg){ var hit=false;
         var lines=(pg.lines||[]).map(function(l){ var src=l.items||[], its=[], ch=false;
@@ -5534,7 +5541,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
             function put(s2, x, w2){ if(s2!==t || x!==it.x) ch=true; its.push(s2===t && x===it.x ? it : Object.assign({}, it, { s:s2, x:x, w:w2 })); }
             if(t==='-' && its.length && /\d-$/.test(its[its.length-1].s.trim())){ ch=true; return; }
             if(minus && /^[\d,]+\.\d\d[•·:]$/.test(t)){ put(t.slice(0,-1)+'-', it.x, w); return; }   // (a trailing minus read as a dot)
-            var ld=t.match(/^[.,'](\d\/\d\d\/\d{4})$/); if(ld && months['1'+ld[1].slice(0,2)]){ put('1'+ld[1], it.x, w); return; }   // (".1/10/2026" among November's dates)
+            var ld=t.match(/^[.,'](\d\/\d\d\/\d{4})$/); if(ld && lgLostMonthDigit(pg, it, ld[1])){ put('1'+ld[1], it.x, w); return; }   // (".1/10/2026" among November's dates)
             if(t.length>2 && w<=3 && src.some(function(o){ return o!==it && (o.w||0)>3 && o.s.trim()===t; })){ ch=true; return; }
             if(half && half+half===t && (lgIsMoney(half) && /\.\d\d-?$/.test(half) || (half.length>=8 && /\s/.test(half)))){ put(half, it.x, w); return; }
             var mk=t.match(/^[,.'\x60°•]+\s*(-\$?[\d,]+\.\d\d)$/); if(mk){ put(mk[1], it.x, w); return; }
@@ -7945,16 +7952,20 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     }
     // -> [{ page, at, line, votes, unsure }]: at is the line replaced, or -1 for a line the first reading does not have;
     // unsure: the readings name different items there, and the totals cannot tell which one it was
+    // (closer than this, in points, two lines are one line of the page)
+    var LG_LINE_APART=6;
+    // Whether two candidates are readings of one printed line: only one of them can be taken
+    function lgSameLine(a, b){ return a.page===b.page && a.at===b.at && (a.at>=0 || Math.abs(a.line.y-b.line.y)<LG_LINE_APART); }
     function lgLargerLines(base, larger){
       var out=[];
       larger.forEach(function(pages){ pages.forEach(function(hp, pi){ var bl=base[pi] && base[pi].lines; if(!hp || !bl) return;
         (hp.lines||[]).forEach(function(hl){ var sig=lgLineFigures(hl); if(!sig) return;
-          var at=-1, best=4; bl.forEach(function(l,i){ var d=Math.abs(l.y-hl.y); if(d<best){ best=d; at=i; } });
+          var at=-1, best=LG_LINE_APART; bl.forEach(function(l,i){ var d=Math.abs(l.y-hl.y); if(d<best){ best=d; at=i; } });
           if(at>=0 && bl[at].items.map(function(i){ return i.s; }).join(' ')===hl.items.map(function(i){ return i.s; }).join(' ')) return;
           if(at<0 && !/\.\d\d/.test(sig)) return;
           // (a figure lost in the code or the noise of the first reading leaves the same digits: compared as text there)
           if(at>=0 && lgLineFigures(bl[at])===sig && !/[A-Za-z]\S*\d\.\d\d|\d\.\d\d\S*[A-Za-z]/.test(bl[at].items.map(function(i){ return i.s; }).join(' '))) return;
-          var c=out.filter(function(o){ return o.page===pi && o.at===at && o.sig===sig && (at>=0 || Math.abs(o.y-hl.y)<6); })[0]; if(!c) out.push(c={ page:pi, at:at, sig:sig, y:hl.y, read:[] });
+          var c=out.filter(function(o){ return o.page===pi && o.at===at && o.sig===sig && (at>=0 || Math.abs(o.y-hl.y)<LG_LINE_APART); })[0]; if(!c) out.push(c={ page:pi, at:at, sig:sig, y:hl.y, read:[] });
           c.read.push({ line:Object.assign({}, hl, { larger:true }), item:lgLineItem(hl) }); }); }); });
       out.forEach(function(c){ var was=c.at>=0 ? lgLineItem(base[c.page].lines[c.at]) : { names:[], ids:[] }, size=function(r){ return r.item.names.length+r.item.ids.length; };
         // (where the first reading names the item, only a reading that agrees with it will do)
@@ -8047,7 +8058,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         if(!proven(now) || !settled(now)) return null;
         var got=rowsOf(now);
         // the other line of a fork would have proven the statement too: the totals cannot tell them apart
-        var open=forks.some(function(k){ var rest=picked.filter(function(c){ return c!==k.c && !(c.page===k.rival.page && c.at===k.rival.at && c.at>=0); }), s;
+        var open=forks.some(function(k){ var rest=picked.filter(function(c){ return c!==k.c && !lgSameLine(c, k.rival); }), s;
           try{ s=read(rest.concat(k.rival)); }catch(e){ return false; } return proven(s) && rowsOf(s)!==got; });
         return open ? null : lgWithLines(base, picked);
       }
@@ -8064,7 +8075,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
             var mine=rowsOf(b.s), rivals=tried.slice(1).filter(function(x){ return x.s.ok.length===b.s.ok.length && x.s.gap===b.s.gap && (lgLineFigures(x.c.line)!==lgLineFigures(b.c.line) || rowsOf(x.s)!==mine); });
             if(rivals.length && proven(b.s)) return done();
             rivals.forEach(function(x){ forks.push({ c:b.c, rival:x.c }); });
-            picked=picked.concat(b.c); now=b.s; cands=cands.filter(function(c){ return c!==b.c && !(c.page===b.c.page && c.at===b.c.at && c.at>=0); });
+            picked=picked.concat(b.c); now=b.s; cands=cands.filter(function(c){ return c!==b.c && !lgSameLine(c, b.c); });
             if(!now.gap || picked.length>=12) return done();
             return round();
           }

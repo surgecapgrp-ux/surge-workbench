@@ -483,10 +483,17 @@ function lgWithoutLeadSigns(pages){
     var its=l.items.map(function(it){ return /^-[\d,]+\.\d\d$/.test(it.s.trim()) ? Object.assign({}, it, { s:it.s.trim().slice(1) }) : it; });
     return Object.assign({}, l, { items:its, text:its.map(function(i){ return i.s; }).join(' ') }); }) }); });
 }
+// Whether date d ("1/10/2026"), read behind a speck, lost the 1 of its month: the other dates of its column, on its
+// own page, are of that month and year, and none on the page is of the month as read (a file can hold January and November).
+function lgLostMonthDigit(pg, it, d){ var m=d.slice(0,1), y=d.slice(-4), col=0, other=false;
+  (pg.lines||[]).forEach(function(l){ (l.items||[]).forEach(function(o){ if(o===it || /^[.,']\d\/\d\d\/\d{4}$/.test(o.s.trim())) return;   // (another date read behind a speck says nothing)
+    (o.s.match(/\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4}/g)||[]).forEach(function(t){ var p=t.split(/[\/-]/); if(+p[0]===+m) other=true;
+      if(Math.abs(o.x-it.x)<=12){ if(p[0]==='1'+m && p[2].slice(-2)===y.slice(-2)) col++; else other=true; } }); }); });
+  return col>0 && !other; }
 function lgOcrRepair(pages){
   if(!pages) return pages;
-  var code=lgPageCode(pages), any=false, minus=0, months={};
-  pages.forEach(function(pg){ (pg.lines||[]).forEach(function(l){ (l.items||[]).forEach(function(it){ var t=it.s.trim(); if(/^[\d,]+\.\d\d-$/.test(t)) minus++; var d=t.match(/^(1\d\/)\d\d\/\d{4}$/); if(d) months[d[1]]=1; }); }); });
+  var code=lgPageCode(pages), any=false, minus=0;
+  pages.forEach(function(pg){ (pg.lines||[]).forEach(function(l){ (l.items||[]).forEach(function(it){ var t=it.s.trim(); if(/^[\d,]+\.\d\d-$/.test(t)) minus++; }); }); });
   minus=minus>=5;
   var out=pages.map(function(pg){ var hit=false;
     var lines=(pg.lines||[]).map(function(l){ var src=l.items||[], its=[], ch=false;
@@ -494,7 +501,7 @@ function lgOcrRepair(pages){
         function put(s2, x, w2){ if(s2!==t || x!==it.x) ch=true; its.push(s2===t && x===it.x ? it : Object.assign({}, it, { s:s2, x:x, w:w2 })); }
         if(t==='-' && its.length && /\d-$/.test(its[its.length-1].s.trim())){ ch=true; return; }
         if(minus && /^[\d,]+\.\d\d[•·:]$/.test(t)){ put(t.slice(0,-1)+'-', it.x, w); return; }   // (a trailing minus read as a dot)
-        var ld=t.match(/^[.,'](\d\/\d\d\/\d{4})$/); if(ld && months['1'+ld[1].slice(0,2)]){ put('1'+ld[1], it.x, w); return; }   // (".1/10/2026" among November's dates)
+        var ld=t.match(/^[.,'](\d\/\d\d\/\d{4})$/); if(ld && lgLostMonthDigit(pg, it, ld[1])){ put('1'+ld[1], it.x, w); return; }   // (".1/10/2026" among November's dates)
         if(t.length>2 && w<=3 && src.some(function(o){ return o!==it && (o.w||0)>3 && o.s.trim()===t; })){ ch=true; return; }
         if(half && half+half===t && (lgIsMoney(half) && /\.\d\d-?$/.test(half) || (half.length>=8 && /\s/.test(half)))){ put(half, it.x, w); return; }
         var mk=t.match(/^[,.'\x60°•]+\s*(-\$?[\d,]+\.\d\d)$/); if(mk){ put(mk[1], it.x, w); return; }

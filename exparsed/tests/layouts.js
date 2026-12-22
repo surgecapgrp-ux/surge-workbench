@@ -201,6 +201,13 @@ t('titles boxed together, "Balancers", "Amount(S)", dashes round a heading', fix
 var minus=[]; for(var z=1;z<=6;z++) minus.push(L([at('Item',50),A('1'+z+'.00-')]));
 t('a trailing minus read as a dot or a colon', fix(minus.concat([L([at('Item',50),A('30.00•')]), L([at('Item',50),A('40.00:')])])).slice(6).join()==='Item 30.00-,Item 40.00-');
 t('but not where minuses do not trail', fix([L([at('Item',50),A('30.00•')])])[0]==='Item 30.00•');
+(function(){ function dt(rows){ return { lines:rows.map(function(r){ return L([at(r[0],r[1]||50)]); }) }; }
+  function rd(pages, k){ return lgOcrRepair(pages)[k].lines.map(function(l){ return l.items[0].s; }).join(); }
+  t('two dates that lost it, one under the other', rd([dt([['11/09/2026'],['.1/10/2026',53],['.1/13/2026',53],['11/09/2026']])], 0)==='11/09/2026,11/10/2026,11/13/2026,11/09/2026');
+  t('not in a January statement bound with a November one', rd([dt([['1/05/2026'],['.1/10/2026']]), dt([['11/09/2026']])], 0)==='1/05/2026,.1/10/2026');
+  t('nor on a page without dates of its own', rd([dt([['.1/10/2026']]), dt([['11/09/2026']])], 0)==='.1/10/2026');
+  t('nor beside a date of the month as read', rd([dt([['01/01/2026 - 01/31/2026',300],['11/09/2026'],['.1/10/2026']])], 0).slice(-10)==='.1/10/2026');
+  t('nor by a date outside its column', rd([dt([['11/09/2026',400],['.1/10/2026']])], 0).slice(-10)==='.1/10/2026'); })();
 t('a first digit lost from a month', fix([L([at('11/09/2026',50)]), L([at('.1/10/2026',50)])])[1]==='11/10/2026');
 // a leading minus among trailing ones: kept, unless only without it does the statement reconcile
 function lead(end){ var ls=[L([at('January 1, 2026 through January 31, 2026',50)]), L([at('Beginning Balance',50),A('0.00')]), L([at('Ending Balance',50),A(end)]), L([at('WITHDRAWALS',50)]), L([at('DATE',50),at('DESCRIPTION',100),A('AMOUNT')])];
