@@ -835,9 +835,15 @@ function lgProofStands(L0, L){
 function lgSharpen(f, base, larger, md, tick, over){
   function score(R){ return { all:R, ok:R.filter(function(x){ return x.L.status==='verified'; }).map(function(x){ return x.id; }), gap:R.reduce(function(a,x){ return a+lgGap(x.L); },0), n:R.length }; }
   // The totals say nothing of a row's date: a line that changes one the first reading had needs the daily balances.
-  function day(l){ var m=(l.items||[]).map(function(i){ return i.s; }).join(' ').trim().match(/^(\d{1,2})[\/-](\d{1,2})\b/); return m && +m[1]>=1 && +m[1]<=12 && +m[2]>=1 && +m[2]<=31 ? +m[1]+'/'+ +m[2] : null; }
-  function redated(picks){ return picks.some(function(c){ if(c.at<0) return false; var a=day(base[c.page].lines[c.at]), b=day(c.line); return a && b && a!==b; }); }
-  function read(picks){ var s=score(lgReadLedgers(f, lgWithLines(base, picks), md)); s.redated=redated(picks); return s; }
+  // (the date at the line's start, in any form a row may have: 01/07, 2026-01-07, Jan 7, 7 Jan)
+  function day(l){ var t=(l.items||[]).map(function(i){ return i.s; }).join(' ').trim(), m=t.match(/^(?:20\d\d-)?(\d{1,2})[\/-](\d{1,2})\b/), w, mo, dy;
+    if(m){ mo=+m[1]; dy=+m[2]; } else if((w=t.match(/^([A-Za-z]{3,9})\.? ?(\d{1,2})\b/))){ mo=LG_MONTHS[w[1].toLowerCase()]; dy=+w[2]; } else if((w=t.match(/^(\d{1,2})[ -]?([A-Za-z]{3,9})\b/))){ mo=LG_MONTHS[w[2].toLowerCase()]; dy=+w[1]; }
+    return mo>=1 && mo<=12 && dy>=1 && dy<=31 ? mo+'/'+dy : null; }
+  // (and by the rows themselves, wherever the date stands on the line: a day that has fewer rows than before)
+  function days(s){ var n={}; s.all.forEach(function(x){ (x.L.rows||[]).forEach(function(r){ if(r.date){ var k=x.id+'|'+r.date; n[k]=(n[k]||0)+1; } }); }); return n; }
+  function redated(picks, s){ var now=days(s), was; if(picks.some(function(c){ if(c.at<0) return false; var a=day(base[c.page].lines[c.at]), b=day(c.line); return a && b && a!==b; })) return true;
+    was=picks.length ? days(s0) : {}; return Object.keys(was).some(function(k){ return (now[k]||0)<was[k]; }); }
+  function read(picks){ var s=score(lgReadLedgers(f, lgWithLines(base, picks), md)); s.redated=redated(picks, s); return s; }
   function dated(L){ var last=Object.keys(L.daily||{}).sort().pop(), c=(L.checks||[]).filter(function(k){ return /^daily roll-forward/.test(k.check); });
     return c.length>0 && c.every(function(k){ return k.result==='pass'; }) && L.rows.every(function(r){ return r.date<=last; }); }
   var s0=read([]), cands=lgLargerLines(base, larger).slice(0, 160), picked=[], now=s0;

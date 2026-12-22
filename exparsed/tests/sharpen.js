@@ -43,6 +43,15 @@ function dayOf(d, a){ return [page([[['TEST COMPANY LLC',100]], [['Statement Per
   [['DEPOSITS',100]], [['Date',100],['Description',220],['Amount',1000,true]], m('01/05','Deposit','500.00'), [['WITHDRAWALS',100]], [['Date',100],['Description',220],['Amount',1000,true]], m(d,'Rent',a)])]; }
 later('a correction that also changes the date it was read with is not taken', sharp(dayOf('01/07','180.00'), [dayOf('01/17','100.00')]), function(r){ return r===null || r[0].lines.filter(function(l){ return l.larger; }).map(function(l){ return l.text; }); });
 later('with the date unchanged it is', sharp(dayOf('01/07','180.00'), [dayOf('01/07','100.00')]), function(r){ return !!r && st(r)==='verified'; });
+// (the date after a check's number)
+function chkOf(d, a){ return [page([[['TEST COMPANY LLC',100]], [['Statement Period: 01/01/2026 - 01/31/2026',100]], [['Account Number: 1000000001',100]], [['Beginning Balance',100],['1,000.00',1000,true]], [['Total Deposits',100],['500.00',1000,true]], [['Total Checks',100],['100.00',1000,true]], [['Ending Balance',100],['1,400.00',1000,true]],
+  [['DEPOSITS',100]], [['Date',100],['Description',220],['Amount',1000,true]], m('01/05','Deposit','500.00'), [['CHECKS PAID',100]], [['Check Number',100],['Date',400],['Amount',1000,true]], [['1001',100],[d,400],[a,1000,true]]])]; }
+t('(a check with its date after its number is read)', st(chkOf('01/07','180.00'))==='breaks' && st(chkOf('01/07','100.00'))==='verified', [st(chkOf('01/07','180.00')), st(chkOf('01/07','100.00'))]);
+later('a date after the check number that changes is seen too', sharp(chkOf('01/07','180.00'), [chkOf('01/17','100.00')]), function(r){ return r===null || r[0].lines.filter(function(l){ return l.larger; }).map(function(l){ return l.text; }); });
+[['Jan 7','Jan 17'],['JAN 07','JAN 17'],['Jan 7, 2026','Jan 17, 2026'],['01/07/2026','01/17/2026']].forEach(function(d){
+  t('(dates printed as "'+d[0]+'" are read)', st(dayOf(d[0],'180.00'))==='breaks' && st(dayOf(d[0],'100.00'))==='verified', [st(dayOf(d[0],'180.00')), st(dayOf(d[0],'100.00'))]);
+  later('"'+d[0]+'" read again as "'+d[1]+'" is not taken', sharp(dayOf(d[0],'180.00'), [dayOf(d[1],'100.00')]), function(r){ return r===null || r[0].lines.filter(function(l){ return l.larger; }).map(function(l){ return l.text; }); });
+  later('"'+d[0]+'" with only the figure corrected is', sharp(dayOf(d[0],'180.00'), [dayOf(d[0],'100.00')]), function(r){ return !!r && st(r)==='verified'; }); });
 // the closing balance alone replaced, so that a misread withdrawal seems to add up
 function plain(w, end, tot){ return [page([[['TEST COMPANY LLC',100]], [['Statement Period: 01/01/2026 - 01/31/2026',100]], [['Account Number: 1000000001',100]], [['Beginning Balance',100],['1,000.00',1000,true]]].concat(
   tot?[[['Deposits and Other Credits',100],['500.00',1000,true]], [['Withdrawals and Other Debits',100],['100.00',1000,true]]]:[], [[['Ending Balance',100],[end,1000,true]], [['DEPOSITS',100]], [['Date',100],['Description',220],['Amount',1000,true]], m('01/05','Deposit','500.00'), [['WITHDRAWALS',100]], [['Date',100],['Description',220],['Amount',1000,true]], m('01/07','Rent',w)]))]; }
