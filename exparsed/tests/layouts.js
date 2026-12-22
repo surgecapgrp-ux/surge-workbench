@@ -239,13 +239,14 @@ function wrapped(words, x){ var bal=1000, r=function(d,s,a){ bal+=a; return L([a
 t('"TRANSFER TO CHECKING 2000000002" under a row ends its description', split(wrapped('TRANSFER TO CHECKING 2000000002'))==='- verified 6', split(wrapped('TRANSFER TO CHECKING 2000000002')));
 t('so does "TRANSFER TO ACCT# 1234"', split(wrapped('TRANSFER TO ACCT# 1234'))==='- verified 6', split(wrapped('TRANSFER TO ACCT# 1234')));
 t('and a line indented short of the description column', split(wrapped('TRANSFER TO CHECKING 2000000002',70))==='- verified 6', split(wrapped('TRANSFER TO CHECKING 2000000002',70)));
-function shares(words){ var bal=0, hd=L([at('Date',44),at('Description',90),A('Amount'),B('Balance')]), b0=function(w,b){ bal=b; return L([at(w==='Beginning'?'01/01':'01/31',44),at(w+' Balance',90),B(b.toFixed(2))]); },
+function shares(words, no){ no=no||'07'; var bal=0, hd=L([at('Date',44),at('Description',90),A('Amount'),B('Balance')]), b0=function(w,b){ bal=b; return L([at(w==='Beginning'?'01/01':'01/31',44),at(w+' Balance',90),B(b.toFixed(2))]); },
     r=function(d,s,a){ bal+=a; return L([at(d,44),at(s,90),A(a.toFixed(2)),B(bal.toFixed(2))]); };
   return whole([one('Statement Period: 01/01/2026 - 01/31/2026'), one('Member Number: 1000000042'), one('Description Share ID Balance Balance Dividends'), one('BUSINESS CHECKING 80 1,000.00 1,250.00 0.00'), one('BUSINESS SAVINGS 00 100.00 110.00 0.00'),
-    one('Description Loan ID Balance Balance'), one('BUSINESS LOAN 07 5,000.00 4,900.00'), one('BUSINESS SAVINGS - 00'), hd, b0('Beginning',100), r('01/02','Deposit',5), r('01/20','Deposit',5), b0('Ending',110),
+    one('Description Loan ID Balance Balance'), one('BUSINESS LOAN '+no+' 5,000.00 4,900.00'), one('BUSINESS SAVINGS - 00'), hd, b0('Beginning',100), r('01/02','Deposit',5), r('01/20','Deposit',5), b0('Ending',110),
     one('BUSINESS CHECKING - 80'), hd, b0('Beginning',1000), r('01/02','Deposit',500), r('01/03','Withdrawal POS',-50), L([at(words,90)]), r('01/05','Withdrawal ACH',-300), r('01/09','Deposit',100), b0('Ending',1250),
-    one('BUSINESS LOAN - 07'), hd, r('01/10','Payment',-100)]); }
+    one('BUSINESS LOAN - '+no), hd, r('01/10','Payment',-100)]); }
 ['SHELL OIL STATION - 45','TRANSFER TO SHARE - 00','PAYMENT TO LOAN - 07'].forEach(function(w){ t('"'+w+'" under a row leaves the share as it is, and the loan stays out', split(shares(w))==='00 verified 2,80 verified 4', split(shares(w))); });
+var ln=lgSplitAccounts(shares('SHELL OIL STATION - 45','00')); t('a loan with the number of a share is still a loan', ln.map(function(x){ return x.id+' '+x.rows; }).join()===lgSplitAccounts(shares('SHELL OIL STATION - 45')).map(function(x){ return x.id+' '+x.rows; }).join() && !/LOAN - 00/.test(JSON.stringify(ln)), ln.map(function(x){ return [x.id, x.rows]; }));
 // a date boxed with the words after it, in every form a date alone is read in
 ['Dec 11 Check # 118','12/11 Check # 118','Dec 11, 2026 Check # 118','12-11-2026 Check # 118'].forEach(function(w){ var word=/^D/.test(w), u=function(d,s,b){ return L([at(d,50)].concat(s?[at(s,130)]:[], [at('-$10.00',360), at(b,480)])); }, day=function(n){ return word?'Dec '+n:'12/'+n; };
   var X=built(whole([one('Business Checking (...4242)'), one('Statement Period: 12/01/2026 - 12/31/2026'), L([at('Date',50),at('Description',130),at('Credit | Debit',360),at('Balance',480)]), u(day(13),'A','$90.00'), u(w,'','$100.00'), u(day(10),'C','$110.00'), u(day(9),'D','$120.00')], 30));
@@ -257,6 +258,16 @@ var back=built(whole(bigHead('1,000.00','4,500.00').concat([one('DEPOSITS'), AMT
 t('a deposit is not a repeat of a withdrawal of its day and amount', back.status!=='verified' && back.rows.length===5, days(back));
 var either=built(whole(bigHead('5,000.00','3,500.00').concat([one('WITHDRAWALS'), AMT, amt('01/05','RENT','500.00'), amt('01/09','LENDER','500.00'), one('ELECTRONIC WITHDRAWALS'), AMT, amt('01/05','ONLINE PMT','500.00'), one('ATM AND DEBIT CARD WITHDRAWALS'), AMT, amt('01/09','ATM CASH','500.00')]), 16));
 t('either of two rows could be the repeat: both stay, not verified', either.status!=='verified' && either.rows.length===4, days(either));
+function two(a, b){ return built(whole(bigHead('1,000.00','500.00').concat([one('WITHDRAWALS'), AMT, amt('01/05',a,'500.00'), one('ELECTRONIC WITHDRAWALS'), AMT, amt('01/05',b,'500.00')]), 16)); }
+[['RENT','MCA PAYMENT'],['MCA PAYMENT','RENT'],['ACH DEBIT RENT','ACH DEBIT LENDER']].forEach(function(c){ var X=two(c[0], c[1]); t('"'+c.join('" and "')+'" are two items: both stay, not verified', X.status!=='verified' && X.rows.length===2, days(X)); });
+[['RENT','RENT'],['ACH DEBIT ACME SUPPLY','ACME SUPPLY CO'],['ACH DEBIT','ACME SUPPLY']].forEach(function(c){ var X=two(c[0], c[1]); t('"'+c.join('" and "')+'" can be one item printed twice', X.status==='verified' && X.rows.length===1, days(X)); });
+t('a check number fits a check, not a payment that names something else', lgSameItem({desc:'1001'},{desc:'CHECK 1001'}) && lgSameItem({desc:'1001'},{desc:'ELECTRONIFIED CHECK ACME'}) && !lgSameItem({desc:'1001'},{desc:'RENT'}) && !lgSameItem({desc:'1001'},{desc:'1002'}) && lgSameItem({desc:''},{desc:'RENT'}));
+// signs: a balance read without its sign cannot prove the rows read without theirs
+function signs(open, close, lead){ var ls=[L([at('Statement Period: 01/01/2026 - 01/31/2026',50)]), L([at('Account Number: 1000000001',50)]), L([at('Beginning Balance',50),A(open)]), L([at('Ending Balance',50),A(close)]), one('ACCOUNT ACTIVITY'), AMT, amt('01/02','ACH PAYMENT',lead)];
+  for(var i=0;i<40;i++) ls.push(amt('01/'+('0'+(3+i%25)).slice(-2),'FEE '+(100+i),'1.00-')); return lgBuild({ name:'scan.pdf', type:'pdf', pages:[], ocrPages:whole(ls, 12), ocrMarkdown:'' }); }
+var sg=signs('-100.00','160.00','-100.00'), sg2=signs('100.00','160.00','-100.00');
+t('an opening balance and a payment both turned positive prove nothing', sg.status!=='verified', brief(sg));
+t('a deposit read with a stray sign is settled by balances that did not change', sg2.status==='verified' && sg2.rows[0].signed===10000, brief(sg2));
 // online activity over several lines: a row of another type, a row cut off, a day that does not exist
 function act(d, s, ty, a, b){ return L([at('01/'+d+'/2026',50),at(s,150),at(ty,290),A(a),B(b)]); }
 var mid=[12,11,10,'09','08'].map(function(d,i){ return act(d,'P'+d,'Withdrawal','$10.00','$'+(90+i*10)+'.00'); });

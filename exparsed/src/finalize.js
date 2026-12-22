@@ -582,6 +582,19 @@ function lgOpeningFromDaily(L, ocr){
   X.note=(L.note?L.note+'; ':'')+'opening balance read as '+lgFmt(L.summary.beginning)+' in the summary, but the daily balance table prints '+lgFmt(d.cents)+' and only that reconciles; check the page';
   return X;
 }
+// Whether two rows of one day, direction and amount can be one item printed twice. A description that is blank or
+// only general words ("ACH DEBIT") names nothing; a check number alone fits a check; two that each name something
+// else ("RENT", "MCA PAYMENT") are two items.
+var LG_PLAIN_WORDS_RE=/^(ACH|EFT|POS|DDA|DEBITS?|CREDITS?|PAYMENTS?|PYMTS?|PMTS?|WITHDRAWALS?|DEPOSITS?|DEP|ELECTRONIC|TRANSFERS?|XFER|PURCHASES?|CARD|ONLINE|INTERNET|BANKING|REGULAR|THE|AND|FOR|FROM|INC|LLC|CORP|ITEM|DATED|CCD|PPD|WEB|TRANSACTIONS?)$/;
+function lgSameItem(a, b){
+  function parts(r){ var d=String(r.desc||'').toUpperCase().replace(/\s*\[ITEM DATED [^\]]+\]$/,''), w=(d.match(/[A-Z]{3,}/g)||[]);
+    return { any:w.length>0, w:w.filter(function(x){ return !LG_PLAIN_WORDS_RE.test(x); }), n:(d.match(/\d+/g)||[]).map(Number).filter(Boolean), chk:/\b(CHECKS?|CHK|CK|DRAFTS?)\b/.test(d) }; }
+  var A=parts(a), B=parts(b);
+  function share(x, y){ return x.some(function(v){ return y.indexOf(v)>=0; }); }
+  if(!A.any && !B.any) return !A.n.length || !B.n.length || share(A.n, B.n);
+  if(!A.any || !B.any){ var N=A.any?B:A, D=A.any?A:B; return !N.n.length || share(N.n, D.n) || D.chk || !D.w.length; }
+  return !A.w.length || !B.w.length || A.w.some(function(x){ return B.w.some(function(y){ return x.slice(0,5)===y.slice(0,5); }); });
+}
 function lgWithoutRepeats(L){
   if(!L || L.cls!=='statement' || L.status==='verified' || !(L.rows||[]).length) return L;
   var rows=L.rows, tries=[], key=function(r){ return (r.itemDate||r.date)+'|'+r.cents+'|'+r.kind; };
@@ -625,10 +638,15 @@ function lgWithoutRepeats(L){
     return drop.every(function(r){ var b=r.blk+'|'+same(r); out[b]=(out[b]||0)+1;
       return out[b]<=(kept[same(r)]||0) || X.checks.some(function(c){ return c.result==='pass' && c.dir===r.kind; }) || (lastDay && r.date<=lastDay); });
   }
+  // Where the row that stays names another item than the one left out, leaving out the other would reconcile as
+  // well: the totals have not decided. (A row with its running balance is proven by its table.)
+  function apart(X, drop){ return drop.some(function(r){ var tw=X.rows.filter(function(x){ return key(x)===key(r); });
+    return tw.length>0 && !tw.some(function(x){ return (x.mixed && x.balance!=null) || lgSameItem(r, x); }); }); }
   var found=null, left1=null;
   for(var i=0;i<tries.length;i++){ var t=tries[i];
     var X=Object.assign({}, L, { rows:rows.filter(function(r){ return t.drop.indexOf(r)<0; }) }); delete X.checks;
     lgFinalize(X); if(X.status!=='verified' || !accounted(X, t.drop)) continue;
+    if(t.why==='again' && apart(X, t.drop)) return L;
     var stays=X.rows.map(function(r){ return r.date+'|'+r.kind+'|'+r.cents; }).sort().join();
     if(found){ if(stays!==left1) return L; continue; }
     found=X; left1=stays;
@@ -641,7 +659,8 @@ function lgWithoutRepeats(L){
 function lgBuild(f){
   var L=lgBuildRead(f); if(!f.ocrPages || (L && L.status==='verified')) return L;
   var bare=lgWithoutLeadSigns(f.ocrPages); if(!bare) return L;
-  var X=lgBuildRead(Object.assign({}, f, { ocrPages:bare })); if(!X || X.status!=='verified') return L;
+  var X=lgBuildRead(Object.assign({}, f, { ocrPages:bare })); // (a balance or total read without its sign proves nothing about the rows: see lgProofStands)
+  if(!X || X.status!=='verified' || !lgProofStands(L, X)) return L;
   X.note=(X.note?X.note+'; ':'')+'a minus sign ahead of a figure left out: signs trail the figures here, and only then does the statement reconcile';
   return X;
 }
@@ -1268,7 +1287,11 @@ function lgSplitAccounts(pages){
   var accts={}, order=[], cur=null, pre=[], listed=[], linked=-1, shareIds=pages.some(function(pg){ return (pg.lines||[]).some(function(l){ return /^Description Share ID Balance Balance/i.test(lgNorm(l.text)); }); });
   // (the credit union's list of shares: name, number, two balances and the year's dividends; its loans, two balances
   // only, are not bank accounts and their parts are left out)
-  var shareOk={}, loanNo={}, wraps=lgWrapWatch(pages); if(shareIds) pages.forEach(function(pg){ (pg.lines||[]).forEach(function(l){ var m=lgNorm(l.text).match(/^[A-Z].* (\d{2}) -?[\d,]*\.\d\d-? -?[\d,]*\.\d\d-? -?[\d,]*\.\d\d$/); if(m) shareOk[m[1]]=1; else if((m=lgNorm(l.text).match(/^[A-Z].* (\d{2}) -?[\d,]*\.\d\d-? -?[\d,]*\.\d\d-?$/))) loanNo[m[1]]=1; }); });
+  var shareOk={}, loanNo={}, wraps=lgWrapWatch(pages); if(shareIds) pages.forEach(function(pg){ (pg.lines||[]).forEach(function(l){ var m=lgNorm(l.text).match(/^([A-Z].*) (\d{2}) -?[\d,]*\.\d\d-? -?[\d,]*\.\d\d-? -?[\d,]*\.\d\d$/), into=shareOk; if(!m){ m=lgNorm(l.text).match(/^([A-Z].*) (\d{2}) -?[\d,]*\.\d\d-? -?[\d,]*\.\d\d-?$/); into=loanNo; } if(m) (into[m[2]]=into[m[2]]||[]).push(m[1].toUpperCase()); }); });
+  // (a loan and a share can have one number: the name under it in the two lists says which the heading is)
+  function isLoan(name, id){ if(!loanNo[id]) return false; if(!shareOk[id]) return true; name=lgNorm(name).toUpperCase();
+    function named(list){ return list.some(function(x){ return x.indexOf(name)===0 || name.indexOf(x)===0; }); }
+    var a=named(loanNo[id]), b=named(shareOk[id]); return a!==b ? a : /\b(LOANS?|LINE OF CREDIT|MORTGAGE|VISA|MASTERCARD|CREDIT CARD|LOC)\b/.test(name); }
   pages.forEach(function(pg){ (pg.lines||[]).forEach(function(l){ var m=lgNorm(l.text).match(LG_ACCT_ID_LIST_RE); if(m) listed.push({ name:m[1], id:m[2] }); }); });
   pages.forEach(function(pg,pi){ (pg.lines||[]).forEach(function(l,li){
     var t=lgNorm(l.text), m=t.match(LG_ACCT_HEAD_RE), k=null, label=null;
@@ -1281,7 +1304,7 @@ function lgSplitAccounts(pages){
     else if((m=t.match(LG_ACCT_ID_BEG2_RE))){ k=('0'+m[2]).slice(-Math.max(2,m[2].length)); label=lgNorm(m[1])+' '+m[2]; }
     else if((m=t.match(LG_ACCT_BEG_NUM_RE))){ k=m[1].replace(/^0+(?=\d{4})/,''); label='account ...'+k.slice(-4); }
     else if((m=t.match(LG_ACCT_BOFA_RE))){ k=m[1].replace(/ /g,''); label='account ...'+k.slice(-4); }
-    else if(shareIds && (m=t.match(LG_ACCT_SHARE_DASH_RE))){ if(!shareOk[m[2]]){ if(loanNo[m[2]] && !wraps(l, pi, li, true)){ cur='-'; return; } } else k=('0'+m[2]).slice(-Math.max(2,m[2].length)); label=lgNorm(m[1])+' '+m[2]; }
+    else if(shareIds && (m=t.match(LG_ACCT_SHARE_DASH_RE))){ if(isLoan(m[1], m[2])){ if(!wraps(l, pi, li, true)){ cur='-'; return; } } else if(shareOk[m[2]]) k=('0'+m[2]).slice(-Math.max(2,m[2].length)); label=lgNorm(m[1])+' '+m[2]; }
     else if((m=t.match(LG_ACCT_SHARE_NO_RE))){ k=('0'+m[2]).slice(-Math.max(2,m[2].length)); label=lgNorm(m[1])+' '+m[2]; }
     else if(listed.length && (m=t.match(LG_ACCT_SECTION_BEG_RE))){
       var hit=listed.filter(function(x){ return !x.used && x.name===m[1]; })[0];
