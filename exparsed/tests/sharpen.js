@@ -43,6 +43,23 @@ function dayOf(d, a){ return [page([[['TEST COMPANY LLC',100]], [['Statement Per
   [['DEPOSITS',100]], [['Date',100],['Description',220],['Amount',1000,true]], m('01/05','Deposit','500.00'), [['WITHDRAWALS',100]], [['Date',100],['Description',220],['Amount',1000,true]], m(d,'Rent',a)])]; }
 later('a correction that also changes the date it was read with is not taken', sharp(dayOf('01/07','180.00'), [dayOf('01/17','100.00')]), function(r){ return r===null || r[0].lines.filter(function(l){ return l.larger; }).map(function(l){ return l.text; }); });
 later('with the date unchanged it is', sharp(dayOf('01/07','180.00'), [dayOf('01/07','100.00')]), function(r){ return !!r && st(r)==='verified'; });
+// daily balances: only one between the two days tells them apart
+function dailyOf(d, name, a, bals){ return [page([[['TEST COMPANY LLC',100]], [['Statement Period: 01/01/2026 - 01/31/2026',100]], [['Account Number: 1000000001',100]], [['Beginning Balance',100],['1,000.00',1000,true]], [['Ending Balance',100],['1,400.00',1000,true]],
+  [['DEPOSITS',100]], [['Date',100],['Description',220],['Amount',1000,true]], m('01/05','Deposit','500.00'), [['WITHDRAWALS',100]], [['Date',100],['Description',220],['Amount',1000,true]], m(d,name,a)].concat(bals.length ? [[['DAILY ENDING BALANCE',100]], [['Date',100],['Amount',1000,true]]] : [], bals.map(function(b){ return [[b[0],100],[b[1],1000,true]]; })))]; }
+function lines(r){ return r===null || r[0].lines.filter(function(l){ return l.larger; }).map(function(l){ return l.text; }); }
+var END=[['01/31','1,400.00']], MID=[['01/05','1,500.00'],['01/10','1,500.00'],['01/31','1,400.00']];
+t('(the daily balances are read)', st(dailyOf('01/17','MCA PAYMENT','100.00',MID))==='verified' && st(dailyOf('01/07','MCA PAYMENT','100.00',MID))==='breaks' && st(dailyOf('01/07','MCA PAYMENT','100.00',END))==='verified', [st(dailyOf('01/17','MCA PAYMENT','100.00',MID)), st(dailyOf('01/07','MCA PAYMENT','100.00',MID)), st(dailyOf('01/07','MCA PAYMENT','100.00',END))]);
+later('a changed date with only the last day\'s balance: it holds for both days, not taken', sharp(dailyOf('01/07','MCA PAYMENT','180.00',END), [dailyOf('01/17','MCA PAYMENT','100.00',END)]), lines);
+later('a changed date with a daily balance between the two days is taken', sharp(dailyOf('01/07','MCA PAYMENT','180.00',MID), [dailyOf('01/17','MCA PAYMENT','100.00',MID)]), function(r){ return !!r && st(r)==='verified'; });
+later('not when that balance comes from the larger reading too', sharp(dailyOf('01/07','MCA PAYMENT','180.00',[['01/05','1,500.00'],['01/10','1,320.00'],['01/31','1,400.00']]), [dailyOf('01/17','MCA PAYMENT','100.00',MID)]), lines);
+// names: the totals prove a figure, not whose payment it was
+function named(b, a){ return dailyOf('01/07', b, a, []); }
+later('two larger readings with one figure and two names: neither is taken', sharp(named('ACH','180.00'), [named('ACME FUNDING','100.00'), named('ACME SUPPLY','100.00')]), lines);
+later('in the other order too', sharp(named('ACH','180.00'), [named('ACME SUPPLY','100.00'), named('ACME FUNDING','100.00')]), lines);
+later('nor one that names another item than the first reading', sharp(named('ACME SUPPLY','180.00'), [named('ACME FUNDING','100.00')]), lines);
+[0,1].forEach(function(k){ later('the name the first reading has settles it'+(k?', in the other order':''), sharp(named('ACME SUPPLY','180.00'), k?[named('ACME SUPPLY','100.00'), named('ACME FUNDING','100.00')]:[named('ACME FUNDING','100.00'), named('ACME SUPPLY','100.00')]), function(r){ return !!r && /SUPPLY/.test(lines(r).join()) || lines(r); }); });
+later('a letter misread is no other name', sharp(named('ACNE FUNDlNG','180.00'), [named('ACME FUNDING','100.00'), named('ACME FUNOING','100.00')]), function(r){ return !!r && /ACME FUNDING/.test(lines(r).join()) || lines(r); });
+later('a name where the first reading had none is taken', sharp(named('ACH DEBIT','180.00'), [named('ACH DEBIT ACME FUNDING','100.00')]), function(r){ return !!r && /ACME FUNDING/.test(lines(r).join()) || lines(r); });
 // (the date after a check's number)
 function chkOf(d, a){ return [page([[['TEST COMPANY LLC',100]], [['Statement Period: 01/01/2026 - 01/31/2026',100]], [['Account Number: 1000000001',100]], [['Beginning Balance',100],['1,000.00',1000,true]], [['Total Deposits',100],['500.00',1000,true]], [['Total Checks',100],['100.00',1000,true]], [['Ending Balance',100],['1,400.00',1000,true]],
   [['DEPOSITS',100]], [['Date',100],['Description',220],['Amount',1000,true]], m('01/05','Deposit','500.00'), [['CHECKS PAID',100]], [['Check Number',100],['Date',400],['Amount',1000,true]], [['1001',100],[d,400],[a,1000,true]]])]; }

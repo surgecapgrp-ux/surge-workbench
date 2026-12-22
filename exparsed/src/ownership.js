@@ -773,7 +773,21 @@ function lgSharpenTargets(L, total, keep){
 // statement then adds up in full, so the bank's own totals choose between the readings, never their size:
 // read whole, the larger images lose lines the first reading had.
 function lgLineFigures(l){ return ((l.items||[]).map(function(i){ return i.s; }).join(' ').match(/\d[\d,]*\.\d\d|\b\d{1,2}[\/-]\d{1,2}\b/g)||[]).map(function(t){ return t.replace(/,/g,''); }).sort().join(' '); }
-// -> [{ page, at, line, votes }]: at is the line replaced, or -1 for a line the first reading does not have
+// The words of a line that name its item (a lender, a shop), without its date, figures and general words
+function lgLineNames(l){ return lgItemWords({ desc:(l.items||[]).map(function(i){ return i.s; }).join(' ').trim().replace(/^[A-Za-z]{3,9}\.? ?\d{1,2}\b/,' ').replace(/\$?\d[\d,]*\.\d\d/g,' ') }).w; }
+// Whether two readings of one line can name the same item: each word of the shorter is in the longer, but for a
+// letter in four misread. Words that name nothing fit any.
+function lgNamesAgree(A, B){
+  function near(x, y){ if(x.indexOf(y)===0 || y.indexOf(x)===0) return true;
+    var most=Math.floor(Math.min(x.length, y.length)/4), row=[], i, j; if(Math.abs(x.length-y.length)>most) return false;
+    for(j=0;j<=y.length;j++) row[j]=j;
+    for(i=1;i<=x.length;i++){ var diag=row[0]; row[0]=i; for(j=1;j<=y.length;j++){ var up=row[j]; row[j]=Math.min(up+1, row[j-1]+1, diag+(x[i-1]===y[j-1]?0:1)); diag=up; } }
+    return row[y.length]<=most; }
+  var few=A.length<=B.length?A:B, more=few===A?B:A;
+  return !few.length || few.every(function(x){ return more.some(function(y){ return near(x, y); }); }) || (A.join('').length>5 && near(A.join(''), B.join('')));
+}
+// -> [{ page, at, line, votes, unsure }]: at is the line replaced, or -1 for a line the first reading does not have;
+// unsure: the readings name different items there, and the totals cannot tell which one it was
 function lgLargerLines(base, larger){
   var out=[], seen={};
   larger.forEach(function(pages){ pages.forEach(function(hp, pi){ var bl=base[pi] && base[pi].lines; if(!hp || !bl) return;
@@ -783,8 +797,12 @@ function lgLargerLines(base, larger){
       if(at<0 && !/\.\d\d/.test(sig)) return;
       // (a figure lost in the code or the noise of the first reading leaves the same digits: compared as text there)
       if(at>=0 && lgLineFigures(bl[at])===sig && !/[A-Za-z]\S*\d\.\d\d|\d\.\d\d\S*[A-Za-z]/.test(bl[at].items.map(function(i){ return i.s; }).join(' '))) return;
-      var k=pi+':'+(at<0?'y'+Math.round(hl.y/6):at)+':'+sig; if(seen[k]){ seen[k].votes++; return; }
-      out.push(seen[k]={ page:pi, at:at, line:Object.assign({}, hl, { larger:true }), votes:1 }); }); }); });
+      var k=pi+':'+(at<0?'y'+Math.round(hl.y/6):at)+':'+sig, was=at>=0 ? lgLineNames(bl[at]) : [], own=lgLineNames(hl), fits=lgNamesAgree(was, own), c=seen[k];
+      if(!c){ out.push(seen[k]={ page:pi, at:at, line:Object.assign({}, hl, { larger:true }), votes:1, unsure:!fits }); return; }
+      c.votes++; var had=lgLineNames(c.line), known=was.length>0;
+      // (the first reading settles it when it names one of them)
+      if(known && c.unsure!==!fits){ if(fits){ c.line=Object.assign({}, hl, { larger:true }); c.unsure=false; } return; }
+      if(!lgNamesAgree(had, own)) c.unsure=true; else if(own.length>had.length) c.line=Object.assign({}, hl, { larger:true }); }); }); });
   return out.sort(function(a,b){ return b.votes-a.votes; });
 }
 function lgWithLines(base, picks){
@@ -840,22 +858,31 @@ function lgSharpen(f, base, larger, md, tick, over){
     if(m){ mo=+m[1]; dy=+m[2]; } else if((w=t.match(/^([A-Za-z]{3,9})\.? ?(\d{1,2})\b/))){ mo=LG_MONTHS[w[1].toLowerCase()]; dy=+w[2]; } else if((w=t.match(/^(\d{1,2})[ -]?([A-Za-z]{3,9})\b/))){ mo=LG_MONTHS[w[2].toLowerCase()]; dy=+w[1]; }
     return mo>=1 && mo<=12 && dy>=1 && dy<=31 ? mo+'/'+dy : null; }
   // (and by the rows themselves, wherever the date stands on the line: a day that has fewer rows than before)
-  function days(s){ var n={}; s.all.forEach(function(x){ (x.L.rows||[]).forEach(function(r){ if(r.date){ var k=x.id+'|'+r.date; n[k]=(n[k]||0)+1; } }); }); return n; }
-  function redated(picks, s){ var now=days(s), was; if(picks.some(function(c){ if(c.at<0) return false; var a=day(base[c.page].lines[c.at]), b=day(c.line); return a && b && a!==b; })) return true;
-    was=picks.length ? days(s0) : {}; return Object.keys(was).some(function(k){ return (now[k]||0)<was[k]; }); }
-  function read(picks){ var s=score(lgReadLedgers(f, lgWithLines(base, picks), md)); s.redated=redated(picks, s); return s; }
-  function dated(L){ var last=Object.keys(L.daily||{}).sort().pop(), c=(L.checks||[]).filter(function(k){ return /^daily roll-forward/.test(k.check); });
-    return c.length>0 && c.every(function(k){ return k.result==='pass'; }) && L.rows.every(function(r){ return r.date<=last; }); }
+  function days(L){ var n={}; ((L&&L.rows)||[]).forEach(function(r){ if(r.date) n[r.date]=(n[r.date]||0)+1; }); return n; }
+  // the dates that change in ledger x: [from, to], or [from] where no other day gains a row
+  function moves(picks, x, x0){ var was=days(x0), now=days(x), out=[], lost=Object.keys(was).filter(function(d){ return (now[d]||0)<was[d]; }), more=Object.keys(now).filter(function(d){ return now[d]>(was[d]||0); });
+    lost.forEach(function(d){ if(!more.length) out.push([d]); more.forEach(function(e){ out.push([d, e]); }); });
+    picks.forEach(function(c){ if(c.at<0) return; var a=day(base[c.page].lines[c.at]), b=day(c.line); if(!a || !b || a===b) return;
+      var to=Object.keys(now).filter(function(d){ return +d.slice(5,7)+'/'+ +d.slice(8)===b; })[0]; out.push(to ? [lgIsoFromMMDD(a, { start:to, end:to }), to] : [a]); });
+    return out; }
+  function read(picks){ var s=score(lgReadLedgers(f, lgWithLines(base, picks), md)); s.picks=picks; return s; }
+  // Daily balances settle a changed date only when one that was there before stands between the two days: any other
+  // holds for both. All of them must hold, up to the last row.
+  function dated(L, L0, mv){ var D=L.daily||{}, D0=(L0&&L0.daily)||{}, last=Object.keys(D).sort().pop(), c=(L.checks||[]).filter(function(k){ return /^daily roll-forward/.test(k.check); });
+    return c.length>0 && c.every(function(k){ return k.result==='pass'; }) && L.rows.every(function(r){ return r.date<=last; })
+      && mv.every(function(m){ if(!m[1]) return true; var lo=m[0]<m[1]?m[0]:m[1], hi=lo===m[0]?m[1]:m[0]; return Object.keys(D).some(function(k){ return k>=lo && k<hi && D0[k] && D0[k].cents===D[k].cents; }); }); }
   var s0=read([]), cands=lgLargerLines(base, larger).slice(0, 160), picked=[], now=s0;
   function stands(s){ return s.all.every(function(x, i){ return x.L.status!=='verified' || s0.ok.indexOf(x.id)>=0 || lgProofStands(s0.all[i].L, x.L); }); }
-  function proven(s){ return s.n===s0.n && s.ok.length>s0.ok.length && s0.ok.every(function(id){ return s.ok.indexOf(id)>=0; }) && stands(s)
-    && (!s.redated || s.all.every(function(x){ return x.L.status!=='verified' || s0.ok.indexOf(x.id)>=0 || dated(x.L); })); }
+  function proven(s){ return s.n===s0.n && s.ok.length>s0.ok.length && s0.ok.every(function(id){ return s.ok.indexOf(id)>=0; }) && stands(s); }
+  // what the totals do not prove: the name on each line taken, and its date
+  function settled(s){ return !s.picks.some(function(c){ return c.unsure; }) && s.all.every(function(x, i){ if(x.L.status!=='verified' || s0.ok.indexOf(x.id)>=0) return true;
+    var mv=moves(s.picks, x.L, s0.all[i].L); return !mv.length || dated(x.L, s0.all[i].L, mv); }); }
   // the rows a reading gives, in order: two corrections that differ here are different answers, even with
   // the same date and figures on the line (the one changes the rent, the other a payment of the same day)
   function rowsOf(s){ return JSON.stringify(s.all.map(function(x){ return [x.id, (x.L.rows||[]).map(function(r){ return [r.date, r.kind, r.cents]; })]; })); }
   var forks=[];   // lines taken while another line did as well, before anything was proven
   function done(){
-    if(!proven(now)) return null;
+    if(!proven(now) || !settled(now)) return null;
     var got=rowsOf(now);
     // the other line of a fork would have proven the statement too: the totals cannot tell them apart
     var open=forks.some(function(k){ var rest=picked.filter(function(c){ return c!==k.c && !(c.page===k.rival.page && c.at===k.rival.at && c.at>=0); }), s;
