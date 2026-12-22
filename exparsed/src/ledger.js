@@ -1910,7 +1910,7 @@ function lgParsePrintout(pages){
   // centred: a table headed "Credit | Debit" sets a wrapped description evenly above and below its row, so a
   // line of words goes to the nearer of the two rows
   var centred=false, ahead=null;
-  var cols=null, cellGrid=false, closingAt=null, acctNo=null, others=[], calendar=null, rows=[], curDate=null, last=null, header={}, acct=null, headerDone=false, inPending=false, meta={ filter:null, requested:null, perPage:null, pageShown:null, closingFrom:null };
+  var cols=null, cellGrid=false, closingAt=null, acctNo=null, others=[], calendar=null, rows=[], curDate=null, last=null, misdated=[], header={}, acct=null, headerDone=false, inPending=false, meta={ filter:null, requested:null, perPage:null, pageShown:null, closingFrom:null };
   pages.forEach(function(pg,pi){
     var L=pg.lines||[];
     for(var k=0;k<L.length;k++){
@@ -2035,15 +2035,18 @@ function lgParsePrintout(pages){
         var ds=byCol.date.map(function(it){return it.s;}).join(' ');
         // (DecisionLogic marks a pending row at the start of its description: "(PENDING) ACH HOLD ...")
         var pendDesc=/^\(PENDING\)/i.test(byCol.desc.map(function(it){ return it.s.trim(); }).join(' '));
-        if(inPending || /pending/i.test(ds) || pendDesc) curDate='PENDING'; else { var iso=lgParseLongDate(ds)||lgParseDayFirst(ds)||lgUSDate(ds.trim()), dt=!iso && lgDateTok(ds.trim()); if(dt && (dt.iso||anchor)) iso=dt.iso||lgIsoFromMMDD(dt.mmdd, anchor); if(iso) curDate=iso; }
+        if(inPending || /pending/i.test(ds) || pendDesc) curDate='PENDING'; else { var iso=lgParseLongDate(ds)||lgParseDayFirst(ds)||lgUSDate(ds.trim()), dt=!iso && lgDateTok(ds.trim()); if(dt && (dt.iso||anchor)) iso=dt.iso||lgIsoFromMMDD(dt.mmdd, anchor);
+          // (the date and the words after it boxed as one: "12/08/2026 Check # 118")
+          var dp=!iso && ds.trim().match(/^(\d{1,2}\/\d{1,2}\/(?:\d{4}|\d{2}))(?=\s|$)/); if(dp) iso=lgUSDate(dp[1]);
+          if(dp && !iso){ misdated.push({ page:pi+1, date:dp[1] }); last=null; ahead=null; continue; }   // (never dated as the row above it)
+          if(iso) curDate=iso; }
         var balStr=byCol.bal.map(function(it){return it.s.trim();}).join('');
         last={ date:curDate, section:(curDate==='PENDING'?'pending':(amtC<0?'debit':'credit')), kind:(amtC<0?'debit':'credit'),
                cents:Math.abs(amtC), signed:amtC, balance:(/\d\.\d\d/.test(balStr)?lgCents(balStr):null),
                desc:lgNorm(lgLigFix(byCol.desc.concat(byCol.chk).map(function(it){return it.s;}).join(' '))), type:lgNorm(lgLigFix(byCol.type.map(function(it){return it.s;}).join(' '))), page:pi+1 };
         if(clip){ if(last.balance==null){ rows.push(last); last.desc=lgNorm(last.desc+' [amount clipped in print]'); last.clipped='unsettled'; } else { last.clipped=true; rows.push(last); } }
         else rows.push(last);
-        // (the date and the words after it boxed as one: "12/08/2026 Check # 118")
-        var dw=ds.trim().match(/^\d{1,2}\/\d{1,2}\/\d{4}\s+(\S.*)$/); if(dw && dw[1]!=='-') last.desc=lgNorm(dw[1]+' '+last.desc);
+        var dw=ds.trim().match(/^\d{1,2}\/\d{1,2}\/(?:\d{4}|\d{2})\s+(\S.*)$/); if(dw && dw[1]!=='-') last.desc=lgNorm(dw[1]+' '+last.desc);
         if(centred) last.desc=last.desc.replace(/(^|\s)[vV]$/,'');   // (the category menu's arrow)
         if(ahead && ahead.pi===pi) last.desc=lgNorm(ahead.t+' '+last.desc); ahead=null;
       } else if(centred && byCol.desc.length && byCol.desc.length+byCol.type.length===items.length && (ahead ? ahead.pi===pi : (/^Pending:/i.test(byCol.desc[0].s.trim()) ||
@@ -2078,7 +2081,7 @@ function lgParsePrintout(pages){
   if(meta.requested && dates.length && dates[0]>lgAddDays(meta.requested.start,4)){ trunc=true; flags.push('requested '+meta.requested.start+' .. '+meta.requested.end+' but earliest row shown is '+dates[0]+': '+meta.requested.start+' .. '+lgAddDays(dates[0],-1)+' missing'); }
   var note=others.length?'this report also covers '+others.length+' other account'+(others.length>1?'s':'')+' ('+others.map(function(a){ return '...'+a.slice(-4); }).join(', ')+'), not read':null;
   return { cls:'printout', layout:'activity-printout', period:dates.length?{ start:dates[0], end:dates[dates.length-1] }:null,
-           account:acct, rows:rows, headerBalances:header, summary:null, daily:null, filter:filter, truncated:trunc, coverageFlags:flags, viewMeta:meta, note:note };
+           account:acct, rows:rows, headerBalances:header, summary:null, daily:null, filter:filter, truncated:trunc, coverageFlags:flags, viewMeta:meta, note:note, misdated:misdated };
 }
 
 /* ---------- (2a) online activity whose rows take several lines ---------- */

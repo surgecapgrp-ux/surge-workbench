@@ -832,7 +832,18 @@ function lgSharpen(f, base, larger, md, tick, over){
   var s0=read([]), cands=lgLargerLines(base, larger).slice(0, 160), picked=[], now=s0;
   function stands(s){ return s.all.every(function(x, i){ return x.L.status!=='verified' || s0.ok.indexOf(x.id)>=0 || lgProofStands(s0.all[i].L, x.L); }); }
   function proven(s){ return s.n===s0.n && s.ok.length>s0.ok.length && s0.ok.every(function(id){ return s.ok.indexOf(id)>=0; }) && stands(s); }
-  function done(){ return proven(now) ? lgWithLines(base, picked) : null; }
+  // the rows a reading gives, in order: two corrections that differ here are different answers, even with
+  // the same date and figures on the line (the one changes the rent, the other a payment of the same day)
+  function rowsOf(s){ return JSON.stringify(s.all.map(function(x){ return [x.id, (x.L.rows||[]).map(function(r){ return [r.date, r.kind, r.cents]; })]; })); }
+  var forks=[];   // lines taken while another line did as well, before anything was proven
+  function done(){
+    if(!proven(now)) return null;
+    var got=rowsOf(now);
+    // the other line of a fork would have proven the statement too: the totals cannot tell them apart
+    var open=forks.some(function(k){ var rest=picked.filter(function(c){ return c!==k.c && !(c.page===k.rival.page && c.at===k.rival.at && c.at>=0); }), s;
+      try{ s=read(rest.concat(k.rival)); }catch(e){ return false; } return proven(s) && rowsOf(s)!==got; });
+    return open ? null : lgWithLines(base, picked);
+  }
   function round(){
     var i=0, tried=[];
     function step(){
@@ -842,7 +853,9 @@ function lgSharpen(f, base, larger, md, tick, over){
         tried.sort(function(a,b){ return b.s.ok.length-a.s.ok.length || a.s.gap-b.s.gap || b.c.votes-a.c.votes; });
         var b=tried[0]; if(!b || !(b.s.ok.length>now.ok.length || b.s.gap<now.gap)) return done();
         // two different lines that each make it add up: the statement cannot tell them apart
-        var rival=tried[1]; if(rival && proven(b.s) && b.s.ok.length===rival.s.ok.length && rival.s.gap===b.s.gap && b.c.votes===rival.c.votes && lgLineFigures(b.c.line)!==lgLineFigures(rival.c.line)) return done();
+        var mine=rowsOf(b.s), rivals=tried.slice(1).filter(function(x){ return x.s.ok.length===b.s.ok.length && x.s.gap===b.s.gap && x.c.votes===b.c.votes && (lgLineFigures(x.c.line)!==lgLineFigures(b.c.line) || rowsOf(x.s)!==mine); });
+        if(rivals.length && proven(b.s)) return done();
+        rivals.forEach(function(x){ forks.push({ c:b.c, rival:x.c }); });
         picked=picked.concat(b.c); now=b.s; cands=cands.filter(function(c){ return c!==b.c && !(c.page===b.c.page && c.at===b.c.at && c.at>=0); });
         if(!now.gap || picked.length>=12) return done();
         return round();

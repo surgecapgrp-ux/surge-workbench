@@ -605,9 +605,21 @@ function lgWithoutRepeats(L){
   // (Liberty Bank prints the mark on the deposit side only)
   var pair=[]; rej.forEach(function(r){ if(pair.indexOf(r)>=0) return; var q=rows.filter(function(q){ return q.kind!==r.kind && q.cents===r.cents && q.date===r.date && pair.indexOf(q)<0; })[0]; if(q) pair.push(r,q); });
   add(pair, 'rejected');
+  // A running balance proves the rows of its table, not that a row outside it is a repeat. So each row left
+  // out needs a printed control that would have counted it (the closing balance, the total of its direction,
+  // a daily balance of its day or later), or the same row still in: as many of them as its own list shows.
+  function accounted(X, drop){
+    function pass(re){ return X.checks.some(function(c){ return c.result==='pass' && re.test(c.check); }); }
+    if(pass(/^beginning \+ credits/)) return true;
+    var lastDay=pass(/^daily roll-forward/) ? Object.keys(X.daily||{}).sort().pop() : null, kept={}, out={};
+    function same(r){ return key(r)+'|'+r.kind; }
+    X.rows.forEach(function(r){ kept[same(r)]=(kept[same(r)]||0)+1; });
+    return drop.every(function(r){ var b=r.blk+'|'+same(r); out[b]=(out[b]||0)+1;
+      return out[b]<=(kept[same(r)]||0) || X.checks.some(function(c){ return c.result==='pass' && c.dir===r.kind; }) || (lastDay && r.date<=lastDay); });
+  }
   for(var i=0;i<tries.length;i++){ var t=tries[i];
     var X=Object.assign({}, L, { rows:rows.filter(function(r){ return t.drop.indexOf(r)<0; }) }); delete X.checks;
-    lgFinalize(X); if(X.status!=='verified') continue;
+    lgFinalize(X); if(X.status!=='verified' || !accounted(X, t.drop)) continue;
     var n=t.drop.length, s=n===1?'':'s';
     X.note=(L.note?L.note+'; ':'')+(t.why==='rejected'
       ? (n/2)+' rejected item'+(n===2?'':'s')+' ('+t.drop.filter(function(r){ return r.kind==='debit'; }).map(function(r){ return r.date+' '+lgFmt(r.cents); }).slice(0,8).join(', ')+') listed as both a deposit and a withdrawal; left out, as in the bank\'s totals'

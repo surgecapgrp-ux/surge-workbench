@@ -28,6 +28,15 @@ later('a line the first reading lost is put back', sharp(P(['500.00','150.00','1
 later('two damaged lines on two pages, one good in each size', sharp(P(['500.00','750.00','180.00','50.00']), [P(['500.00','150.00','160.00','50.00']), P(['500.00','450.00','100.00','50.00'])]), function(r){ return !!r && st(r)==='verified'; });
 later('a larger reading that does not add up either changes nothing', sharp(bad, [P(['500.00','150.00','170.00','50.00'])]), function(r){ return r===null; });
 later('two different lines that would each make it add up: neither is taken', sharp(P(['500.00','160.00','110.00','50.00'],'1,200.00').map(function(p){ return p; }), [P(['500.00','140.00','110.00','50.00']), P(['500.00','160.00','90.00','50.00'])]), function(r){ return r===null; });
+// two withdrawals of one day and one amount, one of them misread: the totals cannot say which
+function pair(a, b, dep){ return [page([[['TEST COMPANY LLC',100]], [['Statement Period: 01/01/2026 - 01/31/2026',100]], [['Account Number: 1000000001',100]],
+  [['Beginning Balance',100],['1,000.00',1000,true]], [['Total Deposits',100],['500.00',1000,true]], [['Total Withdrawals',100],['250.00',1000,true]], [['Ending Balance',100],['1,250.00',1000,true]],
+  [['DEPOSITS',100]], [['Date',100],['Description',220],['Amount',1000,true]], m('01/05','Deposit',dep||'500.00'),
+  [['WITHDRAWALS',100]], [['Date',100],['Description',220],['Amount',1000,true]], m('01/07','Rent',a), m('01/07','Advance payment',b)])]; }
+t('(either correction alone would verify)', st(pair('150.00','150.00'))==='breaks' && st(pair('100.00','150.00'))==='verified' && st(pair('150.00','100.00'))==='verified');
+later('the same new figure for two rows of one day: neither is taken', sharp(pair('150.00','150.00'), [pair('100.00','150.00'), pair('150.00','100.00')]), function(r){ return r===null || r[0].lines.filter(function(l){ return l.larger; }).map(function(l){ return l.text; }); });
+later('nor when another misread line is settled after them', sharp(pair('150.00','150.00','480.00'), [pair('100.00','150.00','480.00'), pair('150.00','100.00','480.00'), pair('150.00','150.00','500.00')]), function(r){ return r===null || r[0].lines.filter(function(l){ return l.larger; }).map(function(l){ return l.text; }); });
+later('one correction, read the same in both sizes, is taken', sharp(pair('150.00','150.00'), [pair('150.00','100.00'), pair('150.00','100.00')]), function(r){ return !!r && st(r)==='verified'; });
 // the closing balance alone replaced, so that a misread withdrawal seems to add up
 function plain(w, end, tot){ return [page([[['TEST COMPANY LLC',100]], [['Statement Period: 01/01/2026 - 01/31/2026',100]], [['Account Number: 1000000001',100]], [['Beginning Balance',100],['1,000.00',1000,true]]].concat(
   tot?[[['Deposits and Other Credits',100],['500.00',1000,true]], [['Withdrawals and Other Debits',100],['100.00',1000,true]]]:[], [[['Ending Balance',100],[end,1000,true]], [['DEPOSITS',100]], [['Date',100],['Description',220],['Amount',1000,true]], m('01/05','Deposit','500.00'), [['WITHDRAWALS',100]], [['Date',100],['Description',220],['Amount',1000,true]], m('01/07','Rent',w)]))]; }
@@ -82,4 +91,9 @@ lgFinalize(act);
 t('a header whose sort arrows were read as signs, over a page break', act.rows.length===6 && act.status==='verified', { s:act.status, r:act.rows.map(function(r){ return [r.date, r.signed, r.desc]; }) });
 t('"Pending:" above the row opens its description and makes it pending', act.rows[0] && act.rows[0].date==='PENDING' && /^Pending: Card TEST SHOP/.test(act.rows[0].desc), act.rows[0]);
 t('the words boxed with the date are the description, the menu arrow is not', act.rows[1].desc==='Check # 118' && act.rows[2].desc==='Check # 117', act.rows.slice(1,3).map(function(r){ return r.desc; }));
+// (the date in such a box is the row's own, not the one of the row above)
+function boxed(d){ var A=lgParsePrintout(Y([[L(HD), row('01/02/2026','-$5.00','$945.00','Fee'), row(d+' Check # 117','-$30.00','$950.00'), row('12/30/2025','-$20.00','$980.00','Fuel')]])); lgFinalize(A); return A; }
+t('a check boxed with its date keeps its own date', boxed('12/31/2025').rows.map(function(r){ return r.date; }).join()==='2026-01-02,2025-12-31,2025-12-30', boxed('12/31/2025').rows.map(function(r){ return r.date; }));
+t('and with a two-digit year', boxed('12/31/25').rows[1].date==='2025-12-31' && boxed('12/31/25').rows[1].desc==='Check # 117', boxed('12/31/25').rows[1]);
+t('a day that does not exist is never dated as the row above it', boxed('12/32/2025').status==='breaks' && boxed('12/32/2025').rows.length===2 && /12\/32\/2025/.test(JSON.stringify(boxed('12/32/2025').checks)), boxed('12/32/2025').rows);
 })();

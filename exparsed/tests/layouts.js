@@ -150,6 +150,16 @@ var rp2=[L([at('ELECTRONIC WITHDRAWALS',50)]), L([at('DATE',50),at('DESCRIPTION'
 var RP=is('rows repeated under another heading, on the next page', build(Y([rp,rp2])), 'verified', 2, 0, 6000); t('and the note says so', RP && /not counted twice/.test(RP.note), RP&&RP.note);
 is('no repeat is dropped when the totals do not then hold', build(Y([rp.slice(0,2).concat([L([at('Ending Balance',50),A('430.00')])],rp.slice(3)),rp2])), 'breaks', 4, 0, 12000);
 
+// a table whose running balance holds proves its own rows, not that a row outside it is a repeat
+function blk(r, b){ return Object.assign(r, { blk:b }); }
+function beside(extra, more){ return lgWithoutRepeats(lgFinalize(Object.assign(tab([1,2,3,4,5,6].map(function(k){ return blk(row('2026-07-0'+k, 1000, 10000+k*1000, 'dep', true), 1); }).concat(extra.map(function(r){ return blk(r, 2); }))), more||{}))); }
+var late=function(){ return row('2026-07-09', -700, null, 'chk', false, '901'); };
+is('a check outside the table, nothing printed to count it: it stays, not verified', beside([late()]), 'partial', 7, 6000, 700);
+is('a closing balance that holds without it settles it', beside([late()], { summary:{ beginning:10000, ending:16000, sections:{} } }), 'verified', 6, 6000, 0);
+t('a daily balance of an earlier day does not', beside([late()], { summary:{ beginning:10000, sections:{} }, daily:{ '2026-07-05':{ cents:15000, page:1 }, '2026-07-06':{ cents:16000, page:1 } } }).rows.length===7);
+is('a row the table has too is a repeat', beside([row('2026-07-03', 1000, null, 'dep', false, 'again')]), 'verified', 6, 6000, 0);
+is('two of them where the table has one: not both repeats', beside([row('2026-07-03', 1000, null, 'dep', false, 'a'), row('2026-07-03', 1000, null, 'dep', false, 'b')]), 'partial', 8, 8000, 0);
+
 // 14. online activity whose rows take several lines
 var q=[], bal=100000; for(var n=9;n>=4;n--){ q.push(L([at('NOV '+n,40),B('($10.00)')]), L([at('Card purchase shop '+n,120)]), L([at('2026',40),B('$'+(bal/100).toFixed(2).replace(/^(\d)(\d{3})/,'$1,$2'))])); bal+=1000; }
 var TA=lgParseTallActivity(Y([q.slice(0,8),q.slice(8)])); TA&&lgFinalize(TA);
