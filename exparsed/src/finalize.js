@@ -1965,9 +1965,10 @@ function lgIntegrity(L){
         perDay[d]=(perDay[d]||0)+r.signed; });
       var days=Object.keys(perDay).concat(dd).filter(function(v,i,a){ return a.indexOf(v)===i; }).sort();
       // an item dated after the last printed day-end, when that day-end is already the statement's closing
-      // balance, is in it (a month-end fee dated Saturday the 31st under a daily balance for Friday the 30th)
+      // balance, is in it (a month-end fee dated Saturday the 31st under a daily balance for Friday the 30th).
+      // Only with no business day in between or on the item's own date: one that had posted later would have a day-end of its own
       var lastDay=dd[dd.length-1], after=days.filter(function(d){ return d>lastDay; });
-      if(after.length && S.ending!=null && D[lastDay].cents===S.ending){
+      if(after.length && S.ending!=null && D[lastDay].cents===S.ending && !lgDays(lgAddDays(lastDay,1), after[after.length-1]).some(lgIsBizDay)){
         after.forEach(function(d){ perDay[lastDay]=(perDay[lastDay]||0)+perDay[d]; delete perDay[d]; }); days=days.filter(function(d){ return d<=lastDay; }); }
       var bal=S.beginning, breaks=[], missing=[];
       days.forEach(function(d){
