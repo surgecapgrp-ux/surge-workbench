@@ -45,7 +45,7 @@ function lgShareKey(account, shareId, text){
   id=('000'+id).slice(-4);
   var d=String(account||'').replace(/\D/g,''), tail=null;
   if(d.length>=4 && d.replace(/^0+/,'')!==id.replace(/^0+/,'')) tail=d.slice(-2);
-  else { var m=String(text||'').replace(/\*\*/g,'').match(/\bAccount\s+(?:Number|No\.?|#)\s*:?\s*[Xx*•]{4,}(\d{2,4})\b/i); if(m) tail=m[1].slice(-2); }
+  else { var m=String(text||'').replace(/\*\*/g,'').match(/\b(?:Account|Member)\s+(?:Number|No\.?|#)\s*:?\s*[Xx*•]{4,}(\d{2,4})\b/i); if(m) tail=m[1].slice(-2); }
   return tail ? tail+'-'+id : null;
 }
 function lgAcctResolve(list){
@@ -332,6 +332,7 @@ function lgLedgerExport(list, opts){
       if(L.reading) out.reading=L.reading;
       if(Array.isArray(L.hybridPages) && L.hybridPages.length) out.ocrPagesUsed=L.hybridPages.slice();
       if(L.note) out.note=L.note;
+      if(L.misdated && L.misdated.length) out.rowsNotRead=L.misdated;
       if(L.coverageFlags && L.coverageFlags.length) out.coverageFlags=L.coverageFlags;
       if(L.filter) out.filter=L.filter;
       if((L.rows||[]).some(function(r){ return r.mixed; })) out.combinedTable=true;
@@ -819,10 +820,15 @@ function lgProofStands(L0, L){
   var beg=A.beginning===B.beginning, end=A.ending===B.ending, t=tot(A)===tot(B), d=daily(L0)===daily(L), e=ends(L0)===ends(L);
   if(beg && end && t && d && e) return true;
   if(beg && end && B.beginning!=null && B.ending!=null && ok(/^beginning \+ credits/)) return true;
-  if(beg && d && Object.keys(L.daily||{}).length && ok(/^daily roll-forward/)) return true;
+  // (the printed days must reach the last row)
+  var lastDay=Object.keys(L.daily||{}).sort().pop(); if(beg && d && lastDay && (L.rows||[]).every(function(r){ return r.date<=lastDay; }) && ok(/^daily roll-forward/)) return true;
   if(beg && e && ends(L) && L.rows.every(function(r){ return r.balance!=null; }) && ok(/^running-balance chain/)) return true;
-  // the totals: every row must be under one of them
-  var g=B.aggregate||{}; return t && ok(/vs summary$/) && ((g.credit && g.debit) || !ck.some(function(k){ return /vs summary$/.test(k.check) && k.result!=='pass'; }));
+  // the totals: deposits and withdrawals must each be under one, by direction or section by section. A printed
+  // total of the deposits alone says nothing of the withdrawals.
+  function under(dir){ if(ck.some(function(k){ return k.dir===dir && k.result==='pass'; })) return true;
+    var secs={}; L.rows.forEach(function(r){ if(r.kind===dir) secs[r.section]=1; }); secs=Object.keys(secs);
+    return secs.length>0 && secs.every(function(s){ return ck.some(function(k){ return k.check==='section total vs summary' && k.section===s && k.result==='pass'; }); }); }
+  return t && ok(/vs summary$/) && under('credit') && under('debit');
 }
 // The first reading with the larger readings' lines that make another ledger verify, or null. No ledger that
 // verified may stop doing so. tick() is awaited between tries (the page stays alive); over(): out of time.

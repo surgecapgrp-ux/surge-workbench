@@ -151,6 +151,8 @@ function lgIsoFromMMDD(mmdd, period){
 function lgIsoOk(s){ var d=new Date(s+'T00:00:00Z'); return /^\d{4}-\d\d-\d\d$/.test(s) && !isNaN(d) && d.toISOString().slice(0,10)===s; }
 function lgAddDays(iso,n){ var d=new Date(iso+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()+n); return d.toISOString().slice(0,10); }
 function lgNorm(s){ return String(s||'').replace(/\s+/g,' ').trim(); }
+// A line's words with a space between its runs: its own text can come without ("Oct 30Total Deposits900.00").
+function lgRunText(l){ return l.items && l.items.length ? lgNorm(l.items.map(function(it){ return it.s; }).join(' ')) : lgNorm(l.text); }
 
 // Section classifier. Returns {key, kind:'credit'|'debit'|'mixed'|'daily'|'summary'|'other'} or null.
 // Headings are short. ALL CAPS is read as a heading anywhere; Title Case ("Deposits and Other
@@ -629,7 +631,11 @@ function lgParseColumnar(pages, opts){
   acct=lgFindAccount(pages.slice(0,2).map(pageText).join('\n'));
   var sec=null, cols=null, secRowsOnPage=0, dashBal=false;
   function setBal(k, c){ if(k==='beg' && summary.beginning==null) summary.beginning=c; if(k==='end' && summary.ending==null) summary.ending=c; }
-  var usedLines=[];
+  var usedLines=[], totalDays=null;
+  function bothTotals(day){
+    if(!totalDays){ totalDays={}; pages.forEach(function(pg){ (pg.lines||[]).forEach(function(l){ var m=lgRunText(l).match(/^(.{3,12}?) Total (Deposits|Credits|Withdrawals|Debits) /i), d=m && lgDateTok(m[1]);
+      if(d) totalDays[d.mmdd]=(totalDays[d.mmdd]||0)|(/^[dc][er][pe][od]/i.test(m[2])?1:2); }); }); }
+    return totalDays[day]===3; }
   pages.forEach(function(pg,pi){
     // A page with nothing on it but its number (the blank back of a sheet -- Pinnacle's page 2)
     // is passed over: the section running when it began still runs after it.
@@ -903,9 +909,10 @@ function lgParseColumnar(pages, opts){
         if(s && sec && sec.kind==='mixed' && lastRow && cols && cols.descX!=null && items.length && items[0].x>=cols.descX-4) s=null;
         // (the same under a deposits or withdrawals table, on the line right below the row: Bank of
         // America wraps "... FOR INFORMATION CONTACT CUSTOMER SERVICE" so that its last words look like a heading)
-        if(s && sec && (sec.kind==='credit' || sec.kind==='debit') && lastRow && cols && cols.descX!=null && items.length && Math.abs(items[0].x-cols.descX)<=4 && items[0].x>40
+        // (not where this table's own heading stood at that x, or where the next line heads a table's columns)
+        if(s && sec && (sec.kind==='credit' || sec.kind==='debit') && !(sec.hx!=null && items.length && Math.abs(sec.hx-items[0].x)<=4) && !(pg.lines[li+1] && lgColumnHeader(pg.lines[li+1].items||[], pg.lines[li+1].text)) && lastRow && cols && cols.descX!=null && items.length && Math.abs(items[0].x-cols.descX)<=4 && items[0].x>40
            && lastRowY!=null && ln0.y!=null && lastRowY-ln0.y>0 && lastRowY-ln0.y<=(ln0.size||10)*1.6) s=null;
-        if(s) return openSection(s);
+        if(s){ s.hx=items.length?items[0].x:null; return openSection(s); }
         // KeyBank's fee table heading wraps: "Fees and" / "charges Date Quantity Unit Charge"
         if(/^Fees and$/i.test(lgNorm(text)) && pg.lines[li+1] && /^charges\b/i.test(lgNorm(pg.lines[li+1].text||''))) return openSection({ key:'fee', kind:'debit', label:'Fees and charges', lastFig:true });
         // column header line: remember where the AMOUNT (or DEBITS / CREDITS / BALANCE) columns end.
@@ -1101,7 +1108,8 @@ function lgParseColumnar(pages, opts){
             // account's opening table (GFA FCU, Liberty Bank): the period's totals, not rows. The rows
             // print unlabelled in the sections below, so the fees count with the withdrawals.
             var dtm=dsc.match(/^Total (Deposits|Credits|Withdrawals|Debits|Fees|Service Charges)$/i);
-            if(dtm && mons.length===1){ var dtk=/^(dep|cred)/i.test(dtm[1])?'credit':'debit', dta=summary.aggregate=summary.aggregate||{};
+            // (only on a day that prints both a deposits and a withdrawals total: "01/31 TOTAL SERVICE CHARGES 15.00" by itself is a fee)
+            if(dtm && mons.length===1 && bothTotals((lgDateTok(d0.s)||{}).mmdd)){ var dtk=/^(dep|cred)/i.test(dtm[1])?'credit':'debit', dta=summary.aggregate=summary.aggregate||{};
               dta[dtk]={ count:null, total:(dta[dtk]&&dta[dtk].dated?dta[dtk].total:0)+Math.abs(lgCents(mons[0].s)), dated:true }; lastRow=null; return true; }
             var brm=lgBalanceRow(dsc);
             if(brm && (pick.bal||pick.amt)){ setBal(brm, lgCents((pick.bal||pick.amt).s)); lastRow=null; return true; }
@@ -1881,6 +1889,13 @@ function lgPrintoutHeader(names){
   return names.some(function(n){ return LG_PR_DATE_RE.test(n); }) && desc && (amt || (deb && cred));
 }
 // "31 Jul 2026" -> ISO date (HSBC), or null.
+// A date with words after it in one box, "12/08/2026 Check # 118", "Dec 11 Check # 118": { date, words }, the date
+// as printed (it can be a day that does not exist). A time or a second date after it ("01/05/2026 10:") is not words.
+var LG_DATE_WORDS_RE=new RegExp('^(\\d{1,2}\\/\\d{1,2}(?:\\/(?:\\d{4}|\\d{2}))?|\\d{1,2}-\\d{1,2}(?:-(?:\\d{4}|\\d{2}))?|('+LG_MON+') \\d{1,2}(?: ?, ?\\d{4}| 20\\d\\d)?),? (.*)$','i');
+function lgDateThenWords(s){
+  var m=lgNorm(s).match(LG_DATE_WORDS_RE); if(!m || (m[2] && !LG_MONTHS[m[2].replace(/\.$/,'').toLowerCase()])) return null;
+  return { date:m[1], words:/[A-Za-z]{2}/.test(m[3]) && !lgDateTok(m[3]) && !lgParseLongDate(m[3]) ? m[3] : '' };
+}
 function lgParseDayFirst(s){
   var m=String(s||'').trim().match(/^(\d{1,2}) ([A-Za-z]{3,9})\.? (\d{4})$/); if(!m) return null;
   var mo=LG_MONTHS[m[2].toLowerCase()]; return mo ? m[3]+'-'+lgPad(mo)+'-'+lgPad(+m[1]) : null;
@@ -2037,8 +2052,8 @@ function lgParsePrintout(pages){
         var pendDesc=/^\(PENDING\)/i.test(byCol.desc.map(function(it){ return it.s.trim(); }).join(' '));
         if(inPending || /pending/i.test(ds) || pendDesc) curDate='PENDING'; else { var iso=lgParseLongDate(ds)||lgParseDayFirst(ds)||lgUSDate(ds.trim()), dt=!iso && lgDateTok(ds.trim()); if(dt && (dt.iso||anchor)) iso=dt.iso||lgIsoFromMMDD(dt.mmdd, anchor);
           // (the date and the words after it boxed as one: "12/08/2026 Check # 118")
-          var dp=!iso && ds.trim().match(/^(\d{1,2}\/\d{1,2}\/(?:\d{4}|\d{2}))(?=\s|$)/); if(dp) iso=lgUSDate(dp[1]);
-          if(dp && !iso){ misdated.push({ page:pi+1, date:dp[1] }); last=null; ahead=null; continue; }   // (never dated as the row above it)
+          var dp=lgDateThenWords(ds); if(dp){ var dq=lgParseLongDate(dp.date)||lgDateIso(dp.date), dm=!dq && lgDateTok(dp.date); iso=dq||(dm && anchor ? lgIsoFromMMDD(dm.mmdd, anchor) : iso); }
+          if(dp && !iso && !dm){ misdated.push({ page:pi+1, date:dp.date }); last=null; ahead=null; continue; }   // (never dated as the row above it)
           if(iso) curDate=iso; }
         var balStr=byCol.bal.map(function(it){return it.s.trim();}).join('');
         last={ date:curDate, section:(curDate==='PENDING'?'pending':(amtC<0?'debit':'credit')), kind:(amtC<0?'debit':'credit'),
@@ -2046,7 +2061,7 @@ function lgParsePrintout(pages){
                desc:lgNorm(lgLigFix(byCol.desc.concat(byCol.chk).map(function(it){return it.s;}).join(' '))), type:lgNorm(lgLigFix(byCol.type.map(function(it){return it.s;}).join(' '))), page:pi+1 };
         if(clip){ if(last.balance==null){ rows.push(last); last.desc=lgNorm(last.desc+' [amount clipped in print]'); last.clipped='unsettled'; } else { last.clipped=true; rows.push(last); } }
         else rows.push(last);
-        var dw=ds.trim().match(/^\d{1,2}\/\d{1,2}\/(?:\d{4}|\d{2})\s+(\S.*)$/); if(dw && dw[1]!=='-') last.desc=lgNorm(dw[1]+' '+last.desc);
+        var dw=lgDateThenWords(ds); if(dw && dw.words) last.desc=lgNorm(dw.words+' '+last.desc);
         if(centred) last.desc=last.desc.replace(/(^|\s)[vV]$/,'');   // (the category menu's arrow)
         if(ahead && ahead.pi===pi) last.desc=lgNorm(ahead.t+' '+last.desc); ahead=null;
       } else if(centred && byCol.desc.length && byCol.desc.length+byCol.type.length===items.length && (ahead ? ahead.pi===pi : (/^Pending:/i.test(byCol.desc[0].s.trim()) ||
@@ -2096,13 +2111,14 @@ function lgParsePrintout(pages){
 // Read only in these exact shapes (five rows or more); the balance printed after each row checks it.
 function lgParseTallActivity(pages){
   var MON_DAY=/^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* (\d{1,2})$/i, TYPE=/^(Withdrawal|Deposit|Draft|Debit|Credit)$/i;
-  var nYear=0, nTyped=0, right=0;
+  var nYear=0, nTyped=0, right=0, grid=null;   // grid: where the typed rows' date, type and last figure stand
   function parts(l){ return (l.items||[]).filter(function(it){ return /[^\s\uE000-\uF8FF]/.test(it.s); }); }
   pages.forEach(function(pg){ (pg.lines||[]).forEach(function(l){ var its=parts(l), a=its[0]; if(!a) return; var z=its[its.length-1];
     if(/^20\d\d$/.test(a.s.trim()) && a.x<80 && lgIsMoney(z.s)){ nYear++; right=Math.max(right, lgItemRight(z)); }
-    if(its.some(function(it){ return !!lgUSDate(it.s.trim()); }) && its.some(function(it){ return TYPE.test(it.s.trim()); }) && lgIsMoney(z.s)) nTyped++; }); });
+    if(its.some(function(it){ return !!lgUSDate(it.s.trim()); }) && its.some(function(it){ return TYPE.test(it.s.trim()); }) && lgIsMoney(z.s)){ nTyped++;
+      if(!grid) grid={ d:its.filter(function(it){ return !!lgUSDate(it.s.trim()); })[0].x, ty:its.filter(function(it){ return TYPE.test(it.s.trim()); })[0].x, right:lgItemRight(z) }; } }); });
   if(nYear<5 && nTyped<5) return null;
-  var rows=[], header={}, begun=false, cut=null, odd=[], first=pages.map(function(pg){ return (pg.lines||[]).map(function(l){ return l.text; }).join('\n'); }).join('\n');
+  var rows=[], header={}, begun=false, cut=null, torn=null, odd=[], first=pages.map(function(pg){ return (pg.lines||[]).map(function(l){ return l.text; }).join('\n'); }).join('\n');
   function row(d, c, bal, desc, page){ return { date:d, section:d==='PENDING'?'pending':(c<0?'debit':'credit'), kind:c<0?'debit':'credit', cents:Math.abs(c), signed:c, balance:bal, desc:lgNorm(desc), type:'', page:page, signSource:'printed' }; }
   // balance tiles above the table: the figure, its label on the next line at the same x
   var p1=(pages.filter(function(pg){ return (pg.lines||[]).length; })[0]||{}).lines||[];
@@ -2113,7 +2129,8 @@ function lgParseTallActivity(pages){
     var close=function(){ var iso=cur && !cur.pend && cur.year ? cur.year+'-'+cur.md : null;
       // (no such day, "FEB 30": the row is left out, and a failed check says so)
       if(iso && !(+cur.md.slice(3)>=1 && +cur.md.slice(3)<=lgDaysIn(+cur.md.slice(0,2), cur.year))){ if(cur.amt!=null) odd.push({ page:cur.page, date:cur.md.replace('-','/')+'/'+cur.year }); cur=null; return; }
-      if(cur && cur.amt!=null && (cur.pend || cur.year)) rows.push(row(cur.pend?'PENDING':cur.year+'-'+cur.md, cur.amt, cur.bal, cur.desc.join(' '), cur.page)); cur=null; };
+      if(cur && !cur.pend && (cur.amt==null || !cur.year)){ odd.push({ page:cur.page, date:cur.md.replace('-','/')+(cur.year?'/'+cur.year:''), why:cur.amt==null?'no amount':'cut off before its year and balance' }); cur=null; return; }
+      if(cur && cur.amt!=null) rows.push(row(cur.pend?'PENDING':cur.year+'-'+cur.md, cur.amt, cur.bal, cur.desc.join(' '), cur.page)); cur=null; };
     pages.forEach(function(pg,pi){ (pg.lines||[]).forEach(function(l){ var its=parts(l), a=its[0]; if(!a) return;
       if(/https?:\/\//.test(l.text) || /^\d{1,2}\/\d{1,2}\/\d{2}, \d/.test(a.s.trim()) || /^Page totals/i.test(a.s.trim())) return;
       var z=its[its.length-1], fig=lgIsMoney(z.s) && Math.abs(lgItemRight(z)-right)<=8 ? z : null, t=a.s.trim(), md=a.x<80 && t.match(MON_DAY), pend=a.x<80 && /^Pending$/i.test(t);
@@ -2135,23 +2152,47 @@ function lgParseTallActivity(pages){
     var pgd=first.match(/\b(\d+) ?- ?(\d+) of (\d+) transactions\b/i); if(pgd && (+pgd[1]>1 || +pgd[2]<+pgd[3])) cut='the view prints transactions '+pgd[1]+'-'+pgd[2]+' of '+pgd[3]+'; the others are not in this file';
     if(pt && lgIsMoney(pt[1]) && lgIsMoney(pt[2])){ header['Deposits/Credits']=lgCents(pt[1]); header['Withdrawals/Debits']=lgCents(pt[2]); }
   } else {
-    var pending=false;
-    pages.forEach(function(pg,pi){ var anchors=[], loose=[];
+    var pending=false, parted=[], strays=[], foot=Infinity;
+    pages.forEach(function(pg,pi){ var anchors=[], loose=[], headed=false, closed=false;   // headed, closed: "Pending" or "Posted" above the first row, below the last
       (pg.lines||[]).forEach(function(l){ var its=parts(l); if(!its.length) return;
         var t=lgNorm(its.map(function(it){ return it.s; }).join(' '));
-        if(/^Pending$/i.test(t)){ pending=true; begun=true; return; } if(/^Posted$/i.test(t)){ pending=false; begun=true; return; }
+        if(/^(Pending|Posted)$/i.test(t)){ pending=/^Pending$/i.test(t); begun=true; closed=true; if(!anchors.length) headed=true; return; }
         var d=its.filter(function(it){ return !!lgUSDate(it.s.trim()); })[0], ty=its.filter(function(it){ return TYPE.test(it.s.trim()); })[0], ms=its.filter(function(it){ return lgIsMoney(it.s); });
-        if(d && ty && ms.length){ begun=true; var neg=!/^(deposit|credit)$/i.test(ty.s.trim()), c=Math.abs(lgCents(ms[0].s));
-          anchors.push({ y:l.y, x:lgItemRight(d), to:ty.x, date:pending?'PENDING':lgUSDate(d.s.trim()), c:neg?-c:c, bal:ms[1]?lgCents(ms[1].s):null, desc:[{ y:l.y, s:its.filter(function(it){ return it!==d && it!==ty && ms.indexOf(it)<0; }).map(function(it){ return it.s; }).join(' ') }] }); return; }
+        // A row whose type is another word ("Interest", "Check", "Fee", "Transfer") stands in the same columns; the
+        // balances give its direction below. A day that does not exist is no row, and a failed check says so.
+        var other=null; if(!(d && ty) && ms.length && Math.abs(its[0].x-grid.d)<=4 && /^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(its[0].s.trim()) && Math.abs(lgItemRight(ms[ms.length-1])-grid.right)<=8){
+          if(!d){ odd.push({ page:pi+1, date:its[0].s.trim() }); return; }
+          other=its.filter(function(it){ return it!==d && ms.indexOf(it)<0 && Math.abs(it.x-grid.ty)<=4; })[0]||{ s:'', x:grid.ty }; ty=other; }
+        if(d && ty && ms.length){ begun=true; closed=false; var neg=!/^(deposit|credit|interest|dividend|refund)\b/i.test(ty.s.trim()), c=Math.abs(lgCents(ms[0].s));
+          anchors.push({ y:l.y, x:lgItemRight(d), to:ty.x, other:other && !pending ? (other.s.trim()||'none') : null, date:pending?'PENDING':lgUSDate(d.s.trim()), c:neg?-c:c, bal:ms[1]?lgCents(ms[1].s):null, desc:[{ y:l.y, s:its.filter(function(it){ return it!==d && it!==ty && ms.indexOf(it)<0; }).map(function(it){ return it.s; }).join(' ') }] }); return; }
         if(begun && !ms.length && !/https?:\/\//.test(t) && !/^\d{1,2}\/\d{1,2}\/\d{2}, /.test(t)) loose.push({ y:l.y, s:t, x:its[0].x }); });
       loose.forEach(function(w){ var best=null; anchors.forEach(function(a){ if(w.x<a.x-3 || w.x>=a.to) return; if(!best || Math.abs(a.y-w.y)<Math.abs(best.y-w.y)) best=a; }); if(best && Math.abs(best.y-w.y)<=30) best.desc.push(w); });
-      anchors.forEach(function(a){ rows.push(row(a.date, a.c, a.bal, a.desc.sort(function(p,q){ return q.y-p.y; }).map(function(w){ return w.s; }).join(' '), pi+1)); }); });
+      anchors.forEach(function(a){ a.desc.sort(function(p,q){ return q.y-p.y; }); foot=Math.min(foot, a.desc[a.desc.length-1].y); });
+      if(anchors.length) parted.push({ rows:anchors, page:pi+1, headed:headed, closed:closed }); });
+    // Words at a page break. Above the first row of a page they can be the end of the row that closed the page
+    // before, unless that page had room for them or a heading stands between; and a line below the last row, where
+    // none stands as far above it, can be the start of the next page's. Which row they describe is not known:
+    // they go to neither, and the note gives them.
+    parted.forEach(function(P,i){ var Q=parted[i-1]; if(!Q || P.headed || Q.closed) return; var a=Q.rows[Q.rows.length-1], b=P.rows[0];
+      function leave(x, ws, page){ if(!ws.length) return; x.desc=x.desc.filter(function(w){ return ws.indexOf(w)<0; }); strays.push('"'+lgNorm(ws.map(function(w){ return w.s; }).join(' '))+'" (page '+page+')'); }
+      var under=a.desc.filter(function(w){ return w.y<a.y; }), over=a.desc.filter(function(w){ return w.y>a.y; }).reverse(), own=0;
+      while(own<under.length && own<over.length && a.y-under[own].y<=over[own].y-a.y+2) own++;
+      leave(b, a.desc[a.desc.length-1].y-18<foot ? b.desc.filter(function(w){ return w.y>b.y; }) : [], P.page);
+      leave(a, under.slice(own), Q.page); });
+    // (the direction of a type not known: the one that takes the balance of the row before it to its own)
+    var all=[]; parted.forEach(function(P){ P.rows.forEach(function(a){ a.page=P.page; if(a.date!=='PENDING') all.push(a); }); });
+    var up=all.length>1 && all[0].date<all[all.length-1].date;
+    all.forEach(function(a,i){ if(!a.other) return; var b=all[up?i-1:i+1], by=b && a.bal!=null && b.bal!=null ? a.bal-b.bal : null;
+      if(by!=null && Math.abs(by)===Math.abs(a.c)){ a.c=by; return; }
+      a.c=null; odd.push({ page:a.page, date:a.date.slice(5).replace('-','/')+'/'+a.date.slice(0,4), why:'type "'+a.other.slice(0,30)+'", and the balances do not give its direction' }); });
+    parted.forEach(function(P){ P.rows=P.rows.filter(function(a){ return a.c!=null; }); P.rows.forEach(function(a){ rows.push(row(a.date, a.c, a.bal, a.desc.map(function(w){ return w.s; }).join(' '), P.page)); }); });
+    if(strays.length) torn='words at a page break left off, as they can belong to the row before it or after it: '+strays.join(', ');
   }
   var ds=rows.map(function(r){ return r.date; }).filter(function(d){ return d!=='PENDING'; }).sort();
   if(ds.length+odd.length<5 || !ds.length) return null;
   var ac=first.match(/\*{2,}(\d{4})\b/) || first.match(/^\s*[x*]+(\d{4})\b/m);
   return { cls:'printout', layout:'tall-activity', period:{ start:ds[0], end:ds[ds.length-1] }, account:ac?'****'+ac[1]:lgFindAccount(p1.map(function(l){ return l.text; }).join('\n')), rows:rows, headerBalances:header, summary:null, daily:null,
-    q2:nYear>=nTyped, filter:null, truncated:!!cut, coverageFlags:cut?[cut]:[], viewMeta:{}, note:cut, misdated:odd };
+    q2:nYear>=nTyped, filter:null, truncated:!!cut, coverageFlags:cut?[cut]:[], viewMeta:{}, note:[cut,torn].filter(Boolean).join('; ')||null, misdated:odd };
 }
 
 /* ---------- (3) statement text: OCR output, .md/.txt, re-imported markdown ---------- */
@@ -2397,7 +2438,8 @@ function lgFromLedgerExportFile(x){
     if(fi.length){ printedX.feeItemization=fi; printedX.feePeriod=fi.reduce(function(a,q){ return a+(q.period||0); },0); printedX.feeYtd=fi.every(function(q){ return q.ytd!=null; })?fi.reduce(function(a,q){ return a+q.ytd; },0):null; } }
   var L={ cls:x['class']||'unparsed', layout:x.layout||null, period:x.period||null, account:x.accountLast4?'****'+x.accountLast4:null,
           rows:rows, summary:summary, daily:daily||(isPrintout?null:{}), headerBalances:header, filter:x.filter||null,
-          coverageFlags:x.coverageFlags||[], truncated:false, printed:printedX };
+          coverageFlags:x.coverageFlags||[], truncated:false, printed:printedX,
+          misdated:(Array.isArray(x.rowsNotRead)?x.rowsNotRead:[]).map(function(m){ m=m||{}; return { page:+m.page||null, date:lgNorm(m.date).slice(0,40), why:m.why?lgNorm(m.why).slice(0,80):undefined }; }) };
   // A printout exported alongside a statement for the same dates had those duplicate rows
   // left out. Its running-balance chain can't be re-tested across the gap, so the checks it
   // passed with every row present are carried over, and the carry-over is stated.

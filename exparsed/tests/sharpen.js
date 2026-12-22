@@ -44,6 +44,12 @@ t('(the misread withdrawal does not add up; with the closing balance misread to 
 later('a larger reading that changes only the closing balance proves nothing: not taken', sharp(plain('180.00','1,400.00'), [plain('180.00','1,320.00')]), function(r){ return r===null; });
 later('the row is taken, not the balance, when the larger reading has both', sharp(plain('180.00','1,400.00'), [plain('180.00','1,320.00'), plain('100.00','1,400.00')]), function(r){ return !!r && st(r)==='verified' && /100\.00/.test(r[0].lines.filter(function(l){ return l.larger; }).map(function(l){ return l.text; }).join('|')); });
 later('a misread closing balance is replaced when the printed totals prove the rows', sharp(plain('100.00','1,480.00',true), [plain('100.00','1,400.00',true)]), function(r){ return !!r && st(r)==='verified'; });
+// the total of the deposits alone printed: it proves the deposits, never the withdrawals
+function oneTotal(w, end, tot){ return [page([[['TEST COMPANY LLC',100]], [['Statement Period: 01/01/2026 - 01/31/2026',100]], [['Account Number: 1000000001',100]], [['Beginning Balance',100],['1,000.00',1000,true]], tot,
+  [['Ending Balance',100],[end,1000,true]], [['DEPOSITS',100]], [['Date',100],['Description',220],['Amount',1000,true]], m('01/05','Deposit','500.00'), [['WITHDRAWALS',100]], [['Date',100],['Description',220],['Amount',1000,true]], m('01/07','Rent',w)])]; }
+[['Total Deposits',[['Total Deposits',100],['500.00',1000,true]]], ['a count and a total of the deposits',[['1 DEPOSITS = $500.00',100]]]].forEach(function(c){
+  t('('+c[0]+', nothing for the withdrawals: a closing balance misread to match verifies)', st(oneTotal('180.00','1,400.00',c[1]))==='breaks' && st(oneTotal('180.00','1,320.00',c[1]))==='verified', [st(oneTotal('180.00','1,400.00',c[1])), st(oneTotal('180.00','1,320.00',c[1]))]);
+  later(c[0]+', nothing for the withdrawals: a closing balance alone is not taken', sharp(oneTotal('180.00','1,400.00',c[1]), [oneTotal('180.00','1,320.00',c[1])]), function(r){ return r===null; }); });
 later('out of time: nothing is taken', sharp(bad, [P(GOOD)], function(){ return true; }), function(r){ return r===null; });
 later('a statement that adds up is left alone', sharp(P(GOOD), [P(['500.00','150.00','180.00','50.00'])]), function(r){ return r===null; });
 
