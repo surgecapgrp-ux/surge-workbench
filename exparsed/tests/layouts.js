@@ -7,7 +7,7 @@ function R(x){ return function(s){ return I(s, x-s.length*5); }; }
 var at=I, A=R(500), B=R(560), D=R(420), C=R(480);
 function L(items){ return { text:items.map(function(i){ return i.s; }).join(' '), y:0, items:items }; }
 function t(name, cond, got){ print((cond?'PASS ':'FAIL ')+'layouts: '+name+(cond?'':'   got '+JSON.stringify(got))); }
-function Y(pages){ return pages.map(function(ls){ return { lines:ls.map(function(l,i){ return Object.assign({}, l, { y:750-i*11, size:9 }); }) }; }); }
+function Y(pages){ return pages.map(function(ls){ var y=761; return { lines:ls.map(function(l){ y-=l.gap||11; return Object.assign({}, l, { y:y, size:9 }); }) }; }); }   // (gap: how far under the line before it)
 function sum(L, s){ return L.rows.reduce(function(a,r){ return a+(r.signed*s>0?r.signed*s:0); },0); }
 function brief(L){ return L && { status:L.status, rows:(L.rows||[]).length, cr:L.rows?sum(L,1):0, dr:L.rows?sum(L,-1):0, note:L.note, checks:(L.checks||[]).filter(function(c){ return c.result!=='untestable'; }).map(function(c){ return c.result+' '+c.check+' '+c.detail; }) }; }
 function is(name, L, status, rows, cr, dr){ var b=brief(L); t(name, b && b.status===status && b.rows===rows && b.cr===cr && b.dr===dr, b); return L; }
@@ -191,6 +191,21 @@ var T1=broken([wd('MCA REMITTANCE')], []); t('words that open a page are not the
 var T2=broken([L([at('Posted',50)]), wd('MCA REMITTANCE')], []); t('under a heading they are the row\'s own', T2.rows[3].desc==='MCA REMITTANCE RENT' && !T2.note, T2.rows.map(function(r){ return r.desc; }).concat(T2.note));
 var T3=broken([wd('ACH PAYMENT')], [], [gapped(typed(1,'A','$140.00'),40), gapped(typed(1,'B','$150.00'),40), gapped(typed(1,'C','$160.00'),40)]); t('and so they are when the last page had room for them', T3.rows[3].desc==='ACH PAYMENT RENT' && !T3.note, T3.rows.map(function(r){ return r.desc; }).concat(T3.note));
 var T4=broken([], [wd('ONLINE TRANSFER',20)]); t('a line under a page\'s last row, none above it, is not taken as that row\'s', T4.rows[2].desc==='ACH' && /ONLINE TRANSFER/.test(T4.note), T4.rows.map(function(r){ return r.desc; }).concat(T4.note));
+// "Pending" and "Posted" part the words too: a pending row's second line is not the first posted row's
+function halves(lines){ return lgFinalize(lgParseTallActivity(Y([lines]))); }
+var older=[gapped(typed(5,'PAPER','$100.00'),40), gapped(typed(4,'FUEL','$110.00'),40), gapped(typed(3,'WATER','$120.00'),40), gapped(typed(2,'POWER','$130.00'),40)];
+var H1=halves([L([at('Pending',50)]), typed(7,'ACH',''), wd('MCA REMITTANCE',25), gapped(L([at('Posted',50)]),5), gapped(typed(6,'RENT','$90.00'),10)].concat(older));
+t('a pending row keeps its words when a posted row stands nearer', H1.status==='verified' && H1.rows[0].desc==='ACH MCA REMITTANCE' && H1.rows[1].desc==='RENT', H1.rows.map(function(r){ return r.desc; }));
+var H2=lgFinalize(lgParseTallActivity(Y([[L([at('Pending',50)]), typed(7,'ACH','')], [wd('MCA REMITTANCE'), gapped(L([at('Posted',50)]),5), gapped(typed(6,'RENT','$90.00'),10)].concat(older)])));
+t('words over the heading that opens a page are not the row\'s under it', H2.rows[1].desc==='RENT' && /MCA REMITTANCE/.test(H2.note), H2.rows.map(function(r){ return r.desc; }).concat(H2.note));
+// the account is the one named above the table, never one in a row's words
+function named(top, w){ return lgParseTallActivity(Y([top.concat([L([at('Posted',50)]), typed(6,w,'$90.00')], older)])).account; }
+t('a printed account number, not the card in a row', named([L([at('Account Number: 1000000001',50)])], 'CARD ****4321')==='1000000001', named([L([at('Account Number: 1000000001',50)])], 'CARD ****4321'));
+t('a masked one above the table', named([L([at('x1234',50),at('TEST LLC',90)])], 'CARD ****4321')==='****1234');
+t('and one that starts the account\'s line', named([L([at('x1234 | TEST LLC',50)])], 'CARD ****4321')==='****1234');
+t('none named: a transfer\'s other account is not it', named([], 'TRANSFER TO DEP XXXXXX4321')===null && named([], 'CARD ****4321')===null);
+t('the number beside the name, over "Last Updated"', named([L([at('TEST CHECKING',50),at('1234',200)]), L([at('Last Updated',50),at('January 6, 2026',120)])], 'CARD ****4321')==='****1234');
+t('a card above the table is not the account, nor is either of two', named([L([at('Card ****4321',50)])], 'RENT')===null && named([L([at('****1234',50)]), L([at('****4321',50)])], 'RENT')===null);
 t('an ordinary table is not read that way', lgParseTallActivity(Y([am]))===null);
 
 // 15. Mac OCR repairs

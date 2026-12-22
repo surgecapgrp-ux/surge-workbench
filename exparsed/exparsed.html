@@ -8711,6 +8711,21 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     //    with the description's lines set evenly above and below; the figure has no sign, the Type column
     //    gives it. "Pending" and "Posted" head the two halves.
     // Read only in these exact shapes (five rows or more); the balance printed after each row checks it.
+    // The account is named above the table. A number in a row's words ("TRANSFER TO DEP XXXXXX1234", "CARD ****4321")
+    // is another account or a card, so only what stands above the first row is read: a labelled number first, then the
+    // number beside the account's name (over "Last Updated"), then a masked one. Two masked ones name none.
+    function lgTallAccount(pages){
+      var head=[]; pages.some(function(pg){ return (pg.lines||[]).some(function(l){
+        var its=(l.items||[]).map(function(it){ return it.s.trim(); }).filter(function(s){ return /[^\s\uE000-\uF8FF]/.test(s); }); if(!its.length) return false;
+        if(/^(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{1,2}|Pending|Posted)$/i.test(its[0]) || (its.indexOf('Date')>=0 && its.some(function(s){ return /^(Description|Type|Amount)$/i.test(s); })) ||
+          (its.some(function(s){ return /^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(s); }) && lgIsMoney(its[its.length-1]))) return true;
+        head.push(its); return false; }); });
+      var text=head.map(function(h){ return h.join(' '); }).join('\n'), masks=[];
+      if(LG_ACCT_RES[0].test(text)) return lgFindAccount(text);
+      for(var i=1;i<head.length;i++){ var h=head[i-1], m=/^Last Updated\b/i.test(head[i][0]) && h.length>1 && h[h.length-1].match(/^(?:[*x]+|\u2026|\.{3})?(\d{4})$/i); if(m) return '****'+m[1]; }
+      head.forEach(function(h){ if(/\bcard\b/i.test(h.join(' '))) return; h.forEach(function(s){ var m=s.match(/(?:^|\s)(?:[*x]+|\u2026|\.{3})(\d{4})$/i) || s.match(/^(?:[*x]+|\u2026|\.{3})(\d{4})\b/i); if(m && masks.indexOf(m[1])<0) masks.push(m[1]); }); });
+      return masks.length>1 ? null : masks.length ? '****'+masks[0] : lgFindAccount(text);
+    }
     function lgParseTallActivity(pages){
       var MON_DAY=/^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* (\d{1,2})$/i, TYPE=/^(Withdrawal|Deposit|Draft|Debit|Credit)$/i;
       var nYear=0, nTyped=0, right=0, grid=null;   // grid: where the typed rows' date, type and last figure stand
@@ -8755,10 +8770,10 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         if(pt && lgIsMoney(pt[1]) && lgIsMoney(pt[2])){ header['Deposits/Credits']=lgCents(pt[1]); header['Withdrawals/Debits']=lgCents(pt[2]); }
       } else {
         var pending=false, parted=[], strays=[], foot=Infinity;
-        pages.forEach(function(pg,pi){ var anchors=[], loose=[], headed=false, closed=false;   // headed, closed: "Pending" or "Posted" above the first row, below the last
+        pages.forEach(function(pg,pi){ var anchors=[], loose=[], heads=[], headed=false, closed=false;   // headed, closed: "Pending" or "Posted" above the first row, below the last
           (pg.lines||[]).forEach(function(l){ var its=parts(l); if(!its.length) return;
             var t=lgNorm(its.map(function(it){ return it.s; }).join(' '));
-            if(/^(Pending|Posted)$/i.test(t)){ pending=/^Pending$/i.test(t); begun=true; closed=true; if(!anchors.length) headed=true; return; }
+            if(/^(Pending|Posted)$/i.test(t)){ pending=/^Pending$/i.test(t); begun=true; closed=true; heads.push(l.y); if(!anchors.length) headed=true; return; }
             var d=its.filter(function(it){ return !!lgUSDate(it.s.trim()); })[0], ty=its.filter(function(it){ return TYPE.test(it.s.trim()); })[0], ms=its.filter(function(it){ return lgIsMoney(it.s); });
             // A row whose type is another word ("Interest", "Check", "Fee", "Transfer") stands in the same columns; the
             // balances give its direction below. A day that does not exist is no row, and a failed check says so.
@@ -8766,9 +8781,13 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
               if(!d){ odd.push({ page:pi+1, date:its[0].s.trim() }); return; }
               other=its.filter(function(it){ return it!==d && ms.indexOf(it)<0 && Math.abs(it.x-grid.ty)<=4; })[0]||{ s:'', x:grid.ty }; ty=other; }
             if(d && ty && ms.length){ begun=true; closed=false; var neg=!/^(deposit|credit|interest|dividend|refund)\b/i.test(ty.s.trim()), c=Math.abs(lgCents(ms[0].s));
-              anchors.push({ y:l.y, x:lgItemRight(d), to:ty.x, other:other && !pending ? (other.s.trim()||'none') : null, date:pending?'PENDING':lgUSDate(d.s.trim()), c:neg?-c:c, bal:ms[1]?lgCents(ms[1].s):null, desc:[{ y:l.y, s:its.filter(function(it){ return it!==d && it!==ty && ms.indexOf(it)<0; }).map(function(it){ return it.s; }).join(' ') }] }); return; }
-            if(begun && !ms.length && !/https?:\/\//.test(t) && !/^\d{1,2}\/\d{1,2}\/\d{2}, /.test(t)) loose.push({ y:l.y, s:t, x:its[0].x }); });
-          loose.forEach(function(w){ var best=null; anchors.forEach(function(a){ if(w.x<a.x-3 || w.x>=a.to) return; if(!best || Math.abs(a.y-w.y)<Math.abs(best.y-w.y)) best=a; }); if(best && Math.abs(best.y-w.y)<=30) best.desc.push(w); });
+              anchors.push({ y:l.y, part:heads.length, x:lgItemRight(d), to:ty.x, other:other && !pending ? (other.s.trim()||'none') : null, date:pending?'PENDING':lgUSDate(d.s.trim()), c:neg?-c:c, bal:ms[1]?lgCents(ms[1].s):null, desc:[{ y:l.y, s:its.filter(function(it){ return it!==d && it!==ty && ms.indexOf(it)<0; }).map(function(it){ return it.s; }).join(' ') }] }); return; }
+            if(begun && !ms.length && !/https?:\/\//.test(t) && !/^\d{1,2}\/\d{1,2}\/\d{2}, /.test(t)) loose.push({ y:l.y, part:heads.length, s:t, x:its[0].x }); });
+          // (words stay in their own half: "Pending" or "Posted" between them and a row keeps them apart. Words with no row
+          // in their half on this page belong to a row of the page before or after, and the note gives them)
+          loose.forEach(function(w){ var best=null; if(!anchors.some(function(a){ return a.part===w.part; })){
+              if(w.x>=grid.d+20 && w.x<grid.ty && heads.some(function(y){ return Math.abs(y-w.y)<=30; })) strays.push('"'+w.s+'" (page '+(pi+1)+')'); return; }
+            anchors.forEach(function(a){ if(a.part!==w.part || w.x<a.x-3 || w.x>=a.to) return; if(!best || Math.abs(a.y-w.y)<Math.abs(best.y-w.y)) best=a; }); if(best && Math.abs(best.y-w.y)<=30) best.desc.push(w); });
           anchors.forEach(function(a){ a.desc.sort(function(p,q){ return q.y-p.y; }); foot=Math.min(foot, a.desc[a.desc.length-1].y); });
           if(anchors.length) parted.push({ rows:anchors, page:pi+1, headed:headed, closed:closed }); });
         // Words at a page break. Above the first row of a page they can be the end of the row that closed the page
@@ -8792,8 +8811,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       }
       var ds=rows.map(function(r){ return r.date; }).filter(function(d){ return d!=='PENDING'; }).sort();
       if(ds.length+odd.length<5 || !ds.length) return null;
-      var ac=first.match(/\*{2,}(\d{4})\b/) || first.match(/^\s*[x*]+(\d{4})\b/m);
-      return { cls:'printout', layout:'tall-activity', period:{ start:ds[0], end:ds[ds.length-1] }, account:ac?'****'+ac[1]:lgFindAccount(p1.map(function(l){ return l.text; }).join('\n')), rows:rows, headerBalances:header, summary:null, daily:null,
+      return { cls:'printout', layout:'tall-activity', period:{ start:ds[0], end:ds[ds.length-1] }, account:lgTallAccount(pages), rows:rows, headerBalances:header, summary:null, daily:null,
         q2:nYear>=nTyped, filter:null, truncated:!!cut, coverageFlags:cut?[cut]:[], viewMeta:{}, note:[cut,torn].filter(Boolean).join('; ')||null, misdated:odd };
     }
 
