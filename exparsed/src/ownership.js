@@ -834,10 +834,16 @@ function lgProofStands(L0, L){
 // verified may stop doing so. tick() is awaited between tries (the page stays alive); over(): out of time.
 function lgSharpen(f, base, larger, md, tick, over){
   function score(R){ return { all:R, ok:R.filter(function(x){ return x.L.status==='verified'; }).map(function(x){ return x.id; }), gap:R.reduce(function(a,x){ return a+lgGap(x.L); },0), n:R.length }; }
-  function read(picks){ return score(lgReadLedgers(f, lgWithLines(base, picks), md)); }
+  // The totals say nothing of a row's date: a line that changes one the first reading had needs the daily balances.
+  function day(l){ var m=(l.items||[]).map(function(i){ return i.s; }).join(' ').trim().match(/^(\d{1,2})[\/-](\d{1,2})\b/); return m && +m[1]>=1 && +m[1]<=12 && +m[2]>=1 && +m[2]<=31 ? +m[1]+'/'+ +m[2] : null; }
+  function redated(picks){ return picks.some(function(c){ if(c.at<0) return false; var a=day(base[c.page].lines[c.at]), b=day(c.line); return a && b && a!==b; }); }
+  function read(picks){ var s=score(lgReadLedgers(f, lgWithLines(base, picks), md)); s.redated=redated(picks); return s; }
+  function dated(L){ var last=Object.keys(L.daily||{}).sort().pop(), c=(L.checks||[]).filter(function(k){ return /^daily roll-forward/.test(k.check); });
+    return c.length>0 && c.every(function(k){ return k.result==='pass'; }) && L.rows.every(function(r){ return r.date<=last; }); }
   var s0=read([]), cands=lgLargerLines(base, larger).slice(0, 160), picked=[], now=s0;
   function stands(s){ return s.all.every(function(x, i){ return x.L.status!=='verified' || s0.ok.indexOf(x.id)>=0 || lgProofStands(s0.all[i].L, x.L); }); }
-  function proven(s){ return s.n===s0.n && s.ok.length>s0.ok.length && s0.ok.every(function(id){ return s.ok.indexOf(id)>=0; }) && stands(s); }
+  function proven(s){ return s.n===s0.n && s.ok.length>s0.ok.length && s0.ok.every(function(id){ return s.ok.indexOf(id)>=0; }) && stands(s)
+    && (!s.redated || s.all.every(function(x){ return x.L.status!=='verified' || s0.ok.indexOf(x.id)>=0 || dated(x.L); })); }
   // the rows a reading gives, in order: two corrections that differ here are different answers, even with
   // the same date and figures on the line (the one changes the rent, the other a payment of the same day)
   function rowsOf(s){ return JSON.stringify(s.all.map(function(x){ return [x.id, (x.L.rows||[]).map(function(r){ return [r.date, r.kind, r.cents]; })]; })); }
@@ -858,8 +864,9 @@ function lgSharpen(f, base, larger, md, tick, over){
         // the line that closes most of the gap; the readings that agree on it break a tie
         tried.sort(function(a,b){ return b.s.ok.length-a.s.ok.length || a.s.gap-b.s.gap || b.c.votes-a.c.votes; });
         var b=tried[0]; if(!b || !(b.s.ok.length>now.ok.length || b.s.gap<now.gap)) return done();
-        // two different lines that each make it add up: the statement cannot tell them apart
-        var mine=rowsOf(b.s), rivals=tried.slice(1).filter(function(x){ return x.s.ok.length===b.s.ok.length && x.s.gap===b.s.gap && x.c.votes===b.c.votes && (lgLineFigures(x.c.line)!==lgLineFigures(b.c.line) || rowsOf(x.s)!==mine); });
+        // two different lines that each make it add up: the statement cannot tell them apart, however many
+        // of the larger readings agree on one
+        var mine=rowsOf(b.s), rivals=tried.slice(1).filter(function(x){ return x.s.ok.length===b.s.ok.length && x.s.gap===b.s.gap && (lgLineFigures(x.c.line)!==lgLineFigures(b.c.line) || rowsOf(x.s)!==mine); });
         if(rivals.length && proven(b.s)) return done();
         rivals.forEach(function(x){ forks.push({ c:b.c, rival:x.c }); });
         picked=picked.concat(b.c); now=b.s; cands=cands.filter(function(c){ return c!==b.c && !(c.page===b.c.page && c.at===b.c.at && c.at>=0); });

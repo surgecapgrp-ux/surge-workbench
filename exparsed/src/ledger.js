@@ -911,7 +911,7 @@ function lgParseColumnar(pages, opts){
         // America wraps "... FOR INFORMATION CONTACT CUSTOMER SERVICE" so that its last words look like a heading)
         // (not where this table's own heading stood at that x, or where the next line heads a table's columns)
         if(s && sec && (sec.kind==='credit' || sec.kind==='debit') && !(sec.hx!=null && items.length && Math.abs(sec.hx-items[0].x)<=4) && !(pg.lines[li+1] && lgColumnHeader(pg.lines[li+1].items||[], pg.lines[li+1].text)) && lastRow && cols && cols.descX!=null && items.length && Math.abs(items[0].x-cols.descX)<=4 && items[0].x>40
-           && lastRowY!=null && ln0.y!=null && lastRowY-ln0.y>0 && lastRowY-ln0.y<=(ln0.size||10)*1.6) s=null;
+           && lastRowY!=null && ln0.y!=null && lastRowY-ln0.y>0 && lastRowY-ln0.y<=(ln0.size||10)*1.6){ if(!(opts && opts.headings)) s=null; if(opts) opts.wrapped=true; }
         if(s){ s.hx=items.length?items[0].x:null; return openSection(s); }
         // KeyBank's fee table heading wraps: "Fees and" / "charges Date Quantity Unit Charge"
         if(/^Fees and$/i.test(lgNorm(text)) && pg.lines[li+1] && /^charges\b/i.test(lgNorm(pg.lines[li+1].text||''))) return openSection({ key:'fee', kind:'debit', label:'Fees and charges', lastFig:true });
@@ -1894,6 +1894,7 @@ function lgPrintoutHeader(names){
 var LG_DATE_WORDS_RE=new RegExp('^(\\d{1,2}\\/\\d{1,2}(?:\\/(?:\\d{4}|\\d{2}))?|\\d{1,2}-\\d{1,2}(?:-(?:\\d{4}|\\d{2}))?|('+LG_MON+') \\d{1,2}(?: ?, ?\\d{4}| 20\\d\\d)?),? (.*)$','i');
 function lgDateThenWords(s){
   var m=lgNorm(s).match(LG_DATE_WORDS_RE); if(!m || (m[2] && !LG_MONTHS[m[2].replace(/\.$/,'').toLowerCase()])) return null;
+  if(/^20\d\d\b/.test(m[3])) return null;   // ("Jan 9, 2026" whole, whatever stands before its year)
   return { date:m[1], words:/[A-Za-z]{2}/.test(m[3]) && !lgDateTok(m[3]) && !lgParseLongDate(m[3]) ? m[3] : '' };
 }
 function lgParseDayFirst(s){
@@ -2046,13 +2047,15 @@ function lgParsePrintout(pages){
       var clip=null;
       if(amtC==null){ [['amt',amtStr],['deb',debStr],['cred',credStr]].some(function(p){ var m=p[1].match(/^(\()?([−–-])?\$?([\d,]+)\.(\d)$/); if(!m) return false;
         var c=parseInt(m[3].replace(/,/g,''),10)*100+parseInt(m[4],10)*10, neg=!!(m[1]||m[2])||p[0]==='deb'; amtC=neg?-c:c; clip=true; return true; }); }
+      // (a total under the table is no row: "Check Total $1,234.56", "Deposits 15 $1,234.56")
+      if(amtC!=null && !/\d\.\d\d/.test(joined('bal')) && /^(check total\b|total (deposits|withdrawals|overdraft fees|returned item fees)\b|(deposits|withdrawals) \d+(?![\d,.\/-]))[\s\d$.,()−–-]*$/i.test(lgRunText(ln))){ last=null; ahead=null; continue; }
       if(amtC!=null){
         var ds=byCol.date.map(function(it){return it.s;}).join(' ');
         // (DecisionLogic marks a pending row at the start of its description: "(PENDING) ACH HOLD ...")
         var pendDesc=/^\(PENDING\)/i.test(byCol.desc.map(function(it){ return it.s.trim(); }).join(' '));
         if(inPending || /pending/i.test(ds) || pendDesc) curDate='PENDING'; else { var iso=lgParseLongDate(ds)||lgParseDayFirst(ds)||lgUSDate(ds.trim()), dt=!iso && lgDateTok(ds.trim()); if(dt && (dt.iso||anchor)) iso=dt.iso||lgIsoFromMMDD(dt.mmdd, anchor);
           // (the date and the words after it boxed as one: "12/08/2026 Check # 118")
-          var dp=lgDateThenWords(ds); if(dp){ var dq=lgParseLongDate(dp.date)||lgDateIso(dp.date), dm=!dq && lgDateTok(dp.date); iso=dq||(dm && anchor ? lgIsoFromMMDD(dm.mmdd, anchor) : iso); }
+          var dp=iso?null:lgDateThenWords(ds), dm=null; if(dp){ var dq=lgParseLongDate(dp.date)||lgDateIso(dp.date); dm=!dq && lgDateTok(dp.date); iso=dq||(dm && anchor ? lgIsoFromMMDD(dm.mmdd, anchor) : iso); }
           if(dp && !iso && !dm){ misdated.push({ page:pi+1, date:dp.date }); last=null; ahead=null; continue; }   // (never dated as the row above it)
           if(iso) curDate=iso; }
         var balStr=byCol.bal.map(function(it){return it.s.trim();}).join('');

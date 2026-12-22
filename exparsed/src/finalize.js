@@ -586,14 +586,18 @@ function lgOpeningFromDaily(L, ocr){
 // only general words ("ACH DEBIT") names nothing; a check number alone fits a check; two that each name something
 // else ("RENT", "MCA PAYMENT") are two items.
 var LG_PLAIN_WORDS_RE=/^(ACH|EFT|POS|DDA|DEBITS?|CREDITS?|PAYMENTS?|PYMTS?|PMTS?|WITHDRAWALS?|DEPOSITS?|DEP|ELECTRONIC|TRANSFERS?|XFER|PURCHASES?|CARD|ONLINE|INTERNET|BANKING|REGULAR|THE|AND|FOR|FROM|INC|LLC|CORP|ITEM|DATED|CCD|PPD|WEB|TRANSACTIONS?)$/;
+function lgItemWords(r){ var d=String(r.desc||'').toUpperCase().replace(/\s*\[ITEM DATED [^\]]+\]$/,'').replace(/\(REJECTED\)/g,'').replace(/\b\d{1,2}[\/-]\d{1,2}([\/-]\d{2,4})?\b|\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\d{1,2}\b/g,' ');
+  // (a total or a caption read as a row names no item)
+  var w=/^(TOTAL|SUMMARY)\b/.test(d) ? [] : d.match(/[A-Z]{3,}/g)||[];
+  return { any:w.length>0, w:w.filter(function(x){ return !LG_PLAIN_WORDS_RE.test(x); }), n:(d.match(/\d+/g)||[]).map(Number).filter(Boolean), chk:/\b(CHECKS?|CHK|CK|DRAFTS?)\b/.test(d) }; }
 function lgSameItem(a, b){
-  function parts(r){ var d=String(r.desc||'').toUpperCase().replace(/\s*\[ITEM DATED [^\]]+\]$/,''), w=(d.match(/[A-Z]{3,}/g)||[]);
-    return { any:w.length>0, w:w.filter(function(x){ return !LG_PLAIN_WORDS_RE.test(x); }), n:(d.match(/\d+/g)||[]).map(Number).filter(Boolean), chk:/\b(CHECKS?|CHK|CK|DRAFTS?)\b/.test(d) }; }
-  var A=parts(a), B=parts(b);
-  function share(x, y){ return x.some(function(v){ return y.indexOf(v)>=0; }); }
-  if(!A.any && !B.any) return !A.n.length || !B.n.length || share(A.n, B.n);
-  if(!A.any || !B.any){ var N=A.any?B:A, D=A.any?A:B; return !N.n.length || share(N.n, D.n) || D.chk || !D.w.length; }
-  return !A.w.length || !B.w.length || A.w.some(function(x){ return B.w.some(function(y){ return x.slice(0,5)===y.slice(0,5); }); });
+  var A=lgItemWords(a), B=lgItemWords(b);
+  // numbers printed on both ("CHECK 101", "CHECK 102") must have one in common
+  if(A.n.length && B.n.length && !A.n.some(function(v){ return B.n.indexOf(v)>=0; })) return false;
+  if(A.any!==B.any){ var N=A.any?B:A, D=A.any?A:B; return !N.n.length || D.n.length>0 || D.chk || !D.w.length; }
+  // the shorter name must be in the longer, word for word but for words cut short: "ACME FUNDING" is not "DELTA FUNDING"
+  var few=A.w.length<=B.w.length?A.w:B.w, more=few===A.w?B.w:A.w;
+  return few.every(function(x){ return more.some(function(y){ return x.indexOf(y)===0 || y.indexOf(x)===0; }); });
 }
 function lgWithoutRepeats(L){
   if(!L || L.cls!=='statement' || L.status==='verified' || !(L.rows||[]).length) return L;
@@ -624,14 +628,26 @@ function lgWithoutRepeats(L){
   }
   var rej=rows.filter(function(r){ return /\(Rejected\)/i.test(r.desc||''); });
   // (Liberty Bank prints the mark on the deposit side only)
-  var pair=[]; rej.forEach(function(r){ if(pair.indexOf(r)>=0) return; var q=rows.filter(function(q){ return q.kind!==r.kind && q.cents===r.cents && q.date===r.date && pair.indexOf(q)<0; })[0]; if(q) pair.push(r,q); });
-  add(pair, 'rejected');
+  // The other side is the row marked too, or the only one there is, or the only one of its name. Between rows that
+  // name different items ("MCA PAYMENT", "DEPOSIT RETURN") the totals cannot choose: nothing is left out.
+  var pair=[], unsure=false; rej.forEach(function(r){ if(pair.indexOf(r)>=0) return;
+    var q=rows.filter(function(q){ return q.kind!==r.kind && q.cents===r.cents && q.date===r.date && pair.indexOf(q)<0; }), marked=q.filter(function(x){ return rej.indexOf(x)>=0; });
+    var need=rej.filter(function(x){ return x.kind===r.kind && x.cents===r.cents && x.date===r.date && pair.indexOf(x)<0; }).length, own=marked;
+    if(!own.length && q.length>need && lgItemWords(r).w.length) own=q.filter(function(x){ return lgItemWords(x).w.length && lgSameItem(r, x); });
+    if(own.length) q=own;
+    if(q.length>need && q.some(function(x){ return x.desc!==q[0].desc; })) unsure=true;
+    if(q.length) pair.push(r, q[0]); });
+  if(!unsure) add(pair, 'rejected');
   // A running balance proves the rows of its table, not that a row outside it is a repeat. So each row left
   // out needs a printed control that would have counted it (the closing balance, the total of its direction,
   // a daily balance of its day or later), or the same row still in: as many of them as its own list shows.
   function accounted(X, drop){
     function pass(re){ return X.checks.some(function(c){ return c.result==='pass' && re.test(c.check); }); }
-    if(pass(/^beginning \+ credits/)) return true;
+    // One row alone, with no number in common with the row that stays, could be a second payment whose equal the
+    // reading lost: the closing balance cannot tell, so another control must hold as well.
+    var alone=drop.length===1 && !X.rows.some(function(x){ return key(x)===key(drop[0]) && ((x.mixed && x.balance!=null) || lgItemWords(x).n.some(function(v){ return lgItemWords(drop[0]).n.indexOf(v)>=0; })); });
+    if(pass(/^beginning \+ credits/) && !alone) return true;
+    if(alone) return X.checks.some(function(c){ return c.result==='pass' && (c.dir===drop[0].kind || c.check==='section total vs summary'); }) || (pass(/^daily roll-forward/) && drop[0].date<=Object.keys(X.daily||{}).sort().pop());
     var lastDay=pass(/^daily roll-forward/) ? Object.keys(X.daily||{}).sort().pop() : null, kept={}, out={};
     var same=key;
     X.rows.forEach(function(r){ kept[same(r)]=(kept[same(r)]||0)+1; });
@@ -640,11 +656,27 @@ function lgWithoutRepeats(L){
   }
   // Where the row that stays names another item than the one left out, leaving out the other would reconcile as
   // well: the totals have not decided. (A row with its running balance is proven by its table.)
-  function apart(X, drop){ return drop.some(function(r){ var tw=X.rows.filter(function(x){ return key(x)===key(r); });
-    return tw.length>0 && !tw.some(function(x){ return (x.mixed && x.balance!=null) || lgSameItem(r, x); }); }); }
+  // In a list of five rows or more that are all there again by date and amount, the names of half may differ: a
+  // bank prints less of them, or a reference in their place.
+  function apart(X, drop){ var lists={}, off=0, lone=false; drop.forEach(function(r){ var k=r.blk+'|'+key(r); (lists[k]=lists[k]||[]).push(r); });
+    Object.keys(lists).forEach(function(k){ var out=lists[k], tw=X.rows.filter(function(x){ return key(x)===key(out[0]); }), used=[];
+      // (a list of fees shows a reversed one as a charge, the activity as the credit it was)
+      if(!tw.length && out.every(function(r){ return /^revers/i.test(r.desc||''); })) tw=X.rows.filter(function(x){ return x.kind!==out[0].kind && x.cents===out[0].cents && (x.itemDate||x.date)===(out[0].itemDate||out[0].date) && /revers/i.test(x.desc||''); });
+      // (nothing repeats it: another account's item, or one not read right)
+      if(!tw.length){ if(!out.every(function(r){ return slips.indexOf(r)>=0 || !lgItemWords(r).w.length; })) lone=true; return; }
+      if(tw.some(function(x){ return x.mixed && x.balance!=null; })) return;
+      // (each row of a list left out needs a row of its own among those that stay, as far as they go)
+      function fit(i){ if(i===out.length || used.length===tw.length) return true;
+        return tw.some(function(x){ if(used.indexOf(x)>=0 || !lgSameItem(out[i], x)) return false; used.push(x); if(fit(i+1)) return true; used.pop(); return false; }); }
+      if(out.length>12 || !fit(0)) off+=out.length; });
+    return lone || (off>0 && !(drop.length>=5 && off*2<=drop.length)); }
   var found=null, left1=null;
   for(var i=0;i<tries.length;i++){ var t=tries[i];
     var X=Object.assign({}, L, { rows:rows.filter(function(r){ return t.drop.indexOf(r)<0; }) }); delete X.checks;
+    // (the row that stays takes the name of the one left out where its own names nothing: "ACH DEBIT", "MCA PAYMENT")
+    if(t.why==='again') t.drop.forEach(function(r){ if(!lgItemWords(r).w.length) return; var tw=X.rows.filter(function(x){ return key(x)===key(r); });
+      if(tw.some(function(x){ return lgItemWords(x).w.length && lgSameItem(r, x); })) return;
+      var bare=tw.filter(function(x){ var p=lgItemWords(x); return !p.w.length && !p.n.length; })[0]; if(bare) X.rows[X.rows.indexOf(bare)]=Object.assign({}, bare, { desc:r.desc }); });
     lgFinalize(X); if(X.status!=='verified' || !accounted(X, t.drop)) continue;
     if(t.why==='again' && apart(X, t.drop)) return L;
     var stays=X.rows.map(function(r){ return r.date+'|'+r.kind+'|'+r.cents; }).sort().join();
@@ -699,8 +731,12 @@ function lgBuildRead(f){
       // A "Date / Description / Amount" header is also how some statements print their tables
       // (Bank of America), so with one present both readings are tried and the one that checks
       // out better wins; on a tie, a statement summary (beginning AND ending balance) decides.
-      var colL=lgParseColumnar(tp);
-      if(colL.rows && colL.rows.length){ lgFinalize(colL); colL=lgSettleAlts(colL); colL=lgOpeningFromDaily(lgWithoutRepeats(colL), tp.some(function(p){ return p.ocr; })); colL.rows.forEach(function(r){ delete r.blk; delete r.reg; delete r.alts; }); }
+      function readCols(o){ var X=lgParseColumnar(tp, o);
+        if(X.rows && X.rows.length){ lgFinalize(X); X=lgSettleAlts(X); X=lgOpeningFromDaily(lgWithoutRepeats(X), tp.some(function(p){ return p.ocr; })); X.rows.forEach(function(r){ delete r.blk; delete r.reg; delete r.alts; }); }
+        return X; }
+      // (words under a row at its description's x are read as its last line; where that does not add up and
+      // taking them for the heading they also are does, they were the heading)
+      var how={}, colL=readCols(how); if(how.wrapped && colL.status!=='verified'){ var asHead=readCols({ headings:true }); if(asHead.status==='verified') colL=asHead; }
       if(isPrintout){
         var prL=lgParsePrintout(tp), head2=tp.slice(0,2).map(function(pg){ return (pg.lines||[]).map(function(l){ return l.text; }).join('\n'); }).join('\n');
         // (a mainframe summary prints "LAST STATEMENT 08/31/26 ..." and "THIS STATEMENT 09/30/26 ..." -- FIS)
@@ -1264,8 +1300,9 @@ var LG_ACCT_BEG_NUM_RE=/^(\d{8,17}) Beginning Balance: -?\$-?[\d,]*\.\d\d-?$/;
 // about reads that way. It stands at the description's x, or right under a row and well right of its date, and
 // dated rows go on with no column header or balance line between; or it is right under a row at the description's
 // x, whatever follows. A line at the left margin is a heading.
+function lgOpensTable(lines, li){ return (lines||[]).slice(li+1, li+3).some(function(l){ var w=lgRunText(l); return lgColumnHeader(l.items||[], w) || /\b(beginning|opening|previous|starting) balance\b/i.test(w); }); }
 function lgWrapWatch(pages){
-  var descX=null, x0=0, y=null, page=-1, near=false;
+  var descX=null, x0=0, y=null, page=-1, near=false, closed=false;
   function rowsNext(pi, li){
     for(var p=pi, i=li+1, n=0; p<pages.length && n<12; p++, i=0) for(var L=pages[p].lines||[]; i<L.length && n<12; i++, n++){
       var w=lgRunText(L[i]); if(lgLooksLikeRow(w)) return true;
@@ -1276,18 +1313,23 @@ function lgWrapWatch(pages){
     if(lgLooksLikeRow(lgRunText(l))){
       var d=its.filter(function(it,i){ return i && /[A-Za-z]{2}/.test(it.s) && !lgDateTok(it.s.trim()); })[0], lead=a.s.trim().match(LG_LEAD_DATE_RE);
       descX=/[A-Za-z]{2}/.test(lead ? a.s.trim().slice(lead[0].length) : '') ? a.x+(a.w||0)*(lead[0].length+1)/a.s.trim().length : (d?d.x:null);
-      x0=a.x; y=l.y; page=pi; near=true; return false; }
+      x0=a.x; y=l.y; page=pi; near=true; closed=/\b(ending|closing|new) balance\b/i.test(lgRunText(l)); return false; }
     near=near && page===pi && y!=null && l.y!=null && Math.abs(y-l.y)<=(l.size||10)*1.8 && !its.some(function(it){ return lgIsMoney(it.s); }); if(near) y=l.y;
-    if(!asked) return false;
+    // (an account's closing balance has no second line, and a column header or an opening balance right under a
+    // line says it is a heading)
+    if(!asked || closed || lgOpensTable(pages[pi].lines, li)) return false;
     var at=descX!=null && Math.abs(a.x-descX)<=4;
     return (at && near) || ((at || (near && a.x>x0+12)) && rowsNext(pi, li)); };
 }
 function lgSplitAccounts(pages){
   if(!pages || !pages.length) return null;
   var accts={}, order=[], cur=null, pre=[], listed=[], linked=-1, shareIds=pages.some(function(pg){ return (pg.lines||[]).some(function(l){ return /^Description Share ID Balance Balance/i.test(lgNorm(l.text)); }); });
-  // (the credit union's list of shares: name, number, two balances and the year's dividends; its loans, two balances
-  // only, are not bank accounts and their parts are left out)
-  var shareOk={}, loanNo={}, wraps=lgWrapWatch(pages); if(shareIds) pages.forEach(function(pg){ (pg.lines||[]).forEach(function(l){ var m=lgNorm(l.text).match(/^([A-Z].*) (\d{2}) -?[\d,]*\.\d\d-? -?[\d,]*\.\d\d-? -?[\d,]*\.\d\d$/), into=shareOk; if(!m){ m=lgNorm(l.text).match(/^([A-Z].*) (\d{2}) -?[\d,]*\.\d\d-? -?[\d,]*\.\d\d-?$/); into=loanNo; } if(m) (into[m[2]]=into[m[2]]||[]).push(m[1].toUpperCase()); }); });
+  // (the credit union's lists: shares under "Description Share ID", loans under "Description Loan ID". A loan is no
+  // bank account and its part is left out. A line under neither is a share if it prints dividends, a loan if not)
+  var shareOk={}, loanNo={}, wraps=lgWrapWatch(pages); if(shareIds) pages.forEach(function(pg){ var list=null, inList=false; (pg.lines||[]).forEach(function(l){ var t=lgNorm(l.text), h=t.match(/^Description (Share|Loan) ID\b/i);
+    if(h){ list=/^s/i.test(h[1])?shareOk:loanNo; inList=false; return; }
+    var m=t.match(/^([A-Z].*?) (\d{2}) -?[\d,]*\.\d\d-? -?[\d,]*\.\d\d-?( .*)?$/); if(!m){ if(inList) list=null; return; } inList=true;
+    var into=list || (/^ -?[\d,]*\.\d\d$/.test(m[3]||'') ? shareOk : m[3] ? null : loanNo); if(into) (into[m[2]]=into[m[2]]||[]).push(m[1].toUpperCase()); }); });
   // (a loan and a share can have one number: the name under it in the two lists says which the heading is)
   function isLoan(name, id){ if(!loanNo[id]) return false; if(!shareOk[id]) return true; name=lgNorm(name).toUpperCase();
     function named(list){ return list.some(function(x){ return x.indexOf(name)===0 || name.indexOf(x)===0; }); }
@@ -1304,7 +1346,7 @@ function lgSplitAccounts(pages){
     else if((m=t.match(LG_ACCT_ID_BEG2_RE))){ k=('0'+m[2]).slice(-Math.max(2,m[2].length)); label=lgNorm(m[1])+' '+m[2]; }
     else if((m=t.match(LG_ACCT_BEG_NUM_RE))){ k=m[1].replace(/^0+(?=\d{4})/,''); label='account ...'+k.slice(-4); }
     else if((m=t.match(LG_ACCT_BOFA_RE))){ k=m[1].replace(/ /g,''); label='account ...'+k.slice(-4); }
-    else if(shareIds && (m=t.match(LG_ACCT_SHARE_DASH_RE))){ if(isLoan(m[1], m[2])){ if(!wraps(l, pi, li, true)){ cur='-'; return; } } else if(shareOk[m[2]]) k=('0'+m[2]).slice(-Math.max(2,m[2].length)); label=lgNorm(m[1])+' '+m[2]; }
+    else if(shareIds && (m=t.match(LG_ACCT_SHARE_DASH_RE))){ if(isLoan(m[1], m[2])){ if(!wraps(l, pi, li, true)){ cur='-'; return; } } else if(shareOk[m[2]] || lgOpensTable(pg.lines, li)) k=('0'+m[2]).slice(-Math.max(2,m[2].length)); label=lgNorm(m[1])+' '+m[2]; }
     else if((m=t.match(LG_ACCT_SHARE_NO_RE))){ k=('0'+m[2]).slice(-Math.max(2,m[2].length)); label=lgNorm(m[1])+' '+m[2]; }
     else if(listed.length && (m=t.match(LG_ACCT_SECTION_BEG_RE))){
       var hit=listed.filter(function(x){ return !x.used && x.name===m[1]; })[0];
