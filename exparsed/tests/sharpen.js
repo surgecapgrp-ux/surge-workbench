@@ -1,0 +1,85 @@
+// ---- the larger second reading of a scan (lgSharpen, macOcrRead), and the repairs that go with it.
+// Every name, number and amount is invented.
+(function(){
+function t(name, cond, got){ print((cond?'PASS ':'FAIL ')+'sharpen: '+name+(cond?'':'   got '+JSON.stringify(got))); }
+var MD={ hf:false, hyph:false, head:false, page:false };
+// a page as the server sends it, 144 px to the inch; a row is [text, x, right-aligned?] per item
+function vis(rows){ var ls=[]; rows.forEach(function(r, k){ if(!r) return; r.forEach(function(c){ var w=c[0].length*10; ls.push({ t:c[0], x:c[2]?c[1]-w:c[1], y:100+k*30, w:w, h:18 }); }); }); return { w:1224, h:1584, pxPerPt:2, heightPt:792, lines:ls }; }
+function page(rows){ var v=vis(rows); return visionToPage(v, 2, 792); }
+function m(d, s, a){ return [[d,100],[s,220],[a,1000,true]]; }
+// two pages: the withdrawals run over the page break. a: the figures as read
+function stmt(a, end){ return [
+  [[['TEST COMPANY LLC',100]], [['Statement Period: 01/01/2026 - 01/31/2026',100]], [['Account Number: 1000000001',100]],
+   [['Beginning Balance',100],['1,000.00',1000,true]], [['Total Deposits',100],['500.00',1000,true]], [['Total Withdrawals',100],['300.00',1000,true]], [['Ending Balance',100],[end||'1,200.00',1000,true]],
+   [['DEPOSITS',100]], [['Date',100],['Description',220],['Amount',1000,true]], m('01/05','Deposit',a[0]),
+   [['WITHDRAWALS',100]], [['Date',100],['Description',220],['Amount',1000,true]], m('01/07','Rent',a[1])],
+  [[['WITHDRAWALS (continued)',100]], [['Date',100],['Description',220],['Amount',1000,true]], m('01/09','Supplies',a[2]), a[3]?m('01/12','Fuel',a[3]):null] ]; }
+var GOOD=['500.00','150.00','100.00','50.00'];
+function P(a, end){ return stmt(a, end).map(page); }
+var F={ name:'scan.pdf', type:'pdf', pages:[{ hasText:false, lines:[] },{ hasText:false, lines:[] }] };
+function st(pages){ return lgReadLedgers(F, pages, MD).map(function(x){ return x.L.status; }).join(); }
+function sharp(base, larger, over){ return lgSharpen(F, base, larger, MD, function(){ return Promise.resolve(); }, over||function(){ return false; }); }
+t('the statement read right verifies; one figure misread does not', st(P(GOOD))==='verified' && st(P(['500.00','150.00','180.00','50.00']))==='breaks', [st(P(GOOD)), st(P(['500.00','150.00','180.00','50.00']))]);
+var bad=P(['500.00','150.00','180.00','50.00']);
+t('only the lines that differ are candidates', (function(){ var c=lgLargerLines(bad, [P(GOOD)]); return c.length===1 && c[0].page===1 && /100\.00/.test(c[0].line.text) && c[0].line.larger; })(), lgLargerLines(bad, [P(GOOD)]).map(function(c){ return c.line.text; }));
+function later(name, p, check){ p.then(function(r){ var c=check(r); t(name, c===true, c); }, function(e){ t(name, false, 'threw '+e); }); }
+later('a misread figure after the page break is taken from the larger reading', sharp(bad, [P(GOOD)]), function(r){ return !!r && st(r)==='verified' && r[1].lines.filter(function(l){ return l.larger; }).length===1 && !r[0].lines.some(function(l){ return l.larger; }); });
+later('a line the first reading lost is put back', sharp(P(['500.00','150.00','100.00',null]), [P(GOOD)]), function(r){ return !!r && st(r)==='verified'; });
+later('two damaged lines on two pages, one good in each size', sharp(P(['500.00','750.00','180.00','50.00']), [P(['500.00','150.00','160.00','50.00']), P(['500.00','450.00','100.00','50.00'])]), function(r){ return !!r && st(r)==='verified'; });
+later('a larger reading that does not add up either changes nothing', sharp(bad, [P(['500.00','150.00','170.00','50.00'])]), function(r){ return r===null; });
+later('two different lines that would each make it add up: neither is taken', sharp(P(['500.00','160.00','110.00','50.00'],'1,200.00').map(function(p){ return p; }), [P(['500.00','140.00','110.00','50.00']), P(['500.00','160.00','90.00','50.00'])]), function(r){ return r===null; });
+// the closing balance alone replaced, so that a misread withdrawal seems to add up
+function plain(w, end, tot){ return [page([[['TEST COMPANY LLC',100]], [['Statement Period: 01/01/2026 - 01/31/2026',100]], [['Account Number: 1000000001',100]], [['Beginning Balance',100],['1,000.00',1000,true]]].concat(
+  tot?[[['Deposits and Other Credits',100],['500.00',1000,true]], [['Withdrawals and Other Debits',100],['100.00',1000,true]]]:[], [[['Ending Balance',100],[end,1000,true]], [['DEPOSITS',100]], [['Date',100],['Description',220],['Amount',1000,true]], m('01/05','Deposit','500.00'), [['WITHDRAWALS',100]], [['Date',100],['Description',220],['Amount',1000,true]], m('01/07','Rent',w)]))]; }
+t('(the misread withdrawal does not add up; with the closing balance misread to match, it would)', st(plain('180.00','1,400.00'))==='breaks' && st(plain('180.00','1,320.00'))==='verified', [st(plain('180.00','1,400.00')), st(plain('180.00','1,320.00'))]);
+later('a larger reading that changes only the closing balance proves nothing: not taken', sharp(plain('180.00','1,400.00'), [plain('180.00','1,320.00')]), function(r){ return r===null; });
+later('the row is taken, not the balance, when the larger reading has both', sharp(plain('180.00','1,400.00'), [plain('180.00','1,320.00'), plain('100.00','1,400.00')]), function(r){ return !!r && st(r)==='verified' && /100\.00/.test(r[0].lines.filter(function(l){ return l.larger; }).map(function(l){ return l.text; }).join('|')); });
+later('a misread closing balance is replaced when the printed totals prove the rows', sharp(plain('100.00','1,480.00',true), [plain('100.00','1,400.00',true)]), function(r){ return !!r && st(r)==='verified'; });
+later('out of time: nothing is taken', sharp(bad, [P(GOOD)], function(){ return true; }), function(r){ return r===null; });
+later('a statement that adds up is left alone', sharp(P(GOOD), [P(['500.00','150.00','180.00','50.00'])]), function(r){ return r===null; });
+
+// ---- through macOcrRead, with a fake server
+function res(ok, body){ return { ok:ok, status:ok?200:404, json:function(){ return Promise.resolve(body); } }; }
+function port(byDpi, dpi, fail){ var log=[]; return { log:log,
+  upload:function(){ return Promise.resolve(res(true, dpi?{ id:'u1', pages:2, dpi:dpi }:{ id:'u1', pages:2 })); },
+  page:function(id, i, o){ var d=o&&o.dpi||0; log.push(d+':'+i); if(d && fail==='throw') return Promise.reject(new Error('gone')); if(d && fail==='404') return Promise.resolve(res(false, {})); return Promise.resolve(res(true, vis(stmt(byDpi[d]||byDpi[0])[i]))); },
+  release:function(){ log.push('release'); }, fail:function(){ return Promise.resolve({ ok:false, message:'failed' }); } }; }
+function read(name, p, check, cancelled, now){
+  later(name, macOcrRead(Object.assign({}, F), p, { md:MD, now:now||function(){ return 0; }, wait:function(){ return Promise.resolve(); }, progress:function(){}, cancelled:cancelled||function(){ return false; } }),
+    function(r){ return check(r, p.log.join())===true || { ok:r.ok, cancelled:r.cancelled, sharpened:r.sharpened, log:p.log.join() }; }); }
+var B=['500.00','150.00','180.00','50.00'], B2=['500.00','150.00','170.00','50.00'];
+read('the page its checks point at is read at 360 dpi first; what still breaks is read whole at 300, once, and the pages say so', port({ 0:B, 300:GOOD }, [150,450]), function(r, log){ return r.ok && String(r.sharpened)==='2' && st(r.pages)==='verified' && /100\.00/.test(r.text) && !/180\.00/.test(r.text) && log==='0:0,0:1,360:0,300:0,300:1,release'; });
+read('then at 360 when 300 does not settle it; a page already read at 360 is not asked for twice', port({ 0:B, 300:B2, 360:GOOD }, [150,450]), function(r, log){ return r.ok && st(r.pages)==='verified' && log==='0:0,0:1,360:0,300:0,300:1,360:1,release'; });
+read('no size settles it: the first reading stands', port({ 0:B }, [150,450]), function(r, log){ return r.ok && /180\.00/.test(r.text) && !/larger/.test(JSON.stringify(r.pages)) && /450:1,release$/.test(log); });
+read('a server without 360 dpi is not asked again', port({ 0:B }, [150,300]), function(r, log){ return r.ok && log==='0:0,0:1,release'; });
+read('an older server, which names no sizes, is asked once', port({ 0:B, 300:GOOD }, null), function(r, log){ return r.ok && !r.sharpened && log==='0:0,0:1,release'; });
+read('a statement that adds up is not read again', port({ 0:GOOD }, [150,450]), function(r, log){ return r.ok && !r.sharpened && log==='0:0,0:1,release'; });
+read('the server failing on a larger page keeps the first reading', port({ 0:B, 300:GOOD }, [150,450], 'throw'), function(r, log){ return r.ok && /180\.00/.test(r.text) && log==='0:0,0:1,360:0,release'; });
+read('and so does a refused larger page', port({ 0:B, 300:GOOD }, [150,450], '404'), function(r){ return r.ok && !r.sharpened && /180\.00/.test(r.text); });
+var pc=port({ 0:B, 300:GOOD }, [150,450]);
+read('a cancel during the larger reading stops the run', pc, function(r, log){ return r.cancelled===true && log==='0:0,0:1,360:0,300:0,release'; }, function(){ return pc.log.indexOf('300:0')>=0; });
+var clock=0, pt=port({ 0:B }, [150,450]);
+read('three minutes at most', pt, function(r, log){ return r.ok && log==='0:0,0:1,360:0,300:0,300:1,release'; }, null, function(){ return pt.log.indexOf('300:0')>=0 ? (clock+=100000) : 0; });
+
+// ---- what the larger reading does not have to settle
+t('a figure boxed twice, the second box its tail, is one figure', (function(){ var v=vis([m('01/05','Fee','48.25')]); var b=v.lines[2]; v.lines.push({ t:'8.25', x:b.x+b.w-40, y:b.y, w:40, h:b.h }); var l=visionToPage(v, 2, 792).lines; return l.length===1 && l[0].text.replace(/\s+/g,' ')==='01/05 Fee 48.25'; })());
+// a portal's tracking code stamped over the figures of a page
+function at(s,x,w){ return { s:s, x:x, w:w==null?s.length*5:w }; }
+function L(items){ return { text:items.map(function(i){ return i.s; }).join(' '), y:0, items:items }; }
+function under(items){ var cp=[]; for(var p=0;p<3;p++){ var ls=[]; for(var u=0;u<4;u++) ls.push(L([at('ABC-1D2E3-F4G5H',200)])); cp.push({ ocr:true, lines:ls }); } cp[0].lines.push(L(items)); var out=lgOcrRepair(cp)[0].lines; return out[out.length-1]; }
+var g=under([at('ABC-1D2E309-04',50),at('Payment',140),at('250.00',300)]);
+t('a date buried in the tracking code', g && g.text==='09-04 Payment 250.00', g&&g.text);
+
+// ---- online activity headed "Credit | Debit", its sort arrows read as signs
+var HD=[at('Date +',50),at('Description -',130),at('Category - 83',320),at('Credit | Debit -',420),at('Balance',520)];
+function row(d,a,b,s){ return L([at(d,50)].concat(s?[at(s,130)]:[], [at('Select one',320), at(a,450), at(b,520)])); }
+function words(s){ return L([at(s,130)]); }
+function Y(pages){ return pages.map(function(ls){ var y=750; return { lines:ls.map(function(l){ y-=l.gap||12; return Object.assign({}, l, { y:y, size:9 }); }) }; }); }
+var act=lgParsePrintout(Y([[L(HD), words('Pending: Card'), words('TEST SHOP'), row('01/12/2026','-$5.00','$995.00'), words('MAIN STREET'), row('01/09/2026','-$20.00','$1,000.00','Check # 118 v'),
+    row('01/08/2026 Check # 117','-$30.00','$1,020.00'), L([at('01/08/2026',50),at('$1,020.00',520),at('Daily Ledger Balance',130)])],
+  [row('01/07/2026','-$50.00','$1,050.00','Fuel'), row('01/06/2026','$100.00','$1,100.00','Deposit'), row('01/05/2026','-$10.00','$1,000.00','Fee')]]));
+lgFinalize(act);
+t('a header whose sort arrows were read as signs, over a page break', act.rows.length===6 && act.status==='verified', { s:act.status, r:act.rows.map(function(r){ return [r.date, r.signed, r.desc]; }) });
+t('"Pending:" above the row opens its description and makes it pending', act.rows[0] && act.rows[0].date==='PENDING' && /^Pending: Card TEST SHOP/.test(act.rows[0].desc), act.rows[0]);
+t('the words boxed with the date are the description, the menu arrow is not', act.rows[1].desc==='Check # 118' && act.rows[2].desc==='Check # 117', act.rows.slice(1,3).map(function(r){ return r.desc; }));
+})();

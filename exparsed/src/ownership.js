@@ -766,20 +766,109 @@ function lgSharpenTargets(L, total, keep){
   if(checks.some(function(c){ return c.result==='break' && /^beginning \+ credits - debits = ending$/.test(c.check); })) add(1);
   return out.slice(0, 4);
 }
+/* ---------- a second, larger reading of a scan ---------- */
+// Used when a statement read by Mac OCR does not add up. The pages are read again from larger images, and each
+// line whose date or figures came out differently is a candidate. A candidate line is kept only when the
+// statement then adds up in full, so the bank's own totals choose between the readings, never their size:
+// read whole, the larger images lose lines the first reading had.
+function lgLineFigures(l){ return ((l.items||[]).map(function(i){ return i.s; }).join(' ').match(/\d[\d,]*\.\d\d|\b\d{1,2}[\/-]\d{1,2}\b/g)||[]).map(function(t){ return t.replace(/,/g,''); }).sort().join(' '); }
+// -> [{ page, at, line, votes }]: at is the line replaced, or -1 for a line the first reading does not have
+function lgLargerLines(base, larger){
+  var out=[], seen={};
+  larger.forEach(function(pages){ pages.forEach(function(hp, pi){ var bl=base[pi] && base[pi].lines; if(!hp || !bl) return;
+    (hp.lines||[]).forEach(function(hl){ var sig=lgLineFigures(hl); if(!sig) return;
+      var at=-1, best=4; bl.forEach(function(l,i){ var d=Math.abs(l.y-hl.y); if(d<best){ best=d; at=i; } });
+      if(at>=0 && bl[at].items.map(function(i){ return i.s; }).join(' ')===hl.items.map(function(i){ return i.s; }).join(' ')) return;
+      if(at<0 && !/\.\d\d/.test(sig)) return;
+      // (a figure lost in the code or the noise of the first reading leaves the same digits: compared as text there)
+      if(at>=0 && lgLineFigures(bl[at])===sig && !/[A-Za-z]\S*\d\.\d\d|\d\.\d\d\S*[A-Za-z]/.test(bl[at].items.map(function(i){ return i.s; }).join(' '))) return;
+      var k=pi+':'+(at<0?'y'+Math.round(hl.y/6):at)+':'+sig; if(seen[k]){ seen[k].votes++; return; }
+      out.push(seen[k]={ page:pi, at:at, line:Object.assign({}, hl, { larger:true }), votes:1 }); }); }); });
+  return out.sort(function(a,b){ return b.votes-a.votes; });
+}
+function lgWithLines(base, picks){
+  var out=base.slice(), by={}; picks.forEach(function(c){ (by[c.page]=by[c.page]||[]).push(c); });
+  Object.keys(by).forEach(function(pi){ var lines=base[pi].lines.slice(), add=[];
+    by[pi].forEach(function(c){ if(c.at>=0) lines[c.at]=c.line; else add.push(c.line); });
+    add.forEach(function(l){ var i=0; while(i<lines.length && lines[i].y>=l.y) i++; lines.splice(i, 0, l); });   // (top of the page first: y falls)
+    out[pi]=Object.assign({}, base[pi], { lines:lines }); });
+  out.prov=base.prov; return out;
+}
+// How far a ledger is from adding up, in cents.
+function lgGap(L){
+  if(!L || L.status==='verified') return 0;
+  return (L.checks||[]).reduce(function(a,c){ if(c.result!=='break') return a;
+    if(Array.isArray(c.breaks) && c.breaks.length) return a+c.breaks.reduce(function(b,x){ return b+Math.abs(x.diff||0); },0);
+    var d=String(c.detail||''), m=d.match(/diff (-?\$[\d,.]+\d)/), e=d.match(/= (-?\$[\d,.]+\d) vs (-?\$[\d,.]+\d)$/);
+    return a+(m ? Math.abs(lgCents(m[1])) : e ? Math.abs(lgCents(e[1])-lgCents(e[2])) : (c.breakCount||1)*100); }, 0);
+}
+// The ledgers of a file's pages, split by account as the page does.
+function lgReadLedgers(f, pages, md){
+  var ps=lgOcrRepair(lgNormPages(pages)), parts=lgSplitAccounts(ps)||lgSplitStatements(ps)||[{ id:'', pages:pages }];
+  return parts.map(function(p){ var g=Object.assign({}, f, { ocrPages:p.pages, ocrMarkdown:buildMarkdown(p.pages, md).trim(), children:undefined }); return { id:p.id, L:lgBuild(g) }; });
+}
+// Whether L, which verifies with lines of the larger readings, is proven by something those lines did not change:
+// a printed control (balance, total, daily balance) taken from them proves nothing about the rows it is held to.
+function lgProofStands(L0, L){
+  var A=(L0&&L0.summary)||{}, B=L.summary||{}, ck=L.checks||[];
+  function ok(re){ var c=ck.filter(function(k){ return re.test(k.check); }); return c.some(function(k){ return k.result==='pass'; }) && !c.some(function(k){ return k.result==='break'; }); }
+  function tot(S){ return JSON.stringify([Object.keys(S.sections||{}).sort().map(function(k){ return [k, S.sections[k].total, S.sections[k].count]; }), ['credit','debit'].map(function(d){ var a=(S.aggregate||{})[d]; return a?[a.total, a.count]:null; }), S.serviceCharge, S.interestPaid]); }
+  function daily(X){ var d=(X&&X.daily)||{}; return JSON.stringify(Object.keys(d).sort().map(function(k){ return [k, d[k].cents]; })); }
+  // (the balances printed on the first and last rows: a chain between them tests every row)
+  function ends(X){ var b=((X&&X.rows)||[]).filter(function(r){ return r.balance!=null; }); return b.length?[b[0].balance, b[b.length-1].balance].join():''; }
+  var beg=A.beginning===B.beginning, end=A.ending===B.ending, t=tot(A)===tot(B), d=daily(L0)===daily(L), e=ends(L0)===ends(L);
+  if(beg && end && t && d && e) return true;
+  if(beg && end && B.beginning!=null && B.ending!=null && ok(/^beginning \+ credits/)) return true;
+  if(beg && d && Object.keys(L.daily||{}).length && ok(/^daily roll-forward/)) return true;
+  if(beg && e && ends(L) && L.rows.every(function(r){ return r.balance!=null; }) && ok(/^running-balance chain/)) return true;
+  // the totals: every row must be under one of them
+  var g=B.aggregate||{}; return t && ok(/vs summary$/) && ((g.credit && g.debit) || !ck.some(function(k){ return /vs summary$/.test(k.check) && k.result!=='pass'; }));
+}
+// The first reading with the larger readings' lines that make another ledger verify, or null. No ledger that
+// verified may stop doing so. tick() is awaited between tries (the page stays alive); over(): out of time.
+function lgSharpen(f, base, larger, md, tick, over){
+  function score(R){ return { all:R, ok:R.filter(function(x){ return x.L.status==='verified'; }).map(function(x){ return x.id; }), gap:R.reduce(function(a,x){ return a+lgGap(x.L); },0), n:R.length }; }
+  function read(picks){ return score(lgReadLedgers(f, lgWithLines(base, picks), md)); }
+  var s0=read([]), cands=lgLargerLines(base, larger).slice(0, 160), picked=[], now=s0;
+  function stands(s){ return s.all.every(function(x, i){ return x.L.status!=='verified' || s0.ok.indexOf(x.id)>=0 || lgProofStands(s0.all[i].L, x.L); }); }
+  function proven(s){ return s.n===s0.n && s.ok.length>s0.ok.length && s0.ok.every(function(id){ return s.ok.indexOf(id)>=0; }) && stands(s); }
+  function done(){ return proven(now) ? lgWithLines(base, picked) : null; }
+  function round(){
+    var i=0, tried=[];
+    function step(){
+      if(over()) return done();
+      if(i>=cands.length){
+        // the line that closes most of the gap; the readings that agree on it break a tie
+        tried.sort(function(a,b){ return b.s.ok.length-a.s.ok.length || a.s.gap-b.s.gap || b.c.votes-a.c.votes; });
+        var b=tried[0]; if(!b || !(b.s.ok.length>now.ok.length || b.s.gap<now.gap)) return done();
+        // two different lines that each make it add up: the statement cannot tell them apart
+        var rival=tried[1]; if(rival && proven(b.s) && b.s.ok.length===rival.s.ok.length && rival.s.gap===b.s.gap && b.c.votes===rival.c.votes && lgLineFigures(b.c.line)!==lgLineFigures(rival.c.line)) return done();
+        picked=picked.concat(b.c); now=b.s; cands=cands.filter(function(c){ return c!==b.c && !(c.page===b.c.page && c.at===b.c.at && c.at>=0); });
+        if(!now.gap || picked.length>=12) return done();
+        return round();
+      }
+      var c=cands[i++], s; try{ s=read(picked.concat(c)); }catch(e){ return step(); }
+      if(s.n===s0.n && now.ok.every(function(id){ return s.ok.indexOf(id)>=0; }) && stands(s)) tried.push({ c:c, s:s });
+      return i%8 ? step() : Promise.resolve(tick()).then(step);
+    }
+    return step();
+  }
+  return s0.gap ? Promise.resolve(round()) : Promise.resolve(null);
+}
 // Reads a file with Apple Vision through a port, and merges kept and recognized pages in page order.
 //   port.upload(blob), port.page(id, i[, { dpi }]), port.image(f): resolve to a response ({ok, json()});
-//     page JSON is visionToPage input plus pxPerPt and heightPt; the upload's JSON may list the
-//     dpi range the server draws pages at ({ id, pages, dpi:[150,450] }), and only then is a
-//     page asked for at a dpi
+//     page JSON is visionToPage input plus pxPerPt and heightPt; the upload's JSON may list the dpi range
+//     the server draws pages at ({ id, pages, dpi:[150,450] }), and only then is a page asked for at a dpi
 //   port.release(id): drops the uploaded PDF (called once, success or failure)
 //   port.fail(response, pageNo, total): resolves to the { ok:false, message, fullDiagnostic } result
 //   hooks.cancelled(): true once the run was cancelled; hooks.progress(text): live preview
 //   hooks.md: buildMarkdown options; hooks.now(): clock in ms; hooks.wait(ms), hooks.log: for ocrRetry
 // Each request is retried on a rate limit or a server error (ocrRetry).
-// Resolves to { ok:true, text, pages, secs, usage:null, truncated:false, recognized[, sharpened] } or a
-// failure; sharpened lists the pages (1-based) read again at 360 dpi.
+// Resolves to { ok:true, text, pages, secs, usage:null, truncated:false, recognized[, sharpened] } or a failure
+// (sharpened: the pages, from 1, read again at 360 dpi, or with lines taken from a larger reading).
 // A PDF goes to the server once and the server draws each page itself; only the pages without a
 // readable text layer are asked for, and with none the file is not sent.
+var SHARPEN_PAGES=40, SHARPEN_MS=180000;   // the longest file read again, and the longest that may take
 function macOcrRead(f, port, hooks){
   var t0=hooks.now(), pages=[], recognized=0, live='';
   function finish(){
@@ -803,7 +892,7 @@ function macOcrRead(f, port, hooks){
         if(!total && up.pages){ total=up.pages; keep=[]; }
         function onePage(i){
           if(hooks.cancelled()) return ocrCancelled();
-          if(i>=total) return sharpen();
+          if(i>=total) return sharpen(up);
           if(keep[i]){ add(f.pages[i]); return onePage(i+1); }
           progress(i, total);
           return send(function(){ return port.page(up.id, i); }).then(function(response){
@@ -819,15 +908,16 @@ function macOcrRead(f, port, hooks){
         // re-read that fails or is refused, and any error, leave the 200 dpi pages as they were. A
         // reading that verifies, or an older server, costs no request. The upload is released
         // after this, once (done, below), on every path.
-        function sharpen(){
-          var cap=up.dpi; if(!(Array.isArray(cap) && cap[0]<=360 && 360<=cap[1])) return finish();
+        var at360={}, trouble=false;   // pages read at 360 dpi; no second round after a failure, or from a server without 360
+        function sharpenPages(){
+          var cap=up.dpi; if(!(Array.isArray(cap) && cap[0]<=360 && 360<=cap[1])){ trouble=true; return finish(); }
           var want=null, merged=pages.slice(), swapped=pages.slice(), redone=[];
           function withPages(pp){ var g=Object.create(f); g.ocrPages=pp; g.ocrMarkdown=buildMarkdown(pp, hooks.md).trim(); return g; }
           try{
             var L0=lgBuild(withPages(pages));
             if(!L0 || L0.status==='verified') return finish();
             want=lgSharpenTargets(L0, pages.length, keep);
-          }catch(e){ return finish(); }
+          }catch(e){ trouble=true; return finish(); }
           if(!want.length) return finish();
           function next(k){
             if(hooks.cancelled()) return ocrCancelled();
@@ -835,24 +925,68 @@ function macOcrRead(f, port, hooks){
             var i=want[k]; hooks.progress(live+'\n\n[Mac OCR: page '+(i+1)+' again at 360 dpi…]');
             return send(function(){ return port.page(up.id, i, { dpi:360 }); }).then(function(r){
               if(r.cancelled || hooks.cancelled()) return ocrCancelled();
-              if(!r.ok) return next(k+1);                            // this page keeps its 200 dpi reading
+              if(!r.ok){ trouble=true; return next(k+1); }                            // this page keeps its 200 dpi reading
               return r.json().then(function(v){
-                try{ var hi=visionToPage(v, v.pxPerPt, v.heightPt);
+                try{ var hi=at360[i]=visionToPage(v, v.pxPerPt, v.heightPt);
                   merged[i]=lgMergeAlts(pages[i], hi, '360 dpi'); swapped[i]=lgMergeAlts(hi, pages[i], 'first reading'); }
-                catch(e){ return finish(); }
+                catch(e){ trouble=true; return finish(); }
                 redone.push(i+1); return next(k+1);
-              }, function(){ return next(k+1); });
-            }, function(){ return finish(); });                    // the server went away: the 200 dpi pages
+              }, function(){ trouble=true; return next(k+1); });
+            }, function(){ trouble=true; return finish(); });                    // the server went away: the 200 dpi pages
           }
           function pick(){
             if(redone.length){
               try{ var A=lgBuild(withPages(merged)), B=lgBuild(withPages(swapped)), better=lgReadingBetter(B, A) ? swapped : merged; }
-              catch(e){ return finish(); }
+              catch(e){ trouble=true; return finish(); }
               pages=better;
             }
             var r=finish(); if(r.ok && redone.length) r.sharpened=redone; return r;
           }
           return next(0);
+        }
+        // A reading that does not add up, from a server that draws pages larger: every page Vision read is
+        // read again at 300, then 360, then 450 dpi, and the lines that make the statement add up are
+        // taken (lgSharpen). Nothing here can fail the run: whatever goes wrong, the first reading stands.
+        function sharpenLines(up, first, sofar){
+          var cap=up.dpi, sizes=[300,360,450].filter(function(d){ return Array.isArray(cap) && cap[0]<=d && d<=cap[1]; }), larger=[], t1=hooks.now();
+          var own=first.map(function(p, i){ return !keep[i]; }), many=own.filter(Boolean).length;
+          function tick(){ return hooks.wait(0); }
+          function over(){ return hooks.cancelled() || hooks.now()-t1>SHARPEN_MS; }
+          function size(k){
+            if(hooks.cancelled()) return ocrCancelled();
+            if(k>=sizes.length || over()) return sofar;
+            var got=[];
+            function page(i){
+              if(hooks.cancelled()) return ocrCancelled();
+              if(i>=total || over()) return pick();
+              if(!own[i]) return page(i+1);
+              hooks.progress(live+'\n\n[Mac OCR: the figures do not add up; reading page '+(i+1)+' of '+total+' again, larger…]');
+              if(sizes[k]===360 && at360[i]){ got[i]=at360[i]; return page(i+1); }
+              return port.page(up.id, i, { dpi:sizes[k] }).then(function(r){
+                if(!r.ok) return page(i+1);
+                return r.json().then(function(v){ got[i]=visionToPage(v, v.pxPerPt, v.heightPt); return page(i+1); }); });
+            }
+            function pick(){
+              for(var n=0;n<total;n++) if(!got[n]) got[n]=null;
+              larger.push(got);
+              return lgSharpen(f, first, larger, hooks.md, tick, over).then(function(better){
+                if(hooks.cancelled()) return ocrCancelled();
+                if(!better) return size(k+1);
+                var had=pages; pages=better; var out=finish(); if(!out.ok){ pages=had; return sofar; }
+                if(out.ok) out.sharpened=better.reduce(function(a,p,i){ return p.lines.some(function(l){ return l.larger; }) ? a.concat(i+1) : a; }, []);
+                return out; });
+            }
+            return page(0);
+          }
+          if(!sizes.length || !many || many>SHARPEN_PAGES) return sofar;
+          return Promise.resolve().then(function(){
+            return lgReadLedgers(f, pages, hooks.md).some(function(x){ return x.L.status==='breaks'; }) ? size(0) : sofar;
+          }).catch(function(e){ if(hooks.log) hooks.log('[OCR/Mac OCR] larger reading skipped: '+(e&&e.message||e)); return sofar; });
+        }
+        // The pages its failed checks point at first; a statement that still breaks is then read again whole.
+        function sharpen(up){
+          var first=pages.slice();
+          return Promise.resolve(sharpenPages()).then(function(r){ return r.ok && !trouble ? sharpenLines(up, first, r) : r; });
         }
         var done=function(r){ port.release(up.id); return r; };
         return Promise.resolve().then(function(){ return onePage(0); }).then(done, function(e){ done(); throw e; });

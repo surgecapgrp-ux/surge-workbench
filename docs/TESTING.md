@@ -26,6 +26,8 @@ Use your Python 3.10+ executable in place of `python3.12` if needed. The OCR end
 - `E-CKIMG`: check-image caption after daily balances is not read as rows.
 - `E-WSTAR`, `E-FUB`, `E-USB-ACCT` and `E-FLG-MTD`: synthetic regional-bank layouts cover service-charge tie-outs, dated balances, account-versus-card identification, and year anchoring for yearless statement rows.
 
+`exparsed/tests/layouts.js` holds invented statements on the layouts of a December 2026 batch of failing files: lists that repeat the activity table, several accounts or months in one file, online activity over several lines a row, and Mac OCR damage. `exparsed/tests/sharpen.js` covers the second round of a larger reading of a scan (`lgSharpen`): a line is taken only when the statement then verifies in full, a tie takes neither line, and a failure or a cancel keeps the first reading.
+
 Use the headless CLIs with `node exparsed/cli/parse-ledger.mjs <file.csv|file.tsv>` and `python3 exparsed/underwriting/cli.py <LEDGER_V1.json>`. The packet CLI accepts `--packet <deal-packet-v1.json>` for `deal-packet-v1` validation.
 
 Run `node exparsed/cli/parse-ledger.mjs --full-pack <file> [more files]` to export `exparsed-full-pack-v1`. The Node API `parseFullPack(...)` produces the same format in one extraction pass. The `run-node.js` runner includes `packet.js`.
