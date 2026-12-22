@@ -1377,12 +1377,21 @@ function lgDropRecapChecks(rows, summary){
       note=again.length+' check-list entr'+(again.length===1?'y repeats':'ies repeat')+' items already in the account activity; not counted twice';
     }
   }
+  // A date and an amount alone can be a second deposit. The list is a repeat when the closing balance, or the printed
+  // total of credits, comes out without it. Where neither is printed, each entry must fit the name of a table row of
+  // its own, and a list of under five must name them: otherwise its rows stay, as rows nothing accounts for.
+  function depsAgain(list, table){
+    var S=summary||{}, A=S.aggregate&&S.aggregate.credit, net=0, cred=0, own=0;
+    rows.forEach(function(r){ var c=r.kind==='credit'; if(list.indexOf(r)>=0){ own+=r.cents; return; } net+=c?r.cents:-r.cents; if(c) cred+=r.cents; });
+    if(S.beginning!=null && S.ending!=null){ if(S.beginning+net===S.ending) return true; if(S.beginning+net+own===S.ending) return false; }
+    if(A && A.total!=null){ if(A.total===cred) return true; if(A.total===cred+own) return false; }
+    return lgListAgain(list, table, function(a, b){ return b.kind==='credit' && a.cents===b.cents && day(a)===day(b); }); }
   // The same for deposits listed again after the table ("Summary of Deposits", on some bank and credit-union
   // statements): each of them must match a deposit row of its own.
   var depRows=rows.filter(function(r){ return r.section==='dep' && !r.mixed && r.balance==null; });
   if(depRows.length && actRows.some(function(r){ return r.balance!=null; })){
     var left={}; actRows.forEach(function(r){ if(r.kind==='credit'){ var k=day(r)+'|'+r.cents; left[k]=(left[k]||0)+1; } });
-    if(depRows.every(function(r){ return left[day(r)+'|'+r.cents]-- > 0; })){
+    if(depRows.every(function(r){ return left[day(r)+'|'+r.cents]-- > 0; }) && depsAgain(depRows, actRows)){
       rows=rows.filter(function(r){ return depRows.indexOf(r)<0; });
       note=(note?note+'; ':'')+depRows.length+' deposit-list entr'+(depRows.length===1?'y repeats':'ies repeat')+' items already in the account activity; not counted twice';
     }
@@ -2092,8 +2101,7 @@ function lgParsePrintout(pages){
       delete r.clipped; }); })();
   var dates=posted.map(function(r){return r.date;}).filter(Boolean).sort();
   var flags=[], filter=null;
-  if(meta.filter && /credit/i.test(meta.filter)){ filter='credits-only'; flags.push('view filtered to "'+meta.filter+'": debits are not visible in this file'); }
-  else if(meta.filter && /debit/i.test(meta.filter)){ filter='debits-only'; flags.push('view filtered to "'+meta.filter+'": credits are not visible in this file'); }
+  var shown=lgShownOnly(meta.filter, rows); if(shown){ filter=shown.filter; flags.push(shown.flag); }
   var trunc=false;
   if(meta.perPage && meta.pageShown===1 && rows.length>=meta.perPage-2){ trunc=true; flags.push('paginated view: only page 1 printed ('+rows.length+' rows at '+meta.perPage+' per page); later pages are not in this file'); }
   if(meta.requested && dates.length && dates[0]>lgAddDays(meta.requested.start,4)){ trunc=true; flags.push('requested '+meta.requested.start+' .. '+meta.requested.end+' but earliest row shown is '+dates[0]+': '+meta.requested.start+' .. '+lgAddDays(dates[0],-1)+' missing'); }
@@ -2112,6 +2120,14 @@ function lgParsePrintout(pages){
 //    with the description's lines set evenly above and below; the figure has no sign, the Type column
 //    gives it. "Pending" and "Posted" head the two halves.
 // Read only in these exact shapes (five rows or more); the balance printed after each row checks it.
+// A view the bank filtered ("All Credit Transactions", "Withdrawals") shows one side of the account only -> which, and
+// the warning. A filter by another name ("Checks") is taken for the side its rows are all on.
+function lgShownOnly(view, rows){
+  if(!view || /^All( Transactions?( Types?)?)?$/i.test(view.trim())) return null;
+  var c=/credit|deposit/i.test(view), d=/debit|withdrawal/i.test(view);
+  if(c===d){ c=rows.length>0 && rows.every(function(r){ return r.kind==='credit'; }); d=rows.length>0 && rows.every(function(r){ return r.kind==='debit'; }); }
+  return c===d ? null : { filter:c?'credits-only':'debits-only', flag:'view filtered to "'+view+'": '+(c?'debits':'credits')+' are not visible in this file' };
+}
 // The account is named above the table. A number in a row's words ("TRANSFER TO DEP XXXXXX1234", "CARD ****4321")
 // is another account or a card, so only what stands above the first row is read: a labelled number first, then the
 // number beside the account's name (over "Last Updated"), then a masked one. Two masked ones name none.
@@ -2212,8 +2228,9 @@ function lgParseTallActivity(pages){
   }
   var ds=rows.map(function(r){ return r.date; }).filter(function(d){ return d!=='PENDING'; }).sort();
   if(ds.length+odd.length<5 || !ds.length) return null;
+  var vw=first.match(/Show Me:\s*(All(?: Credit| Debit)? Transactions)/i) || first.match(/^(?:Displaying:\s*)?Transaction Type:\s*([^;\n]+)/im), only=lgShownOnly(vw&&vw[1].trim(), rows);
   return { cls:'printout', layout:'tall-activity', period:{ start:ds[0], end:ds[ds.length-1] }, account:lgTallAccount(pages), rows:rows, headerBalances:header, summary:null, daily:null,
-    q2:nYear>=nTyped, filter:null, truncated:!!cut, coverageFlags:cut?[cut]:[], viewMeta:{}, note:[cut,torn].filter(Boolean).join('; ')||null, misdated:odd };
+    q2:nYear>=nTyped, filter:only?only.filter:null, truncated:!!cut, coverageFlags:[cut,only&&only.flag].filter(Boolean), viewMeta:{}, note:[cut,torn].filter(Boolean).join('; ')||null, misdated:odd };
 }
 
 /* ---------- (3) statement text: OCR output, .md/.txt, re-imported markdown ---------- */

@@ -606,6 +606,19 @@ function lgSameItem(a, b){
   var few=A.w.length<=B.w.length?A.w:B.w, more=few===A.w?B.w:A.w;
   return few.every(function(x){ return more.some(function(y){ return x.indexOf(y)===0 || y.indexOf(x)===0; }); });
 }
+// How many of list a can each have a row of list b to itself, where ok(x, y) says the two can go together.
+function lgPairUp(a, b, ok){
+  var fits=a.map(function(x){ return b.map(function(y,j){ return ok(x, y)?j:-1; }).filter(function(j){ return j>=0; }); }), who=b.map(function(){ return -1; }), n=0;
+  function place(i, seen){ return fits[i].some(function(j){ if(seen[j]) return false; seen[j]=1; if(who[j]>=0 && !place(who[j], seen)) return false; who[j]=i; return true; }); }
+  a.forEach(function(x,i){ if(place(i, {})) n++; });
+  return n;
+}
+// Whether every row of a list is again, by its day and amount (alike) and its name, a row of its own among others,
+// where no printed figure says so. A short list that names nothing ("DEPOSIT") could be second items.
+function lgListAgain(list, others, alike){
+  return (list.length>=5 || list.every(function(r){ var w=lgItemWords(r); return w.w.length || w.n.length; })) &&
+    lgPairUp(list, others, function(a, b){ return alike(a, b) && lgSameItem(a, b); })===list.length;
+}
 function lgWithoutRepeats(L){
   if(!L || L.cls!=='statement' || L.status==='verified' || !(L.rows||[]).length) return L;
   var rows=L.rows, tries=[], key=function(r){ return (r.itemDate||r.date)+'|'+r.cents+'|'+r.kind; };
@@ -655,27 +668,24 @@ function lgWithoutRepeats(L){
     var alone=drop.length===1 && !X.rows.some(function(x){ return key(x)===key(drop[0]) && ((x.mixed && x.balance!=null) || lgItemWords(x).n.some(function(v){ return lgItemWords(drop[0]).n.indexOf(v)>=0; })); });
     if(pass(/^beginning \+ credits/) && !alone) return true;
     if(alone) return X.checks.some(function(c){ return c.result==='pass' && (c.dir===drop[0].kind || c.check==='section total vs summary'); }) || (pass(/^daily roll-forward/) && drop[0].date<=Object.keys(X.daily||{}).sort().pop());
-    var lastDay=pass(/^daily roll-forward/) ? Object.keys(X.daily||{}).sort().pop() : null, kept={}, out={};
-    var same=key;
-    X.rows.forEach(function(r){ kept[same(r)]=(kept[same(r)]||0)+1; });
-    return drop.every(function(r){ var b=r.blk+'|'+same(r); out[b]=(out[b]||0)+1;
-      return out[b]<=(kept[same(r)]||0) || X.checks.some(function(c){ return c.result==='pass' && c.dir===r.kind; }) || (lastDay && r.date<=lastDay); });
+    var lastDay=pass(/^daily roll-forward/) ? Object.keys(X.daily||{}).sort().pop() : null, lists={};
+    drop.forEach(function(r){ if(X.checks.some(function(c){ return c.result==='pass' && c.dir===r.kind; }) || (lastDay && r.date<=lastDay)) return; (lists[r.blk]=lists[r.blk]||[]).push(r); });
+    // (the same row: its day and amount, a name that fits, and in a list of under five a name at all)
+    return Object.keys(lists).every(function(b){ return lgListAgain(lists[b], X.rows, function(a, x){ return key(a)===key(x); }); });
   }
   // Where the row that stays names another item than the one left out, leaving out the other would reconcile as
   // well: the totals have not decided. (A row with its running balance is proven by its table.)
   // In a list of five rows or more that are all there again by date and amount, the names of half may differ: a
   // bank prints less of them, or a reference in their place.
   function apart(X, drop){ var lists={}, off=0, lone=false; drop.forEach(function(r){ var k=r.blk+'|'+key(r); (lists[k]=lists[k]||[]).push(r); });
-    Object.keys(lists).forEach(function(k){ var out=lists[k], tw=X.rows.filter(function(x){ return key(x)===key(out[0]); }), used=[];
+    Object.keys(lists).forEach(function(k){ var out=lists[k], tw=X.rows.filter(function(x){ return key(x)===key(out[0]); });
       // (a list of fees shows a reversed one as a charge, the activity as the credit it was)
       if(!tw.length && out.every(function(r){ return /^revers/i.test(r.desc||''); })) tw=X.rows.filter(function(x){ return x.kind!==out[0].kind && x.cents===out[0].cents && (x.itemDate||x.date)===(out[0].itemDate||out[0].date) && /revers/i.test(x.desc||''); });
       // (nothing repeats it: another account's item, or one not read right)
       if(!tw.length){ if(!out.every(function(r){ return slips.indexOf(r)>=0 || !lgItemWords(r).w.length; })) lone=true; return; }
       if(tw.some(function(x){ return x.mixed && x.balance!=null; })) return;
       // (each row of a list left out needs a row of its own among those that stay, as far as they go)
-      function fit(i){ if(i===out.length || used.length===tw.length) return true;
-        return tw.some(function(x){ if(used.indexOf(x)>=0 || !lgSameItem(out[i], x)) return false; used.push(x); if(fit(i+1)) return true; used.pop(); return false; }); }
-      if(out.length>12 || !fit(0)) off+=out.length; });
+      if(lgPairUp(out, tw, lgSameItem)<Math.min(out.length, tw.length)) off+=out.length; });
     return lone || (off>0 && !(drop.length>=5 && off*2<=drop.length)); }
   var found=null, left1=null;
   for(var i=0;i<tries.length;i++){ var t=tries[i];

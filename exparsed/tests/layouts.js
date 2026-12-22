@@ -206,6 +206,14 @@ t('and one that starts the account\'s line', named([L([at('x1234 | TEST LLC',50)
 t('none named: a transfer\'s other account is not it', named([], 'TRANSFER TO DEP XXXXXX4321')===null && named([], 'CARD ****4321')===null);
 t('the number beside the name, over "Last Updated"', named([L([at('TEST CHECKING',50),at('1234',200)]), L([at('Last Updated',50),at('January 6, 2026',120)])], 'CARD ****4321')==='****1234');
 t('a card above the table is not the account, nor is either of two', named([L([at('Card ****4321',50)])], 'RENT')===null && named([L([at('****1234',50)]), L([at('****4321',50)])], 'RENT')===null);
+// a view that shows one side only says so, and does not own the other side's days
+function shown(top, type){ return lgFinalize(lgParseTallActivity(Y([top.concat([L([at('Posted',50)])], [6,5,4,3,2].map(function(d,i){ return gapped(L([at('01/0'+d+'/2026',50),at('SALES',150),at(type,290),A('$10.00'),B('$'+(type==='Deposit'?150-i*10:90+i*10)+'.00')]),i?40:11); }))]))); }
+var acLine=L([at('Account Number: 1000000001',50)]);
+[['Show Me: All Credit Transactions','Deposit','credits-only'],['Show Me: All Debit Transactions','Withdrawal','debits-only'],['Displaying: Transaction Type: Deposits; Date Range: Last 30 Days','Deposit','credits-only'],['Displaying: Transaction Type: Checks; Date Range: Last 30 Days','Draft','debits-only'],
+ ['Show Me: All Transactions','Deposit',null],['Displaying: Transaction Type: All Transaction Types; Date Range: Last 30 Days','Deposit',null]].forEach(function(c){ var X=shown([acLine, L([at(c[0],50)])], c[1]); t('"'+c[0]+'": '+(c[2]||'the whole account'), X.filter===c[2] && (X.coverageFlags.length>0)===!!c[2], [X.filter, X.coverageFlags]); });
+var credOnly={ name:'credits.pdf', _ledger:shown([acLine, L([at('Show Me: All Credit Transactions',50)])], 'Deposit') };
+var fullView={ name:'full.pdf', _ledger:shown([acLine], 'Withdrawal') }, OW=lgOwnership([credOnly, fullView]);
+t('the full printout speaks for the days both cover', OW.own['0001|2026-01-05']==='full.pdf' && OW.own['0001|2026-01-06']==='full.pdf', OW.own);
 t('an ordinary table is not read that way', lgParseTallActivity(Y([am]))===null);
 
 // 15. Mac OCR repairs
@@ -297,6 +305,17 @@ t('a second payment stays when only the closing balance speaks against it', lost
 var RUN=L([at('Date',50),at('Description',100),I('Debits',390),I('Credits',445),B('Balance')]), run=function(d,s,db,cr,b){ return L([at(d,50),at(s,100)].concat(db?[I(db,390)]:[], cr?[I(cr,445)]:[], [B(b)])); };
 var other=built(whole(bigHead('1,000.00','1,300.00').concat([one('CHECKING ACTIVITY'), RUN, run('01/02','DEPOSIT',null,'500.00','1,500.00'), run('01/03','RENT','200.00',null,'1,300.00'), one('ELECTRONIC WITHDRAWALS'), AMT, amt('01/05','MCA PAYMENT','500.00'), amt('01/06','MCA PAYMENT','500.00')]), 16));
 t('rows that nothing repeats are not left out as repeats', other.status!=='verified' && other.rows.length===4, days(other));
+// a deposit listed again under the table, on the day and for the amount of one of its credits: that one, or a second
+function relisted(name, words, end){ return built(whole((end?bigHead('1,000.00',end):[one('Statement Period: 01/01/2026 - 01/31/2026'), L([at('Beginning Balance',50),A('1,000.00')])]).concat([one('CHECKING ACTIVITY'), RUN, run('01/05',name,null,'100.00','1,100.00'), run('01/06','RENT','50.00',null,'1,050.00'), one('DEPOSITS'), AMT, amt('01/05',words,'100.00')]), 16)); }
+[['ACME FUNDING','CUSTOMER PAYMENT'],['ACME FUNDING','DEPOSIT'],['DEPOSIT 21','DEPOSIT 22']].forEach(function(c){ var X=relisted(c[0], c[1]); t('"'+c[1]+'" listed under a table with "'+c[0]+'", no closing balance: it stays, not verified', X.status!=='verified' && X.rows.length===3, days(X).concat(X.status)); });
+var rl=relisted('ACME FUNDING','ACME FUNDING'); t('the same name: one deposit', rl.rows.length===2 && /deposit-list entry repeats/.test(rl.note), days(rl).concat(rl.note));
+rl=relisted('ACME FUNDING','DEPOSIT','1,050.00'); t('a closing balance without it settles it', rl.status==='verified' && rl.rows.length===2, days(rl));
+rl=relisted('ACME FUNDING','ACME FUNDING','1,150.00'); t('and one with it keeps it', rl.rows.length===3, days(rl));
+// long lists of equal rows are paired off without trying every order
+function rents(n, last){ var a=[], b=[]; for(var i=0;i<n;i++){ a.push(amt('01/05','RENT','100.00')); b.push(amt('01/05',i===n-1?last:'RENT','100.00')); }
+  return built(whole(bigHead('5,000.00',(5000-n*100-20).toLocaleString('en-US')+'.00').concat([one('WITHDRAWALS'), AMT], a, [amt('01/06','WATER','20.00'), one('ELECTRONIC WITHDRAWALS'), AMT], b, [amt('01/06','WATER','20.00')]), 16)); }
+var t0=Date.now(), rr=rents(10,'MCA PAYMENT'), took=Date.now()-t0; t('ten equal rows and one of another name are told apart at once', took<2500 && rr.status!=='verified' && rr.rows.length===22, [took, rr.status, rr.rows.length]);
+rr=rents(15,'RENT'); t('fifteen of them printed twice are one list', rr.status==='verified' && rr.rows.length===16, [rr.status, rr.rows.length]);
 // a list of fees at the end: a reversed fee is a charge there and a credit in the activity
 var fees=built(whole(bigHead('1,000.00','465.00').concat([one('CHECKING ACTIVITY'), RUN, run('01/05','Rent','500.00',null,'500.00'), run('01/06','Overdraft Fee','35.00',null,'465.00'), run('01/08','Overdraft Fee','35.00',null,'430.00'), run('01/09','Reversed Paid Insufficient Fee',null,'35.00','465.00'), one('SERVICE FEES'), AMT, amt('01/06','Overdraft Fee','35.00'), amt('01/08','Overdraft Fee','35.00'), amt('01/09','Reversed Paid Insufficient Fee','35.00')]), 16));
 t('a reversed fee listed again among the fees is the credit it was', fees.status==='verified' && fees.rows.length===4, days(fees));

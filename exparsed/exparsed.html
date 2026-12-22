@@ -7976,12 +7976,21 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
           note=again.length+' check-list entr'+(again.length===1?'y repeats':'ies repeat')+' items already in the account activity; not counted twice';
         }
       }
+      // A date and an amount alone can be a second deposit. The list is a repeat when the closing balance, or the printed
+      // total of credits, comes out without it. Where neither is printed, each entry must fit the name of a table row of
+      // its own, and a list of under five must name them: otherwise its rows stay, as rows nothing accounts for.
+      function depsAgain(list, table){
+        var S=summary||{}, A=S.aggregate&&S.aggregate.credit, net=0, cred=0, own=0;
+        rows.forEach(function(r){ var c=r.kind==='credit'; if(list.indexOf(r)>=0){ own+=r.cents; return; } net+=c?r.cents:-r.cents; if(c) cred+=r.cents; });
+        if(S.beginning!=null && S.ending!=null){ if(S.beginning+net===S.ending) return true; if(S.beginning+net+own===S.ending) return false; }
+        if(A && A.total!=null){ if(A.total===cred) return true; if(A.total===cred+own) return false; }
+        return lgListAgain(list, table, function(a, b){ return b.kind==='credit' && a.cents===b.cents && day(a)===day(b); }); }
       // The same for deposits listed again after the table ("Summary of Deposits", on some bank and credit-union
       // statements): each of them must match a deposit row of its own.
       var depRows=rows.filter(function(r){ return r.section==='dep' && !r.mixed && r.balance==null; });
       if(depRows.length && actRows.some(function(r){ return r.balance!=null; })){
         var left={}; actRows.forEach(function(r){ if(r.kind==='credit'){ var k=day(r)+'|'+r.cents; left[k]=(left[k]||0)+1; } });
-        if(depRows.every(function(r){ return left[day(r)+'|'+r.cents]-- > 0; })){
+        if(depRows.every(function(r){ return left[day(r)+'|'+r.cents]-- > 0; }) && depsAgain(depRows, actRows)){
           rows=rows.filter(function(r){ return depRows.indexOf(r)<0; });
           note=(note?note+'; ':'')+depRows.length+' deposit-list entr'+(depRows.length===1?'y repeats':'ies repeat')+' items already in the account activity; not counted twice';
         }
@@ -8691,8 +8700,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
           delete r.clipped; }); })();
       var dates=posted.map(function(r){return r.date;}).filter(Boolean).sort();
       var flags=[], filter=null;
-      if(meta.filter && /credit/i.test(meta.filter)){ filter='credits-only'; flags.push('view filtered to "'+meta.filter+'": debits are not visible in this file'); }
-      else if(meta.filter && /debit/i.test(meta.filter)){ filter='debits-only'; flags.push('view filtered to "'+meta.filter+'": credits are not visible in this file'); }
+      var shown=lgShownOnly(meta.filter, rows); if(shown){ filter=shown.filter; flags.push(shown.flag); }
       var trunc=false;
       if(meta.perPage && meta.pageShown===1 && rows.length>=meta.perPage-2){ trunc=true; flags.push('paginated view: only page 1 printed ('+rows.length+' rows at '+meta.perPage+' per page); later pages are not in this file'); }
       if(meta.requested && dates.length && dates[0]>lgAddDays(meta.requested.start,4)){ trunc=true; flags.push('requested '+meta.requested.start+' .. '+meta.requested.end+' but earliest row shown is '+dates[0]+': '+meta.requested.start+' .. '+lgAddDays(dates[0],-1)+' missing'); }
@@ -8711,6 +8719,14 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     //    with the description's lines set evenly above and below; the figure has no sign, the Type column
     //    gives it. "Pending" and "Posted" head the two halves.
     // Read only in these exact shapes (five rows or more); the balance printed after each row checks it.
+    // A view the bank filtered ("All Credit Transactions", "Withdrawals") shows one side of the account only -> which, and
+    // the warning. A filter by another name ("Checks") is taken for the side its rows are all on.
+    function lgShownOnly(view, rows){
+      if(!view || /^All( Transactions?( Types?)?)?$/i.test(view.trim())) return null;
+      var c=/credit|deposit/i.test(view), d=/debit|withdrawal/i.test(view);
+      if(c===d){ c=rows.length>0 && rows.every(function(r){ return r.kind==='credit'; }); d=rows.length>0 && rows.every(function(r){ return r.kind==='debit'; }); }
+      return c===d ? null : { filter:c?'credits-only':'debits-only', flag:'view filtered to "'+view+'": '+(c?'debits':'credits')+' are not visible in this file' };
+    }
     // The account is named above the table. A number in a row's words ("TRANSFER TO DEP XXXXXX1234", "CARD ****4321")
     // is another account or a card, so only what stands above the first row is read: a labelled number first, then the
     // number beside the account's name (over "Last Updated"), then a masked one. Two masked ones name none.
@@ -8811,8 +8827,9 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       }
       var ds=rows.map(function(r){ return r.date; }).filter(function(d){ return d!=='PENDING'; }).sort();
       if(ds.length+odd.length<5 || !ds.length) return null;
+      var vw=first.match(/Show Me:\s*(All(?: Credit| Debit)? Transactions)/i) || first.match(/^(?:Displaying:\s*)?Transaction Type:\s*([^;\n]+)/im), only=lgShownOnly(vw&&vw[1].trim(), rows);
       return { cls:'printout', layout:'tall-activity', period:{ start:ds[0], end:ds[ds.length-1] }, account:lgTallAccount(pages), rows:rows, headerBalances:header, summary:null, daily:null,
-        q2:nYear>=nTyped, filter:null, truncated:!!cut, coverageFlags:cut?[cut]:[], viewMeta:{}, note:[cut,torn].filter(Boolean).join('; ')||null, misdated:odd };
+        q2:nYear>=nTyped, filter:only?only.filter:null, truncated:!!cut, coverageFlags:[cut,only&&only.flag].filter(Boolean), viewMeta:{}, note:[cut,torn].filter(Boolean).join('; ')||null, misdated:odd };
     }
 
     /* ---------- (3) statement text: OCR output, .md/.txt, re-imported markdown ---------- */
@@ -9921,6 +9938,19 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       var few=A.w.length<=B.w.length?A.w:B.w, more=few===A.w?B.w:A.w;
       return few.every(function(x){ return more.some(function(y){ return x.indexOf(y)===0 || y.indexOf(x)===0; }); });
     }
+    // How many of list a can each have a row of list b to itself, where ok(x, y) says the two can go together.
+    function lgPairUp(a, b, ok){
+      var fits=a.map(function(x){ return b.map(function(y,j){ return ok(x, y)?j:-1; }).filter(function(j){ return j>=0; }); }), who=b.map(function(){ return -1; }), n=0;
+      function place(i, seen){ return fits[i].some(function(j){ if(seen[j]) return false; seen[j]=1; if(who[j]>=0 && !place(who[j], seen)) return false; who[j]=i; return true; }); }
+      a.forEach(function(x,i){ if(place(i, {})) n++; });
+      return n;
+    }
+    // Whether every row of a list is again, by its day and amount (alike) and its name, a row of its own among others,
+    // where no printed figure says so. A short list that names nothing ("DEPOSIT") could be second items.
+    function lgListAgain(list, others, alike){
+      return (list.length>=5 || list.every(function(r){ var w=lgItemWords(r); return w.w.length || w.n.length; })) &&
+        lgPairUp(list, others, function(a, b){ return alike(a, b) && lgSameItem(a, b); })===list.length;
+    }
     function lgWithoutRepeats(L){
       if(!L || L.cls!=='statement' || L.status==='verified' || !(L.rows||[]).length) return L;
       var rows=L.rows, tries=[], key=function(r){ return (r.itemDate||r.date)+'|'+r.cents+'|'+r.kind; };
@@ -9970,27 +10000,24 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         var alone=drop.length===1 && !X.rows.some(function(x){ return key(x)===key(drop[0]) && ((x.mixed && x.balance!=null) || lgItemWords(x).n.some(function(v){ return lgItemWords(drop[0]).n.indexOf(v)>=0; })); });
         if(pass(/^beginning \+ credits/) && !alone) return true;
         if(alone) return X.checks.some(function(c){ return c.result==='pass' && (c.dir===drop[0].kind || c.check==='section total vs summary'); }) || (pass(/^daily roll-forward/) && drop[0].date<=Object.keys(X.daily||{}).sort().pop());
-        var lastDay=pass(/^daily roll-forward/) ? Object.keys(X.daily||{}).sort().pop() : null, kept={}, out={};
-        var same=key;
-        X.rows.forEach(function(r){ kept[same(r)]=(kept[same(r)]||0)+1; });
-        return drop.every(function(r){ var b=r.blk+'|'+same(r); out[b]=(out[b]||0)+1;
-          return out[b]<=(kept[same(r)]||0) || X.checks.some(function(c){ return c.result==='pass' && c.dir===r.kind; }) || (lastDay && r.date<=lastDay); });
+        var lastDay=pass(/^daily roll-forward/) ? Object.keys(X.daily||{}).sort().pop() : null, lists={};
+        drop.forEach(function(r){ if(X.checks.some(function(c){ return c.result==='pass' && c.dir===r.kind; }) || (lastDay && r.date<=lastDay)) return; (lists[r.blk]=lists[r.blk]||[]).push(r); });
+        // (the same row: its day and amount, a name that fits, and in a list of under five a name at all)
+        return Object.keys(lists).every(function(b){ return lgListAgain(lists[b], X.rows, function(a, x){ return key(a)===key(x); }); });
       }
       // Where the row that stays names another item than the one left out, leaving out the other would reconcile as
       // well: the totals have not decided. (A row with its running balance is proven by its table.)
       // In a list of five rows or more that are all there again by date and amount, the names of half may differ: a
       // bank prints less of them, or a reference in their place.
       function apart(X, drop){ var lists={}, off=0, lone=false; drop.forEach(function(r){ var k=r.blk+'|'+key(r); (lists[k]=lists[k]||[]).push(r); });
-        Object.keys(lists).forEach(function(k){ var out=lists[k], tw=X.rows.filter(function(x){ return key(x)===key(out[0]); }), used=[];
+        Object.keys(lists).forEach(function(k){ var out=lists[k], tw=X.rows.filter(function(x){ return key(x)===key(out[0]); });
           // (a list of fees shows a reversed one as a charge, the activity as the credit it was)
           if(!tw.length && out.every(function(r){ return /^revers/i.test(r.desc||''); })) tw=X.rows.filter(function(x){ return x.kind!==out[0].kind && x.cents===out[0].cents && (x.itemDate||x.date)===(out[0].itemDate||out[0].date) && /revers/i.test(x.desc||''); });
           // (nothing repeats it: another account's item, or one not read right)
           if(!tw.length){ if(!out.every(function(r){ return slips.indexOf(r)>=0 || !lgItemWords(r).w.length; })) lone=true; return; }
           if(tw.some(function(x){ return x.mixed && x.balance!=null; })) return;
           // (each row of a list left out needs a row of its own among those that stay, as far as they go)
-          function fit(i){ if(i===out.length || used.length===tw.length) return true;
-            return tw.some(function(x){ if(used.indexOf(x)>=0 || !lgSameItem(out[i], x)) return false; used.push(x); if(fit(i+1)) return true; used.pop(); return false; }); }
-          if(out.length>12 || !fit(0)) off+=out.length; });
+          if(lgPairUp(out, tw, lgSameItem)<Math.min(out.length, tw.length)) off+=out.length; });
         return lone || (off>0 && !(drop.length>=5 && off*2<=drop.length)); }
       var found=null, left1=null;
       for(var i=0;i<tries.length;i++){ var t=tries[i];
