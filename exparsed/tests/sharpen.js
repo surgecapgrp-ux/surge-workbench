@@ -77,6 +77,8 @@ var clock=0, pt=port({ 0:B }, [150,450]);
 read('three minutes at most', pt, function(r, log){ return r.ok && log==='0:0,0:1,360:0,300:0,300:1,release'; }, null, function(){ return pt.log.indexOf('300:0')>=0 ? (clock+=100000) : 0; });
 
 // ---- what the larger reading does not have to settle
+[2,-3].forEach(function(gap){ var v=vis([m('01/05','MCA PAYMENT','1,100.00')]), b=v.lines[2]; v.lines.push({ t:'100.00', x:b.x+b.w+gap*2, y:b.y, w:60, h:b.h }); var l=visionToPage(v, 2, 792).lines;
+  t('a balance and an amount side by side ('+gap+' points apart) are two figures', l.length===1 && l[0].items.map(function(i){ return i.s; }).slice(-2).join()==='1,100.00,100.00', l.map(function(x){ return x.items.map(function(i){ return i.s; }); })); });
 t('a figure boxed twice, the second box its tail, is one figure', (function(){ var v=vis([m('01/05','Fee','48.25')]); var b=v.lines[2]; v.lines.push({ t:'8.25', x:b.x+b.w-40, y:b.y, w:40, h:b.h }); var l=visionToPage(v, 2, 792).lines; return l.length===1 && l[0].text.replace(/\s+/g,' ')==='01/05 Fee 48.25'; })());
 // a portal's tracking code stamped over the figures of a page
 function at(s,x,w){ return { s:s, x:x, w:w==null?s.length*5:w }; }

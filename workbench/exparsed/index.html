@@ -1255,13 +1255,14 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         if(run) push(run.t, run.x, run.w, yc, l.h);
       });
       // One figure boxed twice on a row, the second time without its first characters ("-48.25" with
-      // "8.25" or "38.25" inside the same box -- a credit union's bold print): the longer reading stays.
+      // "8.25" or "38.25" inside the same box -- a credit union's bold print): the longer reading stays. Two
+    // figures side by side ("1,100.00" and "100.00", balance and amount) are two, however alike they end.
       raw=raw.filter(function(b){
         var B=b.str.replace(/[^\d]/g,''); if(!/^[-+(]?\$?[\d,]*\.\d\d\)?-?$/.test(b.str)) return true;
         return !raw.some(function(a){ var A=a.str.replace(/[^\d]/g,'');
           if(a===b || a.str.length<=b.str.length || !/^[-+(]?\$?[\d,]*\d\.\d\d\)?-?$/.test(a.str) || Math.abs(a.y-b.y)>=a.size*0.5) return false;
-          var over=Math.min(a.x+a.w, b.x+b.w)-Math.max(a.x, b.x), tail=A.length>B.length && A.slice(-B.length)===B;
-          return b.x>a.x && (tail ? over>-a.size*0.4 : over>0.5*b.w) && A.slice(-2)===B.slice(-2); }); });
+          var over=Math.min(a.x+a.w, b.x+b.w)-Math.max(a.x, b.x);
+          return b.x>a.x && over>0.5*b.w && A.slice(-2)===B.slice(-2); }); });
       // Vision's boxes are padded, so two blocks on one row can overlap ("06/16" and "06/16 retiro.
       // Withdrawal" -- Chase); the line builder would glue overlapping runs into one word
       // ("06/1606/16"). A run is trimmed to end a little short of the next one on its row.
