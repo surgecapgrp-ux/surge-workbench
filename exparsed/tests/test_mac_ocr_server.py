@@ -112,6 +112,29 @@ class OriginRules(unittest.TestCase):
             c.request("GET", "/health", headers={"Host": host})
             self.assertEqual(c.getresponse().status, 200, host)
 
+    def test_served_page_names_this_server(self):
+        # The page's Mac OCR default is the server it came from, whatever --port that is. The address is always
+        # 127.0.0.1, never copied from the Host header, and no other byte of the page changes.
+        import http.client
+        page = (Path(srv_mod.HERE) / "exparsed.html").read_bytes()
+        self.assertEqual(page.count(srv_mod.PAGE_SERVER_TAG), 1)
+        port = self.httpd.server_address[1]
+        want = page.replace(srv_mod.PAGE_SERVER_TAG,
+                            f'<meta name="mac-ocr-server" content="http://127.0.0.1:{port}">'.encode())
+        for host in (f"127.0.0.1:{port}", f"localhost:{port}", "localhost:1"):
+            c = http.client.HTTPConnection("127.0.0.1", port)
+            c.request("GET", "/exparsed.html", headers={"Host": host})
+            r = c.getresponse()
+            body = r.read()
+            self.assertEqual((r.status, int(r.headers["Content-Length"])), (200, len(want)), host)
+            self.assertTrue(body == want, host)
+
+    def test_page_without_the_tag_is_served_unchanged(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(srv_mod, "HERE", d):
+            (Path(d) / "exparsed.html").write_bytes(b"<!DOCTYPE html><title>older page</title>")
+            self.assertEqual(self.req("GET", "/exparsed.html")[2], b"<!DOCTYPE html><title>older page</title>")
+
     def test_local_tool_without_origin_still_works(self):
         self.assertEqual(self.req("GET", "/health")[0], 200)
 

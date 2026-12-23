@@ -9,6 +9,8 @@
      because pdf.js runs its (hash-checked) worker in the page when a file:// page cannot start one. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https://cdnjs.cloudflare.com https://cdn.sheetjs.com https://cdn.jsdelivr.net; worker-src blob:; connect-src 'self' http://127.0.0.1:* http://localhost:* https://api.anthropic.com https://openrouter.ai https://cdnjs.cloudflare.com https://unpkg.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<!-- mac_ocr_server.py writes its own address here when it serves this page (PAGE_SERVER_TAG there). -->
+<meta name="mac-ocr-server" content="">
 <title>exparsed</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-4 0 128 128'%3E%3Cpath fill='%23008A79' d='M106 8H42C20 8 6 22 6 42C6 62 20 76 42 76H48L59 53H43C35 53 30 49 30 42C30 35 35 30 43 30H95Z M14 120H78C100 120 114 106 114 86C114 66 100 52 78 52H72L61 75H77C85 75 90 79 90 86C90 93 85 98 77 98H25Z'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -5213,7 +5215,10 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       return { 'Content-Type':'application/json', 'Authorization':'Bearer '+key, 'X-Title':'exparsed' };
     }
     /* @test-end */
-    var MAC_DEFAULT_URL="http://127.0.0.1:8091";    // mac_ocr_server.py's default port
+    // The Mac OCR server this page came from, which names itself in the page's head; else (opened from disk or
+    // from another server) mac_ocr_server.py's default port.
+    var MAC_OWN_URL=(document.querySelector('meta[name="mac-ocr-server"]')||{}).content||'';
+    var MAC_DEFAULT_URL=MAC_OWN_URL || "http://127.0.0.1:8091";
     // mac_ocr_server.py sits in the same folder as this html. Opened from disk, the page knows
     // that folder, so the start command names the real path and stays right if the folder moves.
     var MAC_SERVER_FALLBACK='mac_ocr_server.py';
@@ -5224,7 +5229,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       return MAC_SERVER_FALLBACK;
     })();
     function shellQuote(p){ return /^[\w\/.~-]+$/.test(p) ? p : "'"+p.replace(/'/g,"'\\''")+"'"; }
-    var MAC_START_LINE='python3 '+shellQuote(MAC_SERVER_PATH);
+    var MAC_START_LINE='python3 '+shellQuote(MAC_SERVER_PATH)+(MAC_OWN_URL ? ' --port '+MAC_OWN_URL.split(':').pop() : '');
     var MAC_START_CMD='in Terminal: '+MAC_START_LINE;
 
     // Per-model output ceilings, populated live from Anthropic's models endpoint (max_tokens).
