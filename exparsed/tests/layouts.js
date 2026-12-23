@@ -374,3 +374,123 @@ t('a day that prints both totals gives totals, not rows', tot.status==='verified
 var f1=built(whole(bigHead('1,000.00','1,285.00').concat([one('ACCOUNT ACTIVITY'), L([at('Date',50),at('Description',100),D('Debits'),C('Credits'),B('Balance')]), L([at('01/05',50),at('Deposit',100),C('500.00')]), L([at('01/06',50),at('Rent',100),D('200.00')]), L([at('01/31',50),at('TOTAL SERVICE CHARGES',100),D('15.00')])])));
  t('"01/31 TOTAL SERVICE CHARGES 15.00" by itself is a fee', f1.status==='verified' && f1.rows.length===3, brief(f1));
 })();
+// ---- summaries and rows that a check compared with the wrong thing, or lost. Every name, number and amount is invented.
+(function(){
+function I(s,x,w){ return { s:s, x:x, w:(w==null?s.length*5:w) }; }
+function R(x){ return function(s){ return I(s, x-s.length*5); }; }
+var at=I, A=R(500), B=R(560), D=R(460), C=R(540);
+function L(items){ return { text:items.map(function(i){ return i.s; }).join(' '), y:0, items:items }; }
+function t(name, cond, got){ print((cond?'PASS ':'FAIL ')+'layouts: '+name+(cond?'':'   got '+JSON.stringify(got))); }
+function Y(pages, ocr){ return pages.map(function(ls){ var y=761; var p={ lines:ls.map(function(l){ y-=11; return Object.assign({}, l, { y:y, size:9 }); }) }; if(ocr) p.ocr=true; return p; }); }
+function build(pages){ return lgWithoutRepeats(lgFinalize(lgParseColumnar(lgNormPages(pages)))); }
+function brief(L){ return { status:L.status, rows:L.rows.map(function(r){ return r.date.slice(5)+' '+r.signed+' '+r.desc; }), checks:L.checks.map(function(c){ return c.result+' '+c.check+' '+(c.section||'')+' '+(c.detail||''); }), unclaimed:(L.unclaimed||[]).length }; }
+function res(L, check, section){ var c=L.checks.filter(function(c){ return c.check===check && (!section || c.section===section); })[0]; return c && c.result; }
+
+// PNC: a two-sided summary with one line per kind of addition; the activity lists them under one credit direction
+function pnc(ach){ return build(Y([[
+  L([at('For the Period 01/01/2026 to 01/31/2026',32)]), L([at('Balance Summary',32)]),
+  L([at('Beginning',190),at('Deposits and',270),at('Checks and other',346),at('Ending',456)]), L([at('balance',196),at('other additions',265),at('deductions',367),at('balance',453)]),
+  L([at('1,000.00',186),at('1,004.00',271),at('100.00',371),at('1,904.00',438)]),
+  L([at('Deposits and Other Additions',32),at('Checks and Other Deductions',302)]),
+  L([at('Description',32),at('Items',189),at('Amount',258),at('Description',302),at('Items',459),at('Amount',528)]),
+  L([at('Deposits',32),at('1',205),at('500.00',258),at('Checks',302),at('0',475),at('.00',535)]),
+  L([at('ATM Deposits and Additions',32),at('1',205),at('200.00',258),at('Debit Card Purchases',302),at('0',470),at('.00',535)]),
+  L([at('ACH Additions',32),at('1',205),at(ach,258)]), L([at('Fee Refunds',32),at('1',205),at('4.00',268)]), L([at('Other Additions',32),at('1',205),at('50.00',263)]),
+  L([at('ACH Deductions',302),at('1',475),at('100.00',528)]),
+  L([at('Total',32),at('5',205),at('1,004.00',248),at('Total',302),at('1',475),at('100.00',528)])],[
+  L([at('Activity Detail',32)]), L([at('Deposits and Other Additions',32)]), L([at('Deposits',32)]), L([at('Date',32),at('Transaction',120),at('Reference',400)]), L([at('posted',32),at('Amount',80),at('description',120),at('number',400)]),
+  L([at('01/05',32),at('500.00',80),at('Mobile Deposit',120),at('000000001',400)]),
+  L([at('ATM Deposits and Additions',32)]), L([at('01/06',32),at('200.00',80),at('ATM Deposit 1 Test St',120),at('000000002',400)]),
+  L([at('ACH Additions',32)]), L([at('01/07',32),at('250.00',80),at('Corporate ACH Test Payor',120),at('000000003',400)]),
+  L([at('Fee Refunds',32)]), L([at('01/08',32),at('4.00',80),at('ATM Fee Refund',120),at('000000004',400)]),
+  L([at('Other Additions',32)]), L([at('01/09',32),at('50.00',80),at('Online Transfer From Test',120),at('000000005',400)]),
+  L([at('ACH Deductions',32)]), L([at('01/10',32),at('100.00',80),at('Corporate ACH Test Lender',120),at('000000006',400)])]])); }
+var pn=pnc('250.00');
+t('every kind of addition in the summary counts toward the deposits', pn.rows.length===6 && pn.status==='verified' && res(pn,'section total vs summary','dep')==='pass', brief(pn));
+var pn2=pnc('275.00');
+t('and an addition the rows do not add up to is still a break', res(pn2,'section total vs summary','dep')==='break', brief(pn2));
+
+// a mail barcode set in a font with no character map, on the same line as a row; the summary's labels end in colons
+var bar=Array.from('\uf041\uf042\uf043\uf044\uf041\uf042\uf043\uf044\uf041\uf042\uf043\uf044\uf041\uf042').map(function(g,i){ return I(g, 14.4+i*1.2, 4.1); });
+function ozk(o){ o=o||{}; return build(Y([[
+  L([at('Statement Date: 01/31/2026',400)]), L([at('PREVIOUS STATEMENT BALANCE AS OF 12/31/25:',54),A('1,000.00')]), L([at('PLUS 2 DEPOSITS AND OTHER CREDITS:',54),A('800.00')]),
+  L([at('LESS 2 CHECKS AND OTHER DEBITS:',54),A('300.00')]), L([at('CURRENT STATEMENT BALANCE AS OF 01/31/26:',54),A('1,500.00')]),
+  L([at('OTHER TRANSACTIONS',43)]), L([at('DATE',43),at('DESCRIPTION',94),D('DEBITS'),C('CREDITS')]),
+  L([at('01/05',43),at('DEPOSIT',94),C('500.00')]), L([at('01/06',43),at('TEST LENDER',94),D('200.00')])].concat(o.noDeposit?[]:[L(bar.concat([at('01/07',43),at('CARD DEPOSIT',94),C('300.00')]))],
+  [L(bar.concat([at('01/08',43),at('WITHDRAWAL',94),D('100.00')])), L(bar)])])); }
+var oz=ozk();
+t('a row that shares its line with a mail barcode is read', brief(oz).rows.join()==='01-05 50000 DEPOSIT,01-06 -20000 TEST LENDER,01-07 30000 CARD DEPOSIT,01-08 -10000 WITHDRAWAL', brief(oz));
+t('a summary whose labels end in colons gives both balances and both totals', oz.status==='verified' && res(oz,'total credits vs summary')==='pass' && res(oz,'total debits vs summary')==='pass'
+  && res(oz,'beginning + credits - debits = ending')==='pass' && oz.summary.beginning===100000 && oz.summary.ending===150000, brief(oz));
+var oz2=ozk({ noDeposit:true });
+t('a deposit missing from the rows is reported', res(oz2,'total credits vs summary')==='break' && res(oz2,'total debits vs summary')==='pass', brief(oz2));
+var ic=lgCleanLine(L([I('\uf054',14,5),at('01/07',43),at('CARD DEPOSIT',94)]));
+t('one icon at the start of a row is left alone', ic.items.length===3, ic);
+var ic4=lgCleanLine(L([0,1,2,3].map(function(i){ return I('\uf054\uf055',14+i*0.2,8); }).concat([at('01/07',43),at('CARD DEPOSIT',94)])));
+t('nor an icon drawn four times over to look bold', ic4.items.length===3, ic4);
+var wide=lgCleanLine(L([I('\uf041\uf042\uf043\uf044\uf045\uf046\uf047\uf048\uf049\uf04a',32,180),at('01/07',230),at('10.00',400)]));
+t('nor a description in an unmapped font that starts near the margin', wide.items.length===3, wide);
+
+// balances and totals with colons in a later box belong to that box, not to the account
+var per=L([at('Statement Period: 01/01/2026 - 01/31/2026',50)]), hd=L([at('Date',50),at('Description',100),A('Amount')]);
+function rw(d,s,a){ return L([at(d,50),at(s,100),A(a)]); }
+function boxed(dep, b, e){ return build(Y([[per, L([at('Account Summary',50)]), L([at('Beginning Balance',50),A('1,000.00')]), L([at('Ending Balance',50),A('1,500.00')]),
+  L([at('Deposits',50)]), hd, rw('01/05','Payroll',dep), L([at('Withdrawals',50)]), hd, rw('01/06','Rent','100.00')],
+  [L([at('CARD SUMMARY',50)]), L([at('Your Previous Balance:',50),A(b)]), L([at('Your Current Balance:',50),A(e)])]])); }
+var bx=boxed('100.00','$0.00','$0.00'), bx2=boxed('600.00','$200.00','$350.00');
+t('a card box of zeros does not prove a ledger with a deposit missing', bx.status==='breaks' && bx.summary.beginning===100000 && bx.summary.ending===150000, brief(bx));
+t('and a card box does not break a ledger that is right', bx2.status==='verified', brief(bx2));
+// (also when the account prints no balances of its own, and the box has a heading the reader does not know)
+var nb=build(Y([[per, L([at('Deposits',50)]), hd, rw('01/05','Payroll','500.00'), L([at('Withdrawals',50)]), hd, rw('01/06','Rent','500.00'), L([at('Total Withdrawals',50),A('500.00')])],
+  [L([at('BUSINESS CREDIT CARD',50)]), L([at('Your Previous Balance:',50),A('$0.00')]), L([at('Your Current Balance:',50),A('$0.00')]),
+   L([at('PLUS 0 DEPOSITS AND OTHER CREDITS:',50),A('0.00')]), L([at('LESS 0 CHECKS AND OTHER DEBITS:',50),A('0.00')])]]));
+t('a box after the rows never gives the account its balances or totals', nb.rows.length===2 && nb.status!=='verified' && nb.summary.beginning==null && nb.summary.ending==null && !nb.summary.aggregate, brief(nb));
+
+// PNC's lines are added to the deposits only in a summary laid out as PNC's is
+function deps(lines, end, rws){ return build(Y([[per, L([at('Account Summary',50)]), L([at('Beginning Balance',50),A('1,000.00')])].concat(lines, [L([at('Ending Balance',50),A(end)]), L([at('Deposits',50)]), hd], rws)])); }
+var fr=deps([L([at('Deposits',50),at('2',300),A('500.00')]), L([at('Fee Refunds',50),A('0.00')])], '1,500.00', [rw('01/05','Payroll','500.00')]);
+t('a refund line without a count leaves the deposit count checked', fr.status==='breaks' && fr.summary.sections.dep.count===2, brief(fr));
+// (the same lines printed with a sign or a bracketed count, as other banks do, are not PNC's)
+['Fee Refunds +','+ Fee Refunds','Fee Refunds =','(+) Fee Refunds'].forEach(function(lb){
+  var fs=deps([L([at('Deposits',50),at('2',300),A('500.00')]), L([at(lb,50),A('0.00')])], '1,500.00', [rw('01/05','Payroll','500.00')]);
+  t('nor does "'+lb+'"', fs.status==='breaks' && fs.summary.sections.dep.count===2, brief(fs)); });
+var kids=[rw('01/05','Payroll','250.00'),rw('01/06','Refund','4.00'),rw('01/07','Transfer','50.00')];
+[['',''],['3','1']].forEach(function(n){ var cn=function(c){ return c?[at(c,300)]:[]; };
+  var pa=deps([L([at('Deposits and Other Additions',50)].concat(cn(n[0]),[A('304.00')])), L([at('ACH Additions',60)].concat(cn(n[1]),[A('250.00')])), L([at('Fee Refunds',60)].concat(cn(n[1]),[A('4.00')])), L([at('Other Additions',60)].concat(cn(n[1]),[A('50.00')]))], '1,304.00', kids);
+  t('a deposit total is not added to its own breakdown'+(n[0]?', with counts':''), pa.status==='verified', brief(pa)); });
+var fb=build(Y([[per, L([at('Beginning Balance',50),A('1,000.00')]), L([at('Deposits and Credits',50),A('500.00')]), L([at('Ending Balance',50),A('1,500.00')]), L([at('Fee Summary',50)]), L([at('Fee Refunds',50),A('35.00')]),
+  L([at('Deposits',50)]), hd, rw('01/05','Payroll','465.00'), rw('01/06','Refund','35.00')]]));
+t('nor a refund in a fee box to the deposits', fb.status==='verified', brief(fb));
+['+ Fee Refunds','Fee Refunds (1)'].forEach(function(lb){
+  var fc=build(Y([[per, L([at('Beginning Balance',50),A('1,000.00')]), L([at('Deposits and Credits',50),A('500.00')]), L([at('Ending Balance',50),A('1,500.00')]), L([at('Fee Summary',50)]), L([at(lb,50),A('35.00')]),
+    L([at('Deposits',50)]), hd, rw('01/05','Payroll','465.00'), rw('01/06','Refund','35.00')]]));
+  t('nor "'+lb+'" in one', fc.status==='verified', brief(fc)); });
+var ps=deps([L([at('Deposits and Other Additions +',50),A('304.00')]), L([at('ACH Additions +',60),A('250.00')]), L([at('Fee Refunds +',60),A('4.00')]), L([at('Other Additions +',60),A('50.00')])], '1,304.00', kids);
+t('nor a breakdown with signs to its total', ps.status==='verified', brief(ps));
+// (a counted refund in a fee box after a counted "Deposits" is already in it; so is a counted breakdown right under it)
+var f1=[rw('01/05','Payroll','465.00'),rw('01/06','Refund','35.00')], d2=L([at('Deposits',50),at('2',300),A('500.00')]), r1=L([at('Fee Refunds',50),at('1',300),A('35.00')]);
+var fe=build(Y([[per, L([at('Account Summary',50)]), L([at('Beginning Balance',50),A('1,000.00')]), d2, L([at('Ending Balance',50),A('1,500.00')]), L([at('Fee Summary',50)]), r1, L([at('Deposits',50)]), hd].concat(f1)]));
+t('nor a counted refund in a fee box after the summary', fe.status==='verified' && fe.summary.sections.dep.count===2, brief(fe));
+var fu=deps([d2, r1], '1,500.00', f1);
+t('nor one printed right under the deposits by another bank', fu.status==='verified', brief(fu));
+var dia=L([at('Description',50),at('Items',300),at('Amount',400)]);
+var f2=deps([dia, d2, L([at('Fee Refunds',302),at('1',459),at('35.00',528)])], '1,500.00', f1);
+t('nor one in a box beside the deposits', f2.status==='verified' && f2.summary.sections.dep.count===2, brief(f2));
+var f3=deps([dia, d2, L([at('Fee Refunds',60),at('1',300),A('35.00')])], '1,500.00', f1);
+t('nor one set in under the deposits, as part of them', f3.status==='verified' && f3.summary.sections.dep.count===2, brief(f3));
+
+// U.S. Bank, scanned: the card section closes with a subtotal line of its own that prints no date
+function usb(){ return build(Y([[
+  L([at('Statement Period: Jan 1, 2026 through Jan 31, 2026',50)]), L([at('Account Summary',50)]), L([at('Beginning Balance on Jan 1',50),A('$1,000.00')]), L([at('Card Withdrawals',50),at('2',300),A('300.00-')]), L([at('Ending Balance on Jan 31, 2026',50),A('$700.00')]),
+  L([at('Card Withdrawals',50)]), L([at('Card Number: xxxx-xxxx-xxxx-0000',50)]), L([at('Date',50),at('Description of Transaction',90),at('Ref Number',330),at('Amount',470)]),
+  L([at('Jan 5',50),at('Debit Purchase - VISA Test Shop',90),at('0000000001',330),at('$',430),A('100.00-')]), L([at('Jan 6',50),at('Debit Purchase - VISA Test Fuel',90),at('0000000002',330),A('200.00-')]),
+  L([at('Card 0000 Withdrawals Subtotal',250),at('$',430),A('300.00-')]), L([at('Total Card Withdrawals',250),at('$',430),A('300.00-')])]], true)); }
+var us=usb();
+t('a card subtotal is a total, not a withdrawal without its date', us.rows.length===2 && us.status==='verified', brief(us));
+var cw=L([at('Date',50),at('Description of Transaction',90),at('Ref Number',330),at('Amount',470)]);
+var us2=build(Y([[per, L([at('Card Withdrawals',50)]), cw, L([at('Jan 5',50),at('VISA Test Shop',90),A('100.00-')]), L([at('Jan 6',50),at('VISA Test Fuel',90),A('200.00-')]), L([at('Card 0000 Withdrawals Subtotal',250),at('$',430),A('300.00-')])],
+  [L([at('Card Withdrawals',50),at('(continued)',140)]), L([at('Card Number: xxxx-xxxx-xxxx-1111',50)]), cw, L([at('Jan 7',50),at('VISA Test Food',90),A('50.00-')])]], true));
+var us3=build(Y([[per, L([at('Account Summary',50)]), L([at('Beginning Balance',50),A('1,000.00')]), L([at('Ending Balance',50),A('700.00')]), L([at('Card Withdrawals',50)]), cw, L([at('Jan 5',50),at('VISA Test Shop',90),A('100.00-')]), L([at('VISA SUBTOTAL TEST SHOP',90),A('200.00-')])]], true));
+t('a merchant named Subtotal whose date was lost is still a row', us3.rows.length===2 && us3.status==='verified', brief(us3));
+t('the next card starts clean after a subtotal and a page break', us2.rows.map(function(r){ return r.signed+' '+r.desc; }).join()==='-10000 VISA Test Shop,-20000 VISA Test Fuel,-5000 VISA Test Food', brief(us2));
+})();
