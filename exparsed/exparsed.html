@@ -6910,7 +6910,9 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // Summary-block label -> section key (e.g. "Deposits and Additions" -> dep)
     // A summary label's item count printed in brackets ("+ Deposits and Credits (18)" -- ConnectOne).
     function lgSummaryCount(label){ var m=String(label).match(/\((\d+)\)[\s=+\-−–]*$/); return m?+m[1]:null; }
+    var LG_PNC_ADDITION_RE=/^(ATM DEPOSITS AND ADDITIONS|ACH ADDITIONS|FEE REFUNDS|OTHER ADDITIONS)$/i;
     function lgSummaryKey(label){
+      var printed=lgNorm(label);
       // (the sign Truist prints between label and figure: "Checks - 14,069.17", "Deposits ... + 115,968.40";
       // ConnectOne prints it ahead of the label and the count after it: "- Checks Posted (13)")
       // ("Electronic (EFT) withdrawals -$21,300.81" -- Comerica)
@@ -6923,7 +6925,8 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
       // a summary figure for checks whose items the bank lists inside its debits (ConnectOne)
       if(/^CHECKS? POSTED$/.test(u)) return 'chk';
       // PNC's summary has a line for each kind of addition; the rows under all of them are the deposits
-      if(/^(ATM DEPOSITS AND ADDITIONS|ACH ADDITIONS|FEE REFUNDS|OTHER ADDITIONS)$/.test(lgNorm(u))) return 'dep';
+      // (as PNC prints it: no sign, no count in brackets)
+      if(LG_PNC_ADDITION_RE.test(printed)) return 'dep';
       if(/BEGINNING BALANCE|OPENING BALANCE|PREVIOUS BALANCE|STARTING BALANCE|BALANCE FORWARD|BALANCE LAST STATEMENT|PREVIOUS STATEMENT BALANCE|^SALDO (INICIAL|ANTERIOR)\b/.test(u)) return 'beg';
       if(/ENDING BALANCE|CLOSING BALANCE|NEW BALANCE|BALANCE THIS STATEMENT|^SALDO (FINAL|ACTUAL|NUEVO)\b/.test(u)) return 'end';
       return null;
@@ -6933,6 +6936,10 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // land in that one section, so their figures add up; the same label seen again replaces its figure.
     function lgSetSummarySection(summary, k, label, count, total){
       var cur=summary.sections[k], parts=(cur && cur.parts || []).filter(function(p){ return p.label!==label; });
+      // PNC's kinds of addition are added to the deposits only where the summary is PNC's: each with its
+      // count, under a counted line named just "Deposits". Under any other line they may be its own breakdown,
+      // or a refund already inside it. -> false when not taken
+      if(LG_PNC_ADDITION_RE.test(lgNorm(label)) && (count==null || !parts.length || !parts.every(function(p){ return p.count!=null && (/^Deposits$/i.test(lgNorm(p.label)) || LG_PNC_ADDITION_RE.test(lgNorm(p.label))); }))) return false;
       // the same figure printed again in a box beside the summary under a bare "Credits" / "Debits"
       // ("Deposits/Credits (23) $159,448.60" ... "Credits $159,448.60" -- Coastal States Bank)
       if(parts.some(function(p){ return p.total===total && (/^(credits?|debits?)$/i.test(lgNorm(label)) || /^(credits?|debits?)$/i.test(lgNorm(p.label))); })) return;
@@ -6999,11 +7006,16 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
     // the sheet's sequence number ("7151 0036637 0002-0010 0000000000000000").
     function lgPrintMark(it){ var s=it.s.trim(); return /^[A-P]{16,}$/.test(s) || (it.x<40 && /^\d{3,5} \d{6,8} \d{4}-\d{4}( \d{4,})?$/.test(s)); }
     // A mail barcode down the left margin whose font has no character map: a run of private-use glyphs.
-    // (One glyph on its own is an icon, and stays.)
-    function lgBarcodeGlyph(it){ return it.x<40 && /^[\uE000-\uF8FF]+$/.test(it.s.trim()); }
+    // (One glyph on its own is an icon, and stays; so does an icon printed several times over itself.)
+    function lgBarcodeGlyph(it){ return lgItemRight(it)<45 && /^[\uE000-\uF8FF]+$/.test(it.s.trim()); }
+    function lgHasBarcode(items){
+      var n=0, x=-Infinity;
+      items.filter(lgBarcodeGlyph).sort(function(a,b){ return a.x-b.x; }).forEach(function(it){ if(it.x-x>=1){ n+=it.s.trim().length; x=it.x; } });
+      return n>=8;
+    }
     function lgCleanLine(ln){
       var items=ln.items||[], out=[], changed=false;
-      if(items.filter(lgBarcodeGlyph).reduce(function(a,it){ return a+it.s.trim().length; },0)>=8){ items=items.filter(function(it){ return !lgBarcodeGlyph(it); }); changed=true; }
+      if(lgHasBarcode(items)){ items=items.filter(function(it){ return !lgBarcodeGlyph(it); }); changed=true; }
       items.forEach(function(it){ if(!it.s.trim() || lgPrintMark(it)) return;
         for(var i=0;i<out.length;i++){ var o=out[i];
           // the same text twice at the same place: keep the wider run (Vision can return a copy 1pt wide)
@@ -7445,8 +7457,11 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
             // 10,000.00" over "Credit Limit 10,000.00") is not the account's
             if(rows.length && !loanPart && /\b(PREVIOUS|BEGINNING|OPENING)\b.*\bBALANCE\b/.test(U) && (pg.lines||[]).slice(li, li+5).some(function(l){ return /\bCREDIT LIMIT\b/i.test(l.text); })) loanPart=true;
             var late=loanPart && summary.beginning!=null && summary.ending!=null;
-            if(!late && (sm=U.match(/^(?:YOUR )?(PREVIOUS|BEGINNING|OPENING)(?: STATEMENT| LEDGER)? BALANCE(?: AS OF (\d{1,2}\/\d{1,2}\/\d{2,4}))?[ .:=]*(-?\$?-?[\d,]+\.\d{2}[-+]?)$/))){ summary.beginning=lgCents(sm[3]); if(sm[2]){ if(sm[1]==='PREVIOUS') prevAsOf=sm[2]; else begAsOf=sm[2]; } return true; }
-            if(!late && (sm=U.match(/^(?:YOUR )?(?:CURRENT|ENDING|CLOSING|NEW)(?: STATEMENT)? BALANCE(?: AS OF (\d{1,2}\/\d{1,2}\/\d{2,4}))?[ .:=]*(-?\$?-?[\d,]+\.\d{2}[-+]?)$/))){ summary.ending=lgCents(sm[2]); if(sm[1]) curAsOf=sm[1]; return true; }
+            // (a label ending in a colon gives the account's figure once, and not from a box of another kind, such as a
+            // card summary after the rows with its own "Your Previous Balance:")
+            var colonFig=/:[ .=]*-?\$?-?[\d,]+\.\d{2}[-+]?$/.test(U), colonOk=function(got){ return !colonFig || (got==null && !(sec && (sec.kind==='other' || sec.kind==='images'))); };
+            if(!late && colonOk(summary.beginning) && (sm=U.match(/^(?:YOUR )?(PREVIOUS|BEGINNING|OPENING)(?: STATEMENT| LEDGER)? BALANCE(?: AS OF (\d{1,2}\/\d{1,2}\/\d{2,4}))?[ .:=]*(-?\$?-?[\d,]+\.\d{2}[-+]?)$/))){ summary.beginning=lgCents(sm[3]); if(sm[2]){ if(sm[1]==='PREVIOUS') prevAsOf=sm[2]; else begAsOf=sm[2]; } return true; }
+            if(!late && colonOk(summary.ending) && (sm=U.match(/^(?:YOUR )?(?:CURRENT|ENDING|CLOSING|NEW)(?: STATEMENT)? BALANCE(?: AS OF (\d{1,2}\/\d{1,2}\/\d{2,4}))?[ .:=]*(-?\$?-?[\d,]+\.\d{2}[-+]?)$/))){ summary.ending=lgCents(sm[2]); if(sm[1]) curAsOf=sm[1]; return true; }
             // "Previous statement on 7/31/26 1,500.00" (Central Bank Illinois), the day before the period
             if(summary.beginning==null && (sm=U.match(/^PREVIOUS STATEMENT ON (\d{1,2}\/\d{1,2}\/\d{2,4}) (-?\$?-?[\d,]*\.\d{2}-?)$/))){ summary.beginning=lgCents(sm[2]); prevAsOf=sm[1]; return true; }
             // "Category | Number | Amount" (Cornerstone National, River Bank & Trust and others on the same
@@ -7490,8 +7505,8 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
               if(fca){ summary.aggregate=summary.aggregate||{}; summary.aggregate[fca[2]==='CREDITS'?'credit':'debit']={ count:+fca[1], total:lgCents(fca[3]) }; }
               if(fis || fca) return true;
             }
-            if((sm=U.match(/^PLUS (\d+) DEPOSITS AND OTHER CREDITS[ .:]*\$?([\d,]+\.\d{2})$/))){ summary.aggregate=summary.aggregate||{}; summary.aggregate.credit={ count:+sm[1], total:lgCents(sm[2]) }; return true; }
-            if((sm=U.match(/^LESS (\d+) CHECKS AND OTHER DEBITS[ .:]*\$?([\d,]+\.\d{2})$/))){ summary.aggregate=summary.aggregate||{}; summary.aggregate.debit={ count:+sm[1], total:lgCents(sm[2]) }; return true; }
+            if(colonOk(summary.aggregate && summary.aggregate.credit) && (sm=U.match(/^PLUS (\d+) DEPOSITS AND OTHER CREDITS[ .:]*\$?([\d,]+\.\d{2})$/))){ summary.aggregate=summary.aggregate||{}; summary.aggregate.credit={ count:+sm[1], total:lgCents(sm[2]) }; return true; }
+            if(colonOk(summary.aggregate && summary.aggregate.debit) && (sm=U.match(/^LESS (\d+) CHECKS AND OTHER DEBITS[ .:]*\$?([\d,]+\.\d{2})$/))){ summary.aggregate=summary.aggregate||{}; summary.aggregate.debit={ count:+sm[1], total:lgCents(sm[2]) }; return true; }
             if(!acct){ var am=text.match(/(?:Account (?:Number|No\.?|#)|N[uú]mero de cuenta)[:\s]*([\dXx*\- ]{6,})/i); if(am) acct=am[1].replace(/[^\dXx*]/g,''); }
             var pmk=text.match(/^Page (\d+) of (\d+)$/i); if(pmk){ pageMarks.push({ page:pi+1, n:+pmk[1], of:+pmk[2] }); return true; }
             if(/^\*(start|end)\*/.test(text)){
@@ -7610,7 +7625,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
               var lab0=left0.filter(function(it){ return !/^\d+$/.test(it.s.trim()) && it.s.trim()!=='$'; }).map(function(it){ return it.s; }).join(' '), k0=lab0&&lgSummaryKey(lab0);
               if(k0 && k0!=='beg' && k0!=='end'){ var cn0=left0.filter(function(it){ return /^\d+$/.test(it.s.trim()); }).map(function(it){ return +it.s.trim(); })[0];
                 if(cn0==null) cn0=lgSummaryCount(lab0);   // "Deposits/Credits (37)"
-                lgSetSummarySection(summary, k0, lgNorm(lab0), cn0, Math.abs(lgCents(mm0.s))); return true; }
+                if(lgSetSummarySection(summary, k0, lgNorm(lab0), cn0, Math.abs(lgCents(mm0.s)))!==false) return true; }
             }
             if(!sec){ why='outside any recognised transaction section'; return false; }
             if(sec.kind==='images') return true;
@@ -7641,7 +7656,7 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
               var k=lgSummaryKey(label); if(!k){ why='in the summary block, label not recognised'; return false; }
               var c=lgCents(mm[0].s);
               if(k==='beg') summary.beginning=c; else if(k==='end') summary.ending=c;
-              else lgSetSummarySection(summary, k, lgNorm(label.replace(/^[\s+\-−–]+/,'').replace(/\s*\(\d+\)\s*$/,'')), cnt, Math.abs(c));
+              else if(lgSetSummarySection(summary, k, lgNorm(label.replace(/^[\s+\-−–]+/,'').replace(/\s*\(\d+\)\s*$/,'')), cnt, Math.abs(c))===false){ why='in the summary block, label not recognised'; return false; }
               // a dated balance line ("05/30/2026 Beginning Balance" -- FNB of Hartford) gives the
               // period's first and last day (unlike "previous balance as of", the day before it)
               var onD=(k==='beg'||k==='end') && label.match(/^(\d{1,2}\/\d{1,2}\/\d{2,4})\s/);
@@ -7817,10 +7832,13 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
               return true;
             }
             if(dateIt && monsS.length && items[0]===dateIt){ why='amount not under the section\'s AMOUNT column'; return false; }
+            // the subtotal a card's list closes with ("Card 0000 Withdrawals Subtotal $ 300.00-" -- U.S. Bank): no row,
+            // and nothing after it continues the row above; the next card's list may follow in the same section
+            if(!dateIt && monsS.length && /\bSUBTOTALS?\b/i.test(text)){ lastRow=null; return true; }
             // a row whose date Mac OCR lost ("POS Mac Amazon.Com*4A3 Seattle WA 89.15", "7- POS Mac ..." --
             // KeyBank): its amount is in the column, its date is taken from the next row in the section
             // (the previous one when none follows) and the row says so. Scans only: a text layer prints its dates.
-            if(amt && !dateIt && pg.ocr && items[0]!==amt && /[A-Za-z]{3}/.test(text) && !/^\s*\*|^\s*Date Amount\b/i.test(text) && !/^\s*(?:SUB)?TOTALS?\b|\bSUBTOTAL\b|\bTOTAL\b.*\$|BALANCE\b|\bTHIS (?:STATEMENT )?PERIOD\b/i.test(text) && (!cols || !cols.amt || Math.abs(lgItemRight(amt)-cols.amt.right)<=14)){
+            if(amt && !dateIt && pg.ocr && items[0]!==amt && /[A-Za-z]{3}/.test(text) && !/^\s*\*|^\s*Date Amount\b/i.test(text) && !/^\s*(?:SUB)?TOTALS?\b|\bTOTAL\b.*\$|BALANCE\b|\bTHIS (?:STATEMENT )?PERIOD\b/i.test(text) && (!cols || !cols.amt || Math.abs(lgItemRight(amt)-cols.amt.right)<=14)){
               var dsu=lgNorm(items.filter(function(it){ return it!==amt && it!==bal; }).map(function(it){ return it.s; }).join(' ').replace(/^\d{1,2}[-\/]\s*/,''));
               push({ mmdd:null, iso:null, section:sec.key, kind:sec.kind, cents:Math.abs(lgCents(amt.s)), desc:dsu+' [date not read]', signSource:'section', undated:true });
               return true;
@@ -8256,8 +8274,9 @@ Add `reason`: one sentence naming the fact you relied on. It is stored in the au
         else if(k==='end'){ out.ending=v; endB=p; field='ending'; }
         else if(k==='sc'){ out.serviceCharge=Math.abs(v); field='serviceCharge'; }
         else if(k.indexOf('agg:')===0){ out.aggregate=out.aggregate||{}; out.aggregate[k.slice(4)]={ count:p.e.count==null?null:p.e.count, total:Math.abs(v) }; field='aggregate.'+k.slice(4); }
-        else { lgSetSummarySection(out, k.slice(4), p.b.label, p.e.count, Math.abs(v)); field='sections.'+k.slice(4); }
+        else field=lgSetSummarySection(out, k.slice(4), p.b.label, p.e.count, Math.abs(v))===false ? null : 'sections.'+k.slice(4);
         p.field=field; });
+      keep=keep.filter(function(p){ return p.field; });
       // a direction's total is kept from its section lines when the summary prints both
       if(out.aggregate) ['credit','debit'].forEach(function(dir){
         if(out.aggregate[dir] && Object.keys(out.sections).some(function(k){ return (LG_CREDIT_KEYS.indexOf(k)>=0)===(dir==='credit'); })){ delete out.aggregate[dir]; keep=keep.filter(function(p){ return p.field!=='aggregate.'+dir; }); } });
